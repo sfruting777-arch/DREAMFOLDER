@@ -3,6 +3,7 @@ extends Node3D
 const STONE = preload("res://shaders/stone.gdshader")
 const SKY = preload("res://shaders/dream_sky.gdshader")
 const CLOUDS = preload("res://shaders/clouds.gdshader")
+const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -25,6 +26,7 @@ var hint: Label
 var fold_label: Label
 var title_label: Label
 var elapsed := 0.0
+var cloud_bank: Node3D
 var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
@@ -133,7 +135,8 @@ func build_environment() -> void:
 	cloud.material_override = cm
 	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(cloud)
-	cloud.position = Vector3(0,-3,-120)
+	cloud.position = Vector3(0,-24,-120)
+	build_cloud_banks()
 	cloud.extra_cull_margin = 12.0
 	# Distant fragmented architecture, emerging from the cloud layer.
 	for i in range(29):
@@ -144,6 +147,47 @@ func build_environment() -> void:
 		box(self, Vector3(x,-14+height*0.5,z),Vector3(w,height,w*0.65),dark_stone)
 		if i % 3 == 0:
 			box(self,Vector3(x,-14+height,z),Vector3(w*0.7,3,w*0.65),stone)
+
+func build_cloud_banks() -> void:
+	cloud_bank = Node3D.new()
+	cloud_bank.name = "CumulusBanks"
+	add_child(cloud_bank)
+	var textures := CLOUD_SPRITES.make_textures()
+	if textures.is_empty():
+		push_warning("Cloud textures were not decoded; using distant mist only.")
+		return
+	var mats: Array[StandardMaterial3D] = []
+	for texture in textures:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		m.albedo_texture = texture
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		m.disable_fog = false
+		mats.append(m)
+	var crng := RandomNumberGenerator.new()
+	crng.seed = 5421
+	# Broad near banks sit beside, not across, the traversable bridge.
+	for side in [-1.0, 1.0]:
+		for lane in range(4):
+			for row in range(11):
+				var x: float = side * (24.0 + lane * 32.0 + crng.randf_range(-3.0, 5.0))
+				var z := 24.0 - row * 23.0 + crng.randf_range(-7.0, 7.0)
+				var w := crng.randf_range(26.0, 38.0) + lane * 7.0
+				var h := w * crng.randf_range(0.48, 0.61)
+				var y := -10.5 - lane * 1.5 + crng.randf_range(-3.0, 2.0)
+				var puff := MeshInstance3D.new()
+				var quad := QuadMesh.new()
+				quad.size = Vector2(w,h)
+				puff.mesh = quad
+				puff.material_override = mats[crng.randi_range(0,mats.size()-1)]
+				puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				cloud_bank.add_child(puff)
+				puff.position = Vector3(x,y,z)
+				puff.extra_cull_margin = w
+	# The cloud deck stretches to the horizon; all banks drift together slowly.
 
 func build_bridge() -> void:
 	# Deck surface at y = 0. Eight metre gap from z=-32 to z=-40.
@@ -356,6 +400,9 @@ func look(relative: Vector2, sensitivity: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	elapsed += delta
+	if is_instance_valid(cloud_bank):
+		cloud_bank.position.x = sin(elapsed * 0.018) * 3.5
+		cloud_bank.position.z = sin(elapsed * 0.011) * 2.4
 	var target := 0.0 if opened else deg_to_rad(72.0)
 	fold_angle=move_toward(fold_angle,target,0.85*delta)
 	hinge.rotation.x=fold_angle
