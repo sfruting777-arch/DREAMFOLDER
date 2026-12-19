@@ -78,19 +78,31 @@ func ellipsoid(parent: Node3D, pos: Vector3, dims: Vector3, mat: Material) -> Me
 
 func build_environment() -> void:
 	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("#aa7757")
+	# A real inside-facing dome instead of the sky background, which was
+	# obscured by fog in the initial Xogot Compatibility playtest.
+	var dome := MeshInstance3D.new()
+	dome.name = "SunsetDome"
+	var sphere := SphereMesh.new()
+	sphere.radius = 640.0
+	sphere.height = 1280.0
+	sphere.radial_segments = 48
+	sphere.rings = 24
+	dome.mesh = sphere
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = SKY
-	sky.sky_material = sky_mat
-	env.sky = sky
+	dome.material_override = sky_mat
+	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(dome)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#97a8c6")
-	env.ambient_light_energy = 0.52
+	env.ambient_light_color = Color("#a5b6d2")
+	env.ambient_light_energy = 0.44
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
 	env.fog_light_color = Color("#b18d74")
-	env.fog_density = 0.0027
+	env.fog_density = 0.0016
+	env.fog_sky_affect = 0.0
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
@@ -104,15 +116,24 @@ func build_environment() -> void:
 	var cloud := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1400,1400)
-	plane.subdivide_width = 179
-	plane.subdivide_depth = 179
 	cloud.mesh = plane
 	var cm := ShaderMaterial.new()
 	cm.shader = CLOUDS
+	var cloud_noise := FastNoiseLite.new()
+	cloud_noise.seed = 7105
+	cloud_noise.frequency = 0.075
+	cloud_noise.fractal_octaves = 3
+	var noise_volume := NoiseTexture3D.new()
+	noise_volume.width = 64
+	noise_volume.height = 64
+	noise_volume.depth = 64
+	noise_volume.seamless = true
+	noise_volume.noise = cloud_noise
+	cm.set_shader_parameter("volume_noise", noise_volume)
 	cloud.material_override = cm
 	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(cloud)
-	cloud.position = Vector3(0,-13,-170)
+	cloud.position = Vector3(0,-3,-120)
 	cloud.extra_cull_margin = 12.0
 	# Distant fragmented architecture, emerging from the cloud layer.
 	for i in range(29):
