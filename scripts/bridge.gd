@@ -1,0 +1,364 @@
+extends Node3D
+
+const STONE = preload("res://shaders/stone.gdshader")
+const SKY = preload("res://shaders/dream_sky.gdshader")
+const CLOUDS = preload("res://shaders/clouds.gdshader")
+
+var stone: ShaderMaterial
+var dark_stone: ShaderMaterial
+var statue_stone: ShaderMaterial
+var player: CharacterBody3D
+var camera: Camera3D
+var hinge: AnimatableBody3D
+var pitch := -0.06
+var yaw := -0.16
+var opened := false
+var finished := false
+var fold_angle := deg_to_rad(72.0)
+var move_id := -1
+var look_id := -1
+var fold_id := -1
+var move_origin := Vector2.ZERO
+var move_vector := Vector2.ZERO
+var fold_origin := Vector2.ZERO
+var hint: Label
+var fold_label: Label
+var title_label: Label
+var elapsed := 0.0
+var rng := RandomNumberGenerator.new()
+
+func _ready() -> void:
+	rng.seed = 7105
+	stone = material(Color("#a38b6d"))
+	dark_stone = material(Color("#66584c"))
+	statue_stone = material(Color("#8d795f"))
+	build_environment()
+	build_bridge()
+	build_statues()
+	build_player()
+	build_hud()
+
+func material(color: Color) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = STONE
+	m.set_shader_parameter("stone_color", color)
+	return m
+
+func box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material, solid := false) -> Node3D:
+	var holder := Node3D.new()
+	parent.add_child(holder)
+	holder.position = pos
+	var mesh := MeshInstance3D.new()
+	var shape := BoxMesh.new()
+	shape.size = size
+	mesh.mesh = shape
+	mesh.material_override = mat
+	holder.add_child(mesh)
+	if solid:
+		var body := StaticBody3D.new()
+		holder.add_child(body)
+		var collision := CollisionShape3D.new()
+		var b := BoxShape3D.new()
+		b.size = size
+		collision.shape = b
+		body.add_child(collision)
+	return holder
+
+func ellipsoid(parent: Node3D, pos: Vector3, dims: Vector3, mat: Material) -> MeshInstance3D:
+	var mesh := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = 24
+	sphere.rings = 14
+	mesh.mesh = sphere
+	mesh.material_override = mat
+	parent.add_child(mesh)
+	mesh.position = pos
+	mesh.scale = dims
+	return mesh
+
+func build_environment() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = SKY
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#97a8c6")
+	env.ambient_light_energy = 0.52
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_light_color = Color("#b18d74")
+	env.fog_density = 0.0027
+	var world := WorldEnvironment.new()
+	world.environment = env
+	add_child(world)
+	var sun := DirectionalLight3D.new()
+	add_child(sun)
+	sun.look_at_from_position(Vector3(36,12,-92), Vector3.ZERO)
+	sun.light_color = Color("#ffcf8f")
+	sun.light_energy = 1.35
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 95.0
+	var cloud := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(1400,1400)
+	plane.subdivide_width = 179
+	plane.subdivide_depth = 179
+	cloud.mesh = plane
+	var cm := ShaderMaterial.new()
+	cm.shader = CLOUDS
+	cloud.material_override = cm
+	cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cloud)
+	cloud.position = Vector3(0,-13,-170)
+	cloud.extra_cull_margin = 12.0
+	# Distant fragmented architecture, emerging from the cloud layer.
+	for i in range(29):
+		var x := rng.randf_range(-115,120)
+		var z := rng.randf_range(-270,-100)
+		var height := rng.randf_range(10,48)
+		var w := rng.randf_range(3,9)
+		box(self, Vector3(x,-14+height*0.5,z),Vector3(w,height,w*0.65),dark_stone)
+		if i % 3 == 0:
+			box(self,Vector3(x,-14+height,z),Vector3(w*0.7,3,w*0.65),stone)
+
+func build_bridge() -> void:
+	# Deck surface at y = 0. Eight metre gap from z=-32 to z=-40.
+	deck(4.0,-32.0)
+	deck(-40.0,-86.0)
+	hinge = AnimatableBody3D.new()
+	hinge.name = "FoldableBridge"
+	hinge.sync_to_physics = false
+	add_child(hinge)
+	hinge.position = Vector3(0,0,-32)
+	box(hinge, Vector3(0,-0.40,-4),Vector3(9.0,0.80,8.0),stone)
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(9,0.8,8)
+	collider.shape = shape
+	hinge.add_child(collider)
+	collider.position = Vector3(0,-0.4,-4)
+	for j in range(1,4):
+		box(hinge,Vector3(0,0.009,-2.0*j),Vector3(9,0.018,0.045),dark_stone)
+	hinge.rotation.x = fold_angle
+	# Finish portal is a landmark, not a separate chapter yet.
+	box(self,Vector3(-2.4,3.2,-81),Vector3(1.25,6.4,2),dark_stone,true)
+	box(self,Vector3(2.4,3.2,-81),Vector3(1.25,6.4,2),dark_stone,true)
+	box(self,Vector3(0,6.0,-81),Vector3(6.1,1.4,2),stone,true)
+
+func deck(start_z: float, end_z: float) -> void:
+	var length := start_z-end_z
+	var center := (start_z+end_z)*0.5
+	box(self,Vector3(0,-0.65,center),Vector3(9,1.3,length),stone,true)
+	for side in [-1,1]:
+		box(self,Vector3(side*4.33,0.12,center),Vector3(0.34,0.24,length),dark_stone,true)
+		box(self,Vector3(side*3.85,0.008,center),Vector3(0.06,0.016,length),dark_stone)
+	var count := int(length/3.0)
+	for i in range(count):
+		var z := start_z-3.0*i-1.5
+		box(self,Vector3(0,0.008,z),Vector3(7.65,0.016,0.036),dark_stone)
+		if i % 3 == 0:
+			box(self,Vector3(0,-3.1,z),Vector3(7.5,4.0,1.0),dark_stone)
+
+func build_statues() -> void:
+	for i in range(7):
+		var z := -7.0-i*11.3
+		var base := Node3D.new()
+		add_child(base)
+		base.position = Vector3(-10.8,-1.1,z)
+		base.rotation.y = deg_to_rad(78.0)
+		var s := 1.0 + 0.08*sin(float(i)*2.1)
+		base.scale = Vector3.ONE*s
+		box(base,Vector3(0,-0.8,0),Vector3(8,1.6,6.7),dark_stone)
+		# Stylised placeholder bust; all surfaces are replaceable with a single GLB later.
+		ellipsoid(base,Vector3(0,2.0,0),Vector3(6.4,4.8,4.4),statue_stone)
+		ellipsoid(base,Vector3(0,4.5,0),Vector3(2.7,4.5,2.7),statue_stone)
+		ellipsoid(base,Vector3(0,8.0,0),Vector3(5.1,7.0,4.7),statue_stone)
+		ellipsoid(base,Vector3(0,6.4,0.55),Vector3(4.3,4.1,4.2),statue_stone)
+		for side in [-1,1]:
+			ellipsoid(base,Vector3(side*2.40,7.4,0),Vector3(0.82,1.8,0.8),statue_stone)
+			ellipsoid(base,Vector3(side*1.04,8.0,2.05),Vector3(1.4,0.56,0.50),dark_stone)
+			var brow := ellipsoid(base,Vector3(side*1.04,8.38,2.02),Vector3(1.8,0.55,0.78),statue_stone)
+			brow.rotation.z=side*0.12
+			ellipsoid(base,Vector3(side*1.4,7.15,1.87),Vector3(1.85,1.5,0.9),statue_stone)
+		ellipsoid(base,Vector3(0,7.52,2.5),Vector3(0.92,2.1,1.4),statue_stone)
+		ellipsoid(base,Vector3(0,6.24,2.36),Vector3(1.9,0.25,0.65),dark_stone)
+		ellipsoid(base,Vector3(0,5.77,2.03),Vector3(2.5,0.92,0.78),statue_stone)
+
+func build_player() -> void:
+	player = CharacterBody3D.new()
+	player.name = "Dreamer"
+	add_child(player)
+	var collider := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.32
+	capsule.height = 1.72
+	collider.shape = capsule
+	player.add_child(collider)
+	camera = Camera3D.new()
+	player.add_child(camera)
+	camera.position = Vector3(0,0.67,0)
+	camera.fov = 75
+	camera.far = 850.0
+	camera.current = true
+	reset_player()
+
+func reset_player() -> void:
+	player.position = Vector3(1.2,1.05,0.6)
+	player.velocity = Vector3.ZERO
+	yaw = -0.16
+	pitch = -0.06
+	player.rotation.y = yaw
+	camera.rotation.x = pitch
+	move_id = -1
+	look_id = -1
+	fold_id = -1
+	move_vector = Vector2.ZERO
+
+func reset_level() -> void:
+	opened = false
+	finished = false
+	fold_angle = deg_to_rad(72.0)
+	hinge.rotation.x = fold_angle
+	reset_player()
+
+func can_fold() -> bool:
+	return player.position.z < -24.0 and player.position.z > -43.0
+
+func request_fold() -> void:
+	if not finished and can_fold() and not opened:
+		opened = true
+
+func make_label(text_value: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text_value
+	l.add_theme_font_size_override("font_size",size)
+	l.add_theme_color_override("font_color",Color("#f1e6d2"))
+	l.add_theme_color_override("font_shadow_color",Color(0,0,0,0.85))
+	l.add_theme_constant_override("shadow_offset_x",1)
+	l.add_theme_constant_override("shadow_offset_y",2)
+	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	return l
+
+func build_hud() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var root := Control.new()
+	layer.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	title_label=make_label("D R E A M F O L D E R   /   I",22)
+	root.add_child(title_label)
+	title_label.position=Vector2(28,20)
+	var reset := Button.new()
+	reset.text="RESET"
+	reset.focus_mode=Control.FOCUS_NONE
+	root.add_child(reset)
+	reset.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	reset.position -= Vector2(120,-20)
+	reset.size=Vector2(96,42)
+	reset.pressed.connect(reset_level)
+	hint=make_label("",23)
+	root.add_child(hint)
+	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	hint.offset_left=-350
+	hint.offset_right=350
+	hint.offset_top=-100
+	hint.offset_bottom=-52
+	hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	fold_label=make_label("↓  FOLD",25)
+	root.add_child(fold_label)
+	fold_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	fold_label.offset_left=-220
+	fold_label.offset_right=-24
+	fold_label.offset_top=-105
+	fold_label.offset_bottom=-35
+	fold_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	fold_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	var controls := make_label("LEFT: WALK     RIGHT: LOOK",16)
+	root.add_child(controls)
+	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	controls.offset_left=28
+	controls.offset_top=-45
+	controls.offset_right=350
+	controls.offset_bottom=-12
+
+func _input(event: InputEvent) -> void:
+	if not is_instance_valid(player): return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F: request_fold()
+		if event.keycode == KEY_R: reset_level()
+		if event.keycode == KEY_ESCAPE: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		var vs := get_viewport().get_visible_rect().size
+		if event.position.x>vs.x-230 and event.position.y>vs.y-120:
+			request_fold()
+		elif not (event.position.x>vs.x-140 and event.position.y<80):
+			Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		look(event.relative,0.0024)
+	if event is InputEventScreenTouch:
+		var vs := get_viewport().get_visible_rect().size
+		if event.pressed:
+			if event.position.x>vs.x-140 and event.position.y<80:
+				reset_level()
+				return
+			if event.position.x>vs.x-235 and event.position.y>vs.y-130 and can_fold():
+				fold_id=event.index
+				fold_origin=event.position
+			elif event.position.x<vs.x*0.5 and move_id==-1:
+				move_id=event.index
+				move_origin=event.position
+			elif look_id==-1:
+				look_id=event.index
+		else:
+			if event.index==move_id:
+				move_id=-1
+				move_vector=Vector2.ZERO
+			if event.index==look_id: look_id=-1
+			if event.index==fold_id:
+				request_fold()
+				fold_id=-1
+	if event is InputEventScreenDrag:
+		if event.index==move_id:
+			move_vector=((event.position-move_origin)/75.0).limit_length(1.0)
+		elif event.index==look_id:
+			look(event.relative,0.0035)
+		elif event.index==fold_id and event.position.y-fold_origin.y>30:
+			request_fold()
+
+func look(relative: Vector2, sensitivity: float) -> void:
+	yaw -= relative.x*sensitivity
+	pitch=clampf(pitch-relative.y*sensitivity,-1.25,1.25)
+
+func _physics_process(delta: float) -> void:
+	elapsed += delta
+	var target := 0.0 if opened else deg_to_rad(72.0)
+	fold_angle=move_toward(fold_angle,target,0.85*delta)
+	hinge.rotation.x=fold_angle
+	player.rotation.y=yaw
+	camera.rotation.x=pitch
+	var axis := move_vector
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): axis.y-=1
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): axis.y+=1
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): axis.x-=1
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): axis.x+=1
+	axis=axis.limit_length(1.0)
+	var direction := player.transform.basis * Vector3(axis.x,0,axis.y)
+	if finished: direction=Vector3.ZERO
+	player.velocity.x=move_toward(player.velocity.x,direction.x*5.2,20.0*delta)
+	player.velocity.z=move_toward(player.velocity.z,direction.z*5.2,20.0*delta)
+	if not player.is_on_floor(): player.velocity.y-=18.0*delta
+	else: player.velocity.y=-0.1
+	player.move_and_slide()
+	if player.position.y < -18.0: reset_player()
+	if player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
+		finished=true
+	fold_label.visible=can_fold() and not opened and not finished
+	if finished: hint.text="CHAPTER I COMPLETE"
+	elif fold_label.visible: hint.text="Fold the bridge to continue"
+	elif opened and fold_angle>0.02: hint.text="Space is unfolding..."
+	elif elapsed<7.0: hint.text="CHAPTER I  ·  BRIDGE OF DREAMS"
+	else: hint.text=""
