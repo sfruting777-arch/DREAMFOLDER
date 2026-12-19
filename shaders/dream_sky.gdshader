@@ -1,14 +1,29 @@
-shader_type sky;
+shader_type spatial;
+render_mode unshaded, cull_front, depth_draw_never, fog_disabled;
 
-uniform vec3 sun_dir = vec3(0.36, 0.12, -0.925);
-void sky() {
-    vec3 d = normalize(EYEDIR);
-    float h = max(d.y, 0.0);
-    vec3 col = mix(vec3(0.74, 0.45, 0.25), vec3(0.065, 0.12, 0.20), pow(h, 0.45));
-    col = mix(col, vec3(0.27, 0.22, 0.22), smoothstep(0.0, 0.4, -d.y));
-    float s = max(dot(d, normalize(sun_dir)), 0.0);
-    col += vec3(0.8, 0.38, 0.12) * pow(s, 18.0);
-    col += vec3(1.0, 0.65, 0.27) * pow(s, 130.0);
-    col = mix(col, vec3(1.0, 0.96, 0.72), smoothstep(0.9965, 0.9982, s));
-    COLOR = col;
+varying vec3 sky_position;
+const vec3 SUN = vec3(0.36, 0.12, -0.925);
+
+void vertex() {
+    sky_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+    vec3 d = normalize(sky_position - CAMERA_POSITION_WORLD);
+    float elevation = max(d.y, 0.0);
+    vec3 horizon = vec3(0.72, 0.40, 0.22);
+    vec3 upper = vec3(0.045, 0.088, 0.16);
+    vec3 col = mix(horizon, upper, smoothstep(-0.035, 0.42, d.y));
+    col = mix(col, vec3(0.33, 0.26, 0.29), smoothstep(0.0, 0.28, -d.y));
+
+    float s = clamp(dot(d, normalize(SUN)), 0.0, 1.0);
+    float glow = pow(s, 22.0);
+    float corona = pow(s, 180.0);
+    col += vec3(0.37, 0.19, 0.055) * glow;
+    col += vec3(0.53, 0.36, 0.13) * corona;
+    // Sharp, oversized solar disc with a thin soft atmospheric edge.
+    float disc = smoothstep(0.9966, 0.9971, s);
+    vec3 sun_color = mix(vec3(1.0, 0.82, 0.43), vec3(1.0, 0.98, 0.83), smoothstep(0.9971, 1.0, s));
+    col = mix(col, sun_color, disc);
+    ALBEDO = col;
 }
