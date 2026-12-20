@@ -14,6 +14,7 @@ const NOMAD = preload("res://assets/hero/nomad.gltf")
 const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 const FOLD_MAGIC = preload("res://scripts/fold_magic.gd")
+const ANCIENT_CITY = preload("res://scripts/ancient_city.gd")
 const SCENE_AUDIO = preload("res://scripts/scene_audio.gd")
 var scene_audio: Node
 var fold_magic: Node3D
@@ -183,15 +184,10 @@ func build_environment() -> void:
 	cloud.position = Vector3(0,-24,-120)
 	build_cloud_banks()
 	cloud.extra_cull_margin = 12.0
-	# Distant fragmented architecture, emerging from the cloud layer.
-	for i in range(29):
-		var x := rng.randf_range(-115,120)
-		var z := rng.randf_range(-270,-100)
-		var height := rng.randf_range(10,48)
-		var w := rng.randf_range(3,9)
-		box(self, Vector3(x,-14+height*0.5,z),Vector3(w,height,w*0.65),dark_stone)
-		if i % 3 == 0:
-			box(self,Vector3(x,-14+height,z),Vector3(w*0.7,3,w*0.65),stone)
+	# Ornate distant skyline, batched into four mesh groups for mobile.
+	var city := ANCIENT_CITY.new()
+	city.name = "AncientCloudCity"
+	add_child(city)
 
 func build_cloud_banks() -> void:
 	cloud_bank = Node3D.new()
