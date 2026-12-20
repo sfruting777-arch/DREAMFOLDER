@@ -160,7 +160,11 @@ func build_environment() -> void:
 	sun.light_color = Color("#ffcf8f")
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 95.0
+	# Keep near cascade distances while extending the last cascade to the city.
+	sun.directional_shadow_max_distance = 175.0
+	sun.directional_shadow_split_1 = 0.055
+	sun.directional_shadow_split_2 = 0.109
+	sun.directional_shadow_split_3 = 0.272
 	var cloud := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1400,1400)

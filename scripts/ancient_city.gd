@@ -1,19 +1,40 @@
 extends Node3D
 # Distant decorative architecture. All pieces are batched by geometry type;
-# no collisions, dynamic lights, shadows, or per-frame logic.
+# no collisions; shared stone mesh, sunset shadows and a few moving relics.
 const CITY_SHADER = preload("res://shaders/ancient_city.gdshader")
 const BOX := 0
 const OCTAGON := 1
 const TAPER := 2
 const PYRAMID := 3
-const STONE := Color("#d5b58c")
-const IVORY := Color("#e8d2a6")
-const SAND := Color("#ba9169")
-const DARK := Color("#665344")
-const GOLD := Color("#dfa943")
+const STONE := Color("#906644")
+const IVORY := Color("#b19372")
+const SAND := Color("#76563d")
+const DARK := Color("#422e24")
+const GOLD := Color("#b68642")
 var batches: Dictionary = {}
 var group := Transform3D.IDENTITY
 var shade := Color.WHITE
+var motion_groups: Array = []
+var moving: Array = []
+var elapsed := 0.0
+
+func float_group(center: Vector3, amplitude: float = 0.48, spin: float = 0.045) -> int:
+	motion_groups.append([group * center, amplitude, spin, float(motion_groups.size()) * 1.73])
+	return motion_groups.size()
+
+func _process(delta: float) -> void:
+	elapsed += delta
+	var poses: Array = []
+	for data in motion_groups:
+		var phase: float = data[3]
+		var r := Basis(Vector3.UP, elapsed * float(data[2]))
+		var lift := Vector3.UP * float(data[1]) * (sin(elapsed * 0.40 + phase) - sin(phase))
+		var pivot: Vector3 = data[0]
+		poses.append(Transform3D(r, pivot + lift - r * pivot))
+	for item in moving:
+		var mm: MultiMesh = item[0]
+		mm.set_instance_transform(item[1], poses[item[3]-1] * item[2])
+
 
 func _ready() -> void:
 	# Deliberate skyline: the central path and future gate remain clear.
@@ -40,15 +61,15 @@ func site(pos: Vector3, heading: float, scale_factor: float, style: int, tint: i
 	match style:
 		0: temple()
 		1: orbit_sanctuary()
-		2: divided_spire()
+		2: gravity_archive()
 		3: suspended_temple()
 		4: twin_arches()
 
-func piece(kind: int, p: Vector3, size: Vector3, color: Color, finish := 0.0, rotation := Basis.IDENTITY) -> void:
+func piece(kind: int, p: Vector3, size: Vector3, color: Color, finish := 0.0, rotation := Basis.IDENTITY, motion := 0) -> void:
 	if not batches.has(kind):
 		batches[kind] = []
 	var tint := color if finish > 0.75 else Color(color.r * shade.r, color.g * shade.g, color.b * shade.b)
-	batches[kind].append([group * Transform3D(rotation.scaled_local(size), p), tint, finish])
+	batches[kind].append([group * Transform3D(rotation.scaled_local(size), p), tint, finish, motion])
 
 func box(p: Vector3, size: Vector3, color: Color = STONE, finish := 0.0) -> void:
 	piece(BOX, p, size, color, finish)
@@ -69,10 +90,14 @@ func column(p: Vector3, height: float, width: float) -> void:
 	piece(OCTAGON,p+Vector3(0,height-0.83,0),Vector3(width*1.12,0.21,width*1.12),GOLD,1.0)
 
 func obelisk(p: Vector3, height: float, width: float) -> void:
-	box(p+Vector3(0,0.7,0),Vector3(width*1.65,1.4,width*1.65),SAND)
-	piece(TAPER,p+Vector3(0,height*0.5+1.0,0),Vector3(width,height,width),IVORY)
-	piece(PYRAMID,p+Vector3(0,height+1.8,0),Vector3(width*0.58,1.8,width*0.58),GOLD,1.0)
-	gold(p+Vector3(0,height*0.51+1.0,width*0.43),Vector3(width*0.13,height*0.72,0.12))
+	# Blunt stepped stone pylons, no pointed launch-like silhouettes.
+	var h := height * 0.68
+	box(p+Vector3(0,0.7,0),Vector3(width*1.75,1.4,width*1.75),SAND)
+	box(p+Vector3(0,h*0.5+0.8,0),Vector3(width*1.20,h,width*1.20),STONE)
+	box(p+Vector3(0,h+0.8,0),Vector3(width*1.65,0.9,width*1.65),SAND)
+	box(p+Vector3(0,h+1.45,0),Vector3(width*1.32,0.48,width*1.32),IVORY)
+	box(p+Vector3(0,h*0.5+0.8,width*0.61),Vector3(width*0.50,h*0.72,0.19),DARK,0.5)
+	gold(p+Vector3(0,h*0.5+0.8,width*0.73),Vector3(width*0.10,h*0.61,0.12))
 
 func portico(y: float, w: float, d: float, height: float) -> void:
 	# A colonnaded open sanctuary, with sky and cloud visible between the columns.
@@ -114,30 +139,49 @@ func orbit_sanctuary() -> void:
 		ring_segment(center+Vector3(0,0,1.20),radius,a,0.21,1.8,GOLD,1.0)
 		if i%4 == 0:
 			piece(BOX,center+Vector3(cos(a)*radius,sin(a)*radius,1.40),Vector3(0.95,0.95,0.25),GOLD,1.0,Basis(Vector3.BACK,PI/4.0))
-	# A floating geometric stone needle within the open ring.
-	piece(TAPER,center+Vector3(0,3.15,0),Vector3(4.0,6.0,4.0),SAND)
-	piece(TAPER,center-Vector3(0,3.15,0),Vector3(4.0,6.0,4.0),IVORY,0.0,Basis(Vector3.RIGHT,PI))
-	piece(OCTAGON,center,Vector3(4.5,0.8,4.5),GOLD,1.0)
-	# Two independently suspended fragments echo the broken ring.
-	piece(BOX,Vector3(14,34,0),Vector3(2.6,4.4,3.0),SAND,0.0,Basis(Vector3.BACK,-0.35))
-
-func divided_spire() -> void:
-	slab(3.0,15.5,15.5,4.5)
-	piece(OCTAGON,Vector3(0,12,0),Vector3(9.3,15.0,9.3),SAND)
-	piece(OCTAGON,Vector3(0,19.6,0),Vector3(10.7,1.2,10.7),IVORY)
-	piece(OCTAGON,Vector3(0,20.5,0),Vector3(9.6,0.35,9.6),GOLD,1.0)
-	for a in range(4):
-		var angle := float(a)*PI*0.5
-		var radial := Vector3(cos(angle),0,sin(angle))
-		piece(BOX,radial*4.15+Vector3(0,12.5,0),Vector3(1.55,10.0,1.0),DARK,0.5,Basis(Vector3.UP,-angle+PI*0.5))
-		piece(BOX,radial*4.62+Vector3(0,12.5,0),Vector3(0.32,8.5,0.15),GOLD,1.0,Basis(Vector3.UP,-angle+PI*0.5))
-	# Upper tower separated by an uninterrupted air gap.
-	piece(TAPER,Vector3(0,31,0),Vector3(8.5,17.0,8.5),IVORY)
-	piece(OCTAGON,Vector3(0,23.0,0),Vector3(8.3,0.40,8.3),GOLD,1.0)
-	piece(PYRAMID,Vector3(0,41.8,0),Vector3(4.7,4.2,4.7),SAND)
+	# A massive rotating stone seal, separate from its broken orbit.
+	var m := float_group(center, 0.40, 0.060)
+	var rot := Basis(Vector3.RIGHT, PI*0.5)
+	piece(OCTAGON,center,Vector3(8.0,3.2,8.0),SAND,0.0,rot,m)
 	for side in [-1.0,1.0]:
-		column(Vector3(side*6.2,5.3,0),17.4,1.7)
-		piece(BOX,Vector3(side*7.2,30.6,0),Vector3(1.4,10.0,2.3),SAND,0.0,Basis(Vector3.BACK,side*0.18))
+		piece(OCTAGON,center+Vector3(0,0,side*1.63),Vector3(6.3,0.50,6.3),IVORY,0.0,rot,m)
+		piece(BOX,center+Vector3(0,0,side*1.94),Vector3(2.65,2.65,0.25),DARK,0.5,Basis(Vector3.BACK,PI/4.0),m)
+		for y in [-1.0,1.0]:
+			piece(BOX,center+Vector3(0,y*1.28,side*2.10),Vector3(1.85,0.18,0.15),GOLD,1.0,Basis.IDENTITY,m)
+	# Individually suspended fragments, moving slowly under their own weight.
+	for p in [Vector3(14,34,0),Vector3(-13.5,18.5,-0.5)]:
+		piece(BOX,p,Vector3(2.6,4.4,3.0),SAND,0.0,Basis(Vector3.BACK,-0.35),float_group(p,0.55,-0.031))
+
+func gravity_archive() -> void:
+	# Monumental hollow archive, with a levitating sacred stone inside.
+	slab(3.0,24,18,5.0)
+	slab(6.5,20,15,2.3)
+	for side in [-1.0,1.0]:
+		var x: float = side*8.25
+		box(Vector3(x,17,0),Vector3(5.5,19.5,12.5),STONE)
+		box(Vector3(x,9.0,0),Vector3(7.0,2.2,14.0),SAND)
+		box(Vector3(x,25.6,0),Vector3(7.1,1.7,14.1),IVORY)
+		for z in [-1.0,1.0]:
+			box(Vector3(x,17,z*6.4),Vector3(3.5,14.0,0.75),SAND)
+			box(Vector3(x,17,z*6.84),Vector3(1.8,9.5,0.18),DARK,0.5)
+			for y in [13.2,17.0,20.8]:
+				piece(BOX,Vector3(x,y,z*6.99),Vector3(1.12,1.12,0.16),GOLD,1.0,Basis(Vector3.BACK,PI/4.0))
+	# Weathered layered lintel and detached broad stone crown.
+	slab(28.0,24.5,16.8,3.3)
+	slab(30.1,21.0,14.5,1.2)
+	var crown := Vector3(0,35.7,0)
+	var cm := float_group(crown,0.40,0.0)
+	piece(BOX,crown,Vector3(18.5,3.0,12.0),SAND,0.0,Basis.IDENTITY,cm)
+	piece(BOX,crown+Vector3(0,1.5,0),Vector3(16.2,0.9,10.0),IVORY,0.0,Basis.IDENTITY,cm)
+	var core := Vector3(0,17.4,0)
+	var m := float_group(core,0.60,-0.043)
+	piece(BOX,core,Vector3(7.1,7.1,7.1),SAND,0.0,Basis.IDENTITY,m)
+	for side in [-1.0,1.0]:
+		for axis in [Vector3.RIGHT,Vector3.BACK]:
+			var r := Basis(Vector3.UP,PI/2.0) if axis == Vector3.RIGHT else Basis.IDENTITY
+			piece(BOX,core+axis*side*3.60,Vector3(5.1,5.1,0.25),IVORY,0.0,r,m)
+			piece(BOX,core+axis*side*3.76,Vector3(3.0,3.0,0.18),DARK,0.5,r*Basis(Vector3.BACK,PI/4.0),m)
+			piece(BOX,core+axis*side*3.88,Vector3(1.45,1.45,0.13),GOLD,1.0,r*Basis(Vector3.BACK,PI/4.0),m)
 
 func suspended_temple() -> void:
 	# Upper platform with inverted rock layers beneath it, hanging in midair.
@@ -176,11 +220,58 @@ func twin_arches() -> void:
 	piece(PYRAMID,Vector3(0,36.2,0),Vector3(9.4,8.0,8.0),SAND,0.0,Basis(Vector3.RIGHT,PI))
 	gold(Vector3(0,40.25,0),Vector3(7.0,0.20,6.0))
 
+func emit_face(st: SurfaceTool, points: Array, normal: Vector3) -> void:
+	var reverse: bool = (points[1]-points[0]).cross(points[2]-points[0]).dot(normal) > 0.0
+	for i in range(1,points.size()-1):
+		for j in ([0,i+1,i] if reverse else [0,i,i+1]):
+			st.set_normal(normal)
+			st.add_vertex(points[j])
+
+func beveled_box() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Broad planar faces and small physical bevels catch the sunset.
+	var cut := 0.475
+	for a in range(3):
+		var b := (a+1)%3
+		var c := (a+2)%3
+		for sign_value in [-1.0,1.0]:
+			var pts: Array = []
+			var n := Vector3.ZERO
+			n[a] = sign_value
+			for uv in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+				var v := Vector3.ZERO
+				v[a] = sign_value*0.5
+				v[b] = uv.x*cut
+				v[c] = uv.y*cut
+				pts.append(v)
+			emit_face(st,pts,n)
+	for a in range(3):
+		var b := (a+1)%3
+		var c := (a+2)%3
+		for sa in [-1.0,1.0]:
+			for sb in [-1.0,1.0]:
+				var pts: Array = []
+				for uv in [Vector2(0,-1),Vector2(1,-1),Vector2(1,1),Vector2(0,1)]:
+					var v := Vector3.ZERO
+					v[a] = sa*(0.5 if uv.x==0 else cut)
+					v[b] = sb*(cut if uv.x==0 else 0.5)
+					v[c] = uv.y*cut
+					pts.append(v)
+				var n := Vector3.ZERO
+				n[a]=sa
+				n[b]=sb
+				emit_face(st,pts,n.normalized())
+	for sx in [-1.0,1.0]:
+		for sy in [-1.0,1.0]:
+			for sz in [-1.0,1.0]:
+				var n := Vector3(sx,sy,sz)
+				emit_face(st,[n*Vector3(0.5,cut,cut),n*Vector3(cut,0.5,cut),n*Vector3(cut,cut,0.5)],n.normalized())
+	return st.commit()
+
 func mesh_for(kind: int) -> Mesh:
 	if kind == BOX:
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3.ONE
-		return mesh
+		return beveled_box()
 	var cylinder := CylinderMesh.new()
 	cylinder.height = 1.0
 	cylinder.bottom_radius = 0.5
@@ -204,9 +295,12 @@ func flush_batches() -> void:
 			mm.set_instance_transform(i,entries[i][0])
 			mm.set_instance_color(i,entries[i][1])
 			mm.set_instance_custom_data(i,Color(entries[i][2],0,0,1))
+			if entries[i][3] > 0:
+				moving.append([mm,i,entries[i][0],entries[i][3]])
 		var node := MultiMeshInstance3D.new()
 		node.name = "AncientStoneBatch_%s" % kind
 		node.multimesh = mm
+		node.extra_cull_margin = 4.0
 		node.material_override = mat
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		add_child(node)
