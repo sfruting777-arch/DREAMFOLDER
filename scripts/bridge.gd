@@ -382,13 +382,20 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 			continue
 		var center := rotation_center(walk, track)
 		var inward := Quaternion.IDENTITY
-		# Lower both upper arms by six degrees toward the torso in skeleton space.
+		# Keep upper arms near the torso, with clearance for the robe.
 		if joint in ["LeftArm", "RightArm"]:
 			var bone := skeleton.find_bone("mixamorig_" + joint)
 			var parent := skeleton.get_bone_parent(bone)
 			var parent_basis := skeleton.get_bone_global_rest(parent).basis.orthonormalized()
 			var local_axis := (parent_basis.inverse() * Vector3.FORWARD).normalized()
-			inward = Quaternion(local_axis, deg_to_rad(6.0 if joint == "LeftArm" else -6.0))
+			inward = Quaternion(local_axis, deg_to_rad(4.0 if joint == "LeftArm" else -4.0))
+		# A small outward forearm offset keeps the fingers off the robe.
+		if joint in ["LeftForeArm", "RightForeArm"]:
+			var bone := skeleton.find_bone("mixamorig_" + joint)
+			var parent := skeleton.get_bone_parent(bone)
+			var parent_basis := skeleton.get_bone_global_rest(parent).basis.orthonormalized()
+			var local_axis := (parent_basis.inverse() * Vector3.FORWARD).normalized()
+			inward = Quaternion(local_axis, deg_to_rad(-3.0 if joint == "LeftForeArm" else 3.0))
 		# Lower the raised clavicles without rotating the entire arm inward again.
 		var shoulder_offset := Quaternion.IDENTITY
 		if joint in ["LeftShoulder", "RightShoulder", "LeftArm", "RightArm"]:
