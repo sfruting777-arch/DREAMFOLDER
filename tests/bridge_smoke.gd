@@ -21,7 +21,7 @@ func run() -> void:
 	await steps(30)
 	if not verify(game.player.is_on_floor(), "spawn on deck"): return
 	if not verify(absf(game.hinge.rotation.x-PI*0.5)<0.01 and game.hinge.position.y+4.0<=-2.29 and game.panel_collider.disabled, "detached slab hangs vertically below bridge"): return
-	if not verify(game.hero_animation.get_animation_list().size() == 10 and game.hero_state == game.IDLE_CLIP, "nomad imported with ten animations and idle"): return
+	if not verify(game.hero_animation.get_animation_list().size() == 14 and game.hero_state == game.IDLE_CLIP, "nomad imported with fourteen animations and idle"): return
 	if not verify(game.camera.global_position.distance_to(game.player.global_position)>2.5, "third-person camera offset"): return
 	game.request_fold()
 	if not verify(not game.opened, "cannot fold from spawn"): return
