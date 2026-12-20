@@ -1,0 +1,50 @@
+name: Install licensed soundtrack
+on:
+  push:
+    paths:
+      - '.github/workflows/install-soundtrack.yml'
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install soundtrack and scene integration
+        run: |
+          mkdir -p assets/audio
+          curl --fail --location --retry 3 'https://www.scottbuckley.com.au/library/wp-content/uploads/2026/11/AndThenWeRest.mp3' -o assets/audio/AndThenWeRest.mp3
+          ffprobe -v error -show_entries format=duration assets/audio/AndThenWeRest.mp3
+          cat > scripts/background_music.gd <<'EOF'
+          extends AudioStreamPlayer
+
+          func _ready() -> void:
+              var music := stream as AudioStreamMP3
+              if music == null:
+                  return
+              music.loop = true
+              volume_db = -60.0
+              await get_tree().create_timer(2.0).timeout
+              play()
+              create_tween().tween_property(self, "volume_db", linear_to_db(0.4), 2.0)
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scenes/bridge.tscn')
+          s = p.read_text()
+          if 'BackgroundMusic' not in s:
+              s = s.replace('load_steps=2', 'load_steps=4')
+              s = s.replace('[node name="BridgeOfDreams"', '[ext_resource type="Script" path="res://scripts/background_music.gd" id="2"]\n[ext_resource type="AudioStream" path="res://assets/audio/AndThenWeRest.mp3" id="3"]\n\n[node name="BridgeOfDreams"')
+              s += '\n[node name="BackgroundMusic" type="AudioStreamPlayer" parent="."]\nstream = ExtResource("3")\nscript = ExtResource("2")\n'
+              p.write_text(s)
+          Path('assets/audio/CREDITS.md').write_text("'And Then We Rest' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au\n\nhttps://creativecommons.org/licenses/by/4.0/\nhttps://www.scottbuckley.com.au/library/and-then-we-rest/\nPlayback fades in and loops in game.\n")
+          p = Path('README.md')
+          s = p.read_text()
+          if 'And Then We Rest' not in s:
+              p.write_text(s + "\n## Music\n\n'And Then We Rest' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au\n")
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add assets/audio scripts/background_music.gd scenes/bridge.tscn README.md
+          git diff --cached --quiet || git commit -m "Add licensed ambient soundtrack with two-second delay"
+          git push origin HEAD:main
