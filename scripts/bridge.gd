@@ -41,6 +41,9 @@ const HERO_HEIGHT := 1.70
 const WALK_SPEED := 1.45475
 const WALK_NATIVE_SPEED := 1.21
 const CAMERA_DISTANCE := 3.6
+const GATE_CAMERA_FOV := 83.0
+const GATE_CAMERA_PITCH := 0.11
+const GATE_CAMERA_RISE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
 const WALK_CLIP := "walking_2_inplace"
 const CAST_CLIP := "mage_soell_cast_2"
@@ -667,8 +670,11 @@ func reset_player() -> void:
 	player.rotation.y = yaw
 	hero_facing = yaw + PI
 	hero.rotation.y = PI
-	camera_pivot.rotation.x = pitch
+	gate_camera_blend = 0.0
+	camera_pivot.position = Vector3(0,0.43,0)
+	camera_pivot.rotation = Vector3(pitch,0,0)
 	camera.position.z = CAMERA_DISTANCE
+	camera.fov = 72.0
 	hero_state = ""
 	play_hero(IDLE_CLIP, 1.0)
 	move_id = -1
@@ -748,11 +754,48 @@ func update_hero(direction: Vector3, delta: float) -> void:
 		play_hero(IDLE_CLIP,1.0)
 	hero.rotation.y = hero_facing-yaw
 
+# Fit the whole gate, including its widest separation and raised medallion.
+# Camera FOV is vertical (KEEP_HEIGHT); portrait devices need a longer shot.
+func gate_shot_distance(anchor: Vector3, shot_basis: Basis, aspect: float) -> float:
+	var tan_v := tan(deg_to_rad(GATE_CAMERA_FOV*0.5))*0.88
+	var tan_h := tan_v*maxf(aspect,0.25)
+	var inverse := shot_basis.inverse()
+	var distance := CAMERA_DISTANCE
+	for x in [-7.8,7.8]:
+		for y in [0.0,15.0]:
+			for z in [-3.4,3.4]:
+				var p := inverse*(time_gate.to_global(Vector3(x,y,z))-anchor)
+				distance=maxf(distance,p.z+maxf(absf(p.x)/tan_h,absf(p.y)/tan_v))
+	# Keep the hero's feet and raised hands within the same wide shot.
+	for x in [-0.8,0.8]:
+		for y in [-0.87,1.15]:
+			var p := inverse*(player.global_position+Vector3(x,y,0)-anchor)
+			distance=maxf(distance,p.z+maxf(absf(p.x)/tan_h,absf(p.y)/tan_v))
+	return distance
+
 func update_follow_camera(delta: float) -> void:
-	gate_camera_blend=lerpf(gate_camera_blend,time_gate.camera_focus,minf(delta*4.0,1.0))
-	camera_pivot.rotation.x=pitch+gate_camera_blend*0.12
-	var camera_distance := CAMERA_DISTANCE*(1.0+0.25*gate_camera_blend)
-	camera.fov=72.0+gate_camera_blend*7.0
+	# Hold the wide framing until the portal has fully opened; use one eased
+	# blend for position, orientation, and FOV so the return is just as smooth.
+	var target := 1.0 if time_gate.opening else 0.0
+	var transition := 0.80 if time_gate.opening else 1.35
+	gate_camera_blend=move_toward(gate_camera_blend,target,delta/transition)
+	var blend := smoothstep(0.0,1.0,gate_camera_blend)
+	var camera_distance := CAMERA_DISTANCE
+	var normal_pivot := Vector3(0,0.43,0)
+	if blend>0.0:
+		var anchor := Vector3(time_gate.global_position.x,player.global_position.y+GATE_CAMERA_RISE,player.global_position.z)
+		var wide_yaw := time_gate.global_rotation.y
+		var shot_basis := Basis(Vector3.UP,wide_yaw)*Basis(Vector3.RIGHT,GATE_CAMERA_PITCH)
+		var size := get_viewport().get_visible_rect().size
+		var aspect := size.x/maxf(size.y,1.0)
+		var wide_distance := gate_shot_distance(anchor,shot_basis,aspect)
+		camera_pivot.position=normal_pivot.lerp(player.to_local(anchor),blend)
+		camera_pivot.rotation=Vector3(lerpf(pitch,GATE_CAMERA_PITCH,blend),lerp_angle(0.0,wide_yaw-yaw,blend),0)
+		camera_distance=lerpf(CAMERA_DISTANCE,wide_distance,blend)
+	else:
+		camera_pivot.position=normal_pivot
+		camera_pivot.rotation=Vector3(pitch,0,0)
+	camera.fov=lerpf(72.0,GATE_CAMERA_FOV,blend)
 	var start := camera_pivot.global_position
 	var end := camera_pivot.to_global(Vector3(0,0,camera_distance))
 	var ray := PhysicsRayQueryParameters3D.create(start,end,1,[player.get_rid()])
@@ -760,7 +803,7 @@ func update_follow_camera(delta: float) -> void:
 	var desired := camera_distance
 	if not hit.is_empty():
 		desired = maxf(0.25,start.distance_to(hit.position)-0.18)
-	if desired < camera.position.z:
+	if desired < camera.position.z or (blend>0.0 and hit.is_empty()):
 		camera.position.z = desired
 	else:
 		camera.position.z = lerpf(camera.position.z,desired,minf(delta*10.0,1.0))
