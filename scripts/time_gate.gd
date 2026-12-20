@@ -555,14 +555,14 @@ func advance(delta: float,viewer_x: float) -> void:
 			var separation := moving_offsets[i]
 			var arc := Vector3(separation.x*0.23,0.28,0.40)*turn
 			var expanded := start_positions[i]+spread_dir*EXTRA_SPREAD*out
-			# A restrained resonance, not visible wobbling: millimetres of
-			# movement along the force axis, with no rapid angular oscillation.
-			# Shared pulse with a slight phase lag makes the stone feel connected.
+			# Readable from the cinematic wide shot: small, concentrated
+			# vertical vibrations rather than large multi-axis rocking.
+			# Offset phases suggest a resonance travelling through solid stone.
 			var local_age := age-float(i%3)*0.035
-			var stress := smoothstep(0.78,1.08,local_age)*(1.0-smoothstep(1.42,1.78,local_age))
-			var pulse := TAU*11.5*(local_age-0.78)+float(i)*0.12
-			var resonance := sin(pulse+0.2*sin(local_age*TAU*1.6))
-			var shiver := (spread_dir*resonance*0.008+Vector3.UP*sin(pulse+0.65)*0.0015)*stress
+			var stress := smoothstep(0.69,1.00,local_age)*(1.0-smoothstep(1.53,1.95,local_age))
+			var pulse := TAU*8.5*(local_age-0.69)+float(i)*0.16
+			var resonance := sin(pulse+0.22*sin(local_age*TAU*1.6))
+			var shiver := (Vector3.UP*resonance*0.041+spread_dir*sin(pulse+0.65)*0.013)*stress
 			var release_turn := moving_tilts[i]*0.80*out*(1.0-t)
 			part.position=expanded.lerp(moving_rests[i]+Vector3.UP*HOVER_HEIGHT,t)+arc+shiver-Vector3.UP*HOVER_HEIGHT*settle
 			part.rotation=start_rotations[i].lerp(base_rot,t)+moving_tilts[i]*turn*1.65+release_turn
