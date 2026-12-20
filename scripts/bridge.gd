@@ -1,6 +1,7 @@
 extends Node3D
 
 const STONE = preload("res://shaders/stone.gdshader")
+const BRIDGE_MOSAIC = preload("res://shaders/bridge_mosaic.gdshader")
 const SKY = preload("res://shaders/dream_sky.gdshader")
 const CLOUDS = preload("res://shaders/clouds.gdshader")
 const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
@@ -50,6 +51,16 @@ func material(color: Color) -> ShaderMaterial:
 	m.shader = STONE
 	m.set_shader_parameter("stone_color", color)
 	return m
+
+func bridge_material(center_z: float, folding := false, rim := false) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = BRIDGE_MOSAIC
+	mat.set_shader_parameter("origin_z", center_z)
+	mat.set_shader_parameter("folding_panel", folding)
+	mat.set_shader_parameter("rim", rim)
+	if rim:
+		mat.set_shader_parameter("stone_base", Color("#655747"))
+	return mat
 
 func box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material, solid := false) -> Node3D:
 	var holder := Node3D.new()
@@ -186,15 +197,13 @@ func build_bridge() -> void:
 	hinge.sync_to_physics = false
 	add_child(hinge)
 	hinge.position = Vector3(0,0,-32)
-	box(hinge, Vector3(0,-0.40,-4),Vector3(9.0,0.80,8.0),stone)
+	box(hinge, Vector3(0,-0.40,-4),Vector3(9.0,0.80,8.0),bridge_material(-36.0, true))
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(9,0.8,8)
 	collider.shape = shape
 	hinge.add_child(collider)
 	collider.position = Vector3(0,-0.4,-4)
-	for j in range(1,4):
-		box(hinge,Vector3(0,0.009,-2.0*j),Vector3(9,0.018,0.045),dark_stone)
 	# The raised fold should not obscure the nearby guardian's face.
 	for part in hinge.find_children("*", "MeshInstance3D", true, false):
 		(part as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -207,14 +216,12 @@ func build_bridge() -> void:
 func deck(start_z: float, end_z: float) -> void:
 	var length := start_z-end_z
 	var center := (start_z+end_z)*0.5
-	box(self,Vector3(0,-0.65,center),Vector3(9,1.3,length),stone,true)
+	box(self,Vector3(0,-0.65,center),Vector3(9,1.3,length),bridge_material(center),true)
 	for side in [-1,1]:
-		box(self,Vector3(side*4.33,0.12,center),Vector3(0.34,0.24,length),dark_stone,true)
-		box(self,Vector3(side*3.85,0.008,center),Vector3(0.06,0.016,length),dark_stone)
+		box(self,Vector3(side*4.33,0.12,center),Vector3(0.34,0.24,length),bridge_material(center, false, true),true)
 	var count := int(length/3.0)
 	for i in range(count):
 		var z := start_z-3.0*i-1.5
-		box(self,Vector3(0,0.008,z),Vector3(7.65,0.016,0.036),dark_stone)
 		if i % 3 == 0:
 			box(self,Vector3(0,-3.1,z),Vector3(7.5,4.0,1.0),dark_stone)
 
