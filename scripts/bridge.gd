@@ -311,6 +311,8 @@ func build_player() -> void:
 	hero.add_child(model)
 	var players := model.find_children("*", "AnimationPlayer", true, false)
 	hero_animation = players[0] as AnimationPlayer
+	var skeleton := model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	tune_hero_animations(skeleton)
 	hero_animation.get_animation(IDLE_CLIP).loop_mode = Animation.LOOP_LINEAR
 	hero_animation.get_animation(WALK_CLIP).loop_mode = Animation.LOOP_LINEAR
 	hero_animation.get_animation(CAST_CLIP).loop_mode = Animation.LOOP_NONE
@@ -324,6 +326,57 @@ func build_player() -> void:
 	camera.far = 850.0
 	camera.current = true
 	reset_player()
+
+# Edit local copies of imported clips; preserve the source rig and other moves.
+func tune_hero_animations(skeleton: Skeleton3D) -> void:
+	var source_library := hero_animation.get_animation_library("")
+	var local_library := AnimationLibrary.new()
+	for clip_name in source_library.get_animation_list():
+		var clip := source_library.get_animation(clip_name)
+		if clip_name == IDLE_CLIP or clip_name == WALK_CLIP or clip_name == CAST_CLIP:
+			clip = clip.duplicate() as Animation
+		local_library.add_animation(clip_name, clip)
+	hero_animation.remove_animation_library("")
+	hero_animation.add_animation_library("", local_library)
+	var idle := hero_animation.get_animation(IDLE_CLIP)
+	for track in range(idle.get_track_count()):
+		var bone_name := String(idle.track_get_path(track).get_concatenated_subnames())
+		var bone := skeleton.find_bone(bone_name)
+		if bone < 0:
+			continue
+		var joint := bone_name.trim_prefix("mixamorig_")
+		var planted := joint in ["Hips", "LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase", "RightUpLeg", "RightLeg", "RightFoot", "RightToeBase"]
+		var torso := joint in ["Spine", "Spine1", "Spine2", "Neck", "Head"]
+		var rest := skeleton.get_bone_rest(bone)
+		if idle.track_get_type(track) == Animation.TYPE_POSITION_3D and planted:
+			for key in range(idle.track_get_key_count(track)):
+				idle.track_set_key_value(track, key, rest.origin)
+		elif idle.track_get_type(track) == Animation.TYPE_ROTATION_3D and (planted or torso):
+			var upright := rest.basis.get_rotation_quaternion().normalized()
+			var center := rotation_center(idle, track)
+			for key in range(idle.track_get_key_count(track)):
+				var pose: Quaternion = idle.track_get_key_value(track, key)
+				# Keep feet planted; preserve soft breathing and head motion.
+				var amount := 0.0 if planted else (0.45 if joint in ["Neck", "Head"] else 0.25)
+				var motion := (center.inverse() * pose).normalized()
+				idle.track_set_key_value(track, key, (upright * Quaternion.IDENTITY.slerp(motion, amount)).normalized())
+	var walk := hero_animation.get_animation(WALK_CLIP)
+	for track in range(walk.get_track_count()):
+		var joint := String(walk.track_get_path(track).get_concatenated_subnames()).trim_prefix("mixamorig_")
+		if walk.track_get_type(track) != Animation.TYPE_ROTATION_3D or joint not in ["LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "LeftForeArm", "RightForeArm"]:
+			continue
+		var center := rotation_center(walk, track)
+		for key in range(walk.track_get_key_count(track)):
+			var pose: Quaternion = walk.track_get_key_value(track, key)
+			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), 0.6).normalized())
+
+func rotation_center(clip: Animation, track: int) -> Quaternion:
+	var center: Quaternion = clip.track_get_key_value(track, 0)
+	center = center.normalized()
+	for key in range(1, clip.track_get_key_count(track)):
+		var pose: Quaternion = clip.track_get_key_value(track, key)
+		center = center.slerp(pose.normalized(), 1.0 / float(key + 1)).normalized()
+	return center
 
 func reset_player() -> void:
 	player.position = Vector3(1.2,1.05,0.6)
