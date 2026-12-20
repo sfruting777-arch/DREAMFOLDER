@@ -14,6 +14,9 @@ const NOMAD = preload("res://assets/hero/nomad.gltf")
 const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 const FOLD_MAGIC = preload("res://scripts/fold_magic.gd")
+const ENABLE_GUARDIAN_GAZE := true
+const GUARDIAN_GAZE = preload("res://scripts/guardian_gaze.gd")
+var guardian_gaze = GUARDIAN_GAZE.new()
 var fold_magic: Node3D
 var magic_deck_materials: Array[ShaderMaterial] = []
 
@@ -278,6 +281,8 @@ func build_statues() -> void:
 		guardian.position.y = 0.499756 * model_scale
 		if i >= 2:
 			stabilize_guardian_shadows(guardian, i)
+		if ENABLE_GUARDIAN_GAZE:
+			guardian_gaze.setup(guardian, i)
 
 func stabilize_guardian_shadows(guardian: Node3D, guardian_index: int) -> void:
 	# Use static, baked sun visibility in the direct-light shader, rather than
@@ -868,6 +873,8 @@ func update_camera_debug() -> void:
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
 
 func _process(delta: float) -> void:
+	if ENABLE_GUARDIAN_GAZE and is_instance_valid(player):
+		guardian_gaze.update(player.global_position + Vector3.UP * 0.65, delta)
 	if is_instance_valid(fold_magic):
 		fold_magic.update_spell(delta, fold_progress, bridge_ready)
 
