@@ -411,6 +411,7 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 	# only the short seam using matched endpoint velocities, not leg IK.
 	stitch_walk_loop(walk)
 	soften_walk_crouch(walk, skeleton)
+	stabilize_walk_torso(walk, skeleton)
 
 func stitch_walk_loop(clip: Animation) -> void:
 	for track in range(clip.get_track_count()):
@@ -544,6 +545,45 @@ func soften_walk_crouch(clip: Animation, skeleton: Skeleton3D) -> void:
 	for key in range(frames):
 		for change in changes[key]:
 			clip.track_set_key_value(change[0], key, change[1])
+
+
+# Reduce the lateral swing of the upper body only. Keep the pelvis/legs
+# and the previously corrected global head orientation intact.
+func stabilize_walk_torso(clip: Animation, skeleton: Skeleton3D) -> void:
+	var spine := skeleton.find_bone("mixamorig_Spine")
+	var neck := skeleton.find_bone("mixamorig_Neck")
+	var head := skeleton.find_bone("mixamorig_Head")
+	var spine_track := clip.find_track(NodePath("Armature/Skeleton3D:mixamorig_Spine"), Animation.TYPE_ROTATION_3D)
+	var head_track := clip.find_track(NodePath("Armature/Skeleton3D:mixamorig_Head"), Animation.TYPE_ROTATION_3D)
+	var count := clip.track_get_key_count(spine_track)
+	var mean_x := 0.0
+	hero_animation.play(WALK_CLIP)
+	for key in range(count-1):
+		hero_animation.seek(clip.track_get_key_time(spine_track, key), true)
+		skeleton.force_update_all_bone_transforms()
+		mean_x += skeleton.get_bone_global_pose(neck).origin.x / float(count-1)
+	var spines: Array[Quaternion] = []
+	var heads: Array[Quaternion] = []
+	for key in range(count):
+		hero_animation.seek(clip.track_get_key_time(spine_track, key), true)
+		skeleton.force_update_all_bone_transforms()
+		var pivot := skeleton.get_bone_global_pose(spine).origin
+		var n := skeleton.get_bone_global_pose(neck).origin
+		var relative := n - pivot
+		var target_x := relative.x - (n.x - mean_x) * 0.40
+		var radius := Vector2(relative.x, relative.y).length()
+		var angle := atan2(relative.x, relative.y) - asin(clampf(target_x/radius, -1.0, 1.0))
+		var correction := Basis(Vector3.BACK, clampf(angle, deg_to_rad(-7.0), deg_to_rad(7.0)))
+		var spine_parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(spine)).basis.orthonormalized()
+		var head_parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(head)).basis.orthonormalized()
+		var spine_pose := skeleton.get_bone_pose_rotation(spine)
+		var head_pose := skeleton.get_bone_pose_rotation(head)
+		spines.append((spine_parent.inverse()*correction*spine_parent*Basis(spine_pose)).get_rotation_quaternion().normalized())
+		heads.append((head_parent.inverse()*correction.inverse()*head_parent*Basis(head_pose)).get_rotation_quaternion().normalized())
+	hero_animation.stop()
+	for key in range(count):
+		clip.track_set_key_value(spine_track, key, spines[key])
+		clip.track_set_key_value(head_track, key, heads[key])
 
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
