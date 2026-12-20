@@ -10,9 +10,10 @@ void vertex() {
     vec3 center = MODEL_MATRIX[3].xyz;
     phase = dot(center.xz, vec2(0.137,0.071));
     // Small, independent currents in addition to the slow cloud bank drift.
-    center += vec3(sin(TIME*0.043+phase)*1.55,
-                   sin(TIME*0.035+phase*1.7)*0.47,
-                   cos(TIME*0.037+phase)*0.95);
+    float wind = 0.11 + 0.025*sin(phase*0.43);
+    center += vec3(sin(TIME*wind+phase)*2.4,
+                   sin(TIME*0.095+phase*1.7)*0.8,
+                   cos(TIME*(wind+0.035)+phase)*4.8);
     cloud_center = center;
     vec3 forward = CAMERA_POSITION_WORLD-center;
     forward.y=0.0;
@@ -26,8 +27,8 @@ void fragment() {
     vec2 uv=UV;
     // Very slow micro-deformation so the puffs are not static images.
     float edge = sin(uv.x*3.14159265)*sin(uv.y*3.14159265);
-    uv += edge*0.006*vec2(sin(uv.y*19.0+TIME*0.16+phase),
-                          sin(uv.x*15.0-TIME*0.11+phase));
+    uv += edge*0.018*vec2(sin(uv.y*13.0+TIME*0.42+phase),
+                          sin(uv.x*10.0-TIME*0.31+phase));
     vec4 t=texture(cloud_texture,uv);
     float value=dot(t.rgb,vec3(0.2126,0.7152,0.0722));
     float lit=smoothstep(0.19,0.84,value);
