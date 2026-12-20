@@ -1,0 +1,56 @@
+extends Node
+# Audio only: never changes animation, physics, or camera.
+const STEPS: Array[AudioStream] = [
+	preload("res://assets/audio/sfx/step_stone_1.wav"),
+	preload("res://assets/audio/sfx/step_stone_2.wav"),
+	preload("res://assets/audio/sfx/step_stone_3.wav"),
+	preload("res://assets/audio/sfx/step_stone_4.wav"),
+]
+const SPELL := preload("res://assets/audio/sfx/bridge_spell.wav")
+# Heel contacts measured on the existing 1.1667-second walk cycle.
+const CONTACTS := [0.015, 0.633333]
+var foot: AudioStreamPlayer
+var magic: AudioStreamPlayer
+var last_position := -1.0
+var step_index := 0
+
+func _ready() -> void:
+	foot = AudioStreamPlayer.new()
+	foot.name = "StoneFootsteps"
+	foot.volume_db = -22.0
+	add_child(foot)
+	magic = AudioStreamPlayer.new()
+	magic.name = "BridgeSpell"
+	magic.stream = SPELL
+	magic.volume_db = -13.0
+	add_child(magic)
+
+func update_steps(walking: bool, animation_position: float) -> void:
+	if not walking:
+		last_position = -1.0
+		return
+	if last_position < 0.0:
+		last_position = animation_position
+		return
+	for contact in CONTACTS:
+		var crossed: bool
+		if animation_position >= last_position:
+			crossed = last_position < contact and animation_position >= contact
+		else:
+			crossed = last_position < contact or animation_position >= contact
+		if crossed:
+			foot.stream = STEPS[step_index % STEPS.size()]
+			foot.pitch_scale = 0.96 + 0.02 * float(step_index % 5)
+			foot.play()
+			step_index += 1
+	last_position = animation_position
+
+func play_spell() -> void:
+	last_position = -1.0
+	foot.stop()
+	magic.play()
+
+func reset_audio() -> void:
+	last_position = -1.0
+	foot.stop()
+	magic.stop()

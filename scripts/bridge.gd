@@ -14,6 +14,8 @@ const NOMAD = preload("res://assets/hero/nomad.gltf")
 const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 const FOLD_MAGIC = preload("res://scripts/fold_magic.gd")
+const SCENE_AUDIO = preload("res://scripts/scene_audio.gd")
+var scene_audio: Node
 var fold_magic: Node3D
 var magic_deck_materials: Array[ShaderMaterial] = []
 
@@ -77,6 +79,8 @@ func _ready() -> void:
 	build_statues()
 	build_player()
 	build_hud()
+	scene_audio = SCENE_AUDIO.new()
+	add_child(scene_audio)
 	fold_magic = FOLD_MAGIC.new()
 	add_child(fold_magic)
 	fold_magic.setup(hero.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D, magic_deck_materials)
@@ -644,6 +648,7 @@ func rotation_center(clip: Animation, track: int) -> Quaternion:
 	return center
 
 func reset_player() -> void:
+	if is_instance_valid(scene_audio): scene_audio.reset_audio()
 	player.position = Vector3(1.2,1.05,0.6)
 	player.velocity = Vector3.ZERO
 	yaw = -0.16
@@ -684,6 +689,7 @@ func request_fold() -> void:
 		hero_facing = atan2(-player.position.x,-36.0-player.position.z)
 		play_hero(CAST_CLIP, 1.0)
 		fold_magic.begin_spell()
+		scene_audio.play_spell()
 
 func play_hero(clip: String, rate: float) -> void:
 	if hero_state != clip:
@@ -928,6 +934,12 @@ func _physics_process(delta: float) -> void:
 	else: player.velocity.y=-0.1
 	player.move_and_slide()
 	update_hero(direction,delta)
+	var real_velocity := player.get_real_velocity()
+	var walking := hero_state == WALK_CLIP and player.is_on_floor() and Vector2(real_velocity.x, real_velocity.z).length() > 0.12 and not finished and not (opened and not bridge_ready)
+	if walking:
+		scene_audio.update_steps(true, hero_animation.current_animation_position)
+	else:
+		scene_audio.update_steps(false, 0.0)
 	update_follow_camera(delta)
 	debug_timer += delta
 	if debug_timer >= 0.2:
