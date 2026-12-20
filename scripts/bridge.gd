@@ -236,9 +236,12 @@ func build_statues() -> void:
 		guardian.scale = Vector3.ONE * model_scale
 		guardian.position.y = 0.499756 * model_scale
 		if i >= 2:
-			stabilize_guardian_shadows(guardian)
+			stabilize_guardian_shadows(guardian, i)
 
-func stabilize_guardian_shadows(guardian: Node3D) -> void:
+func stabilize_guardian_shadows(guardian: Node3D, guardian_index: int) -> void:
+	# Static, UV-space occlusion baked from the original mesh and the sunset
+	# direction. No camera-dependent shadow lookup and no runtime raycasts.
+	var occlusion: Texture2D = preload("res://assets/statues/guardian_03_occlusion.png") if guardian_index == 2 else preload("res://assets/statues/guardian_04_occlusion.png")
 	# These two statues exhibit view-dependent shadow-map patches on iOS.
 	# Keep their PBR lighting and cast shadows; only bypass receiving shadow maps.
 	var meshes := guardian.find_children("*", "MeshInstance3D", true, false)
@@ -254,6 +257,10 @@ func stabilize_guardian_shadows(guardian: Node3D) -> void:
 				continue
 			# Each guardian is a unique imported scene/material, not a shared asset.
 			original.disable_receive_shadows = true
+			original.ao_enabled = true
+			original.ao_texture = occlusion
+			original.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+			original.ao_light_affect = 1.0
 
 func build_player() -> void:
 	player = CharacterBody3D.new()
