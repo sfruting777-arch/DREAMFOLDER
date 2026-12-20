@@ -111,20 +111,21 @@ void fragment() {
 			vec2 q = vec2(ax-3.45,tz);
 			float motif = min(diamond(q,0.30),diamond(q,0.16));
 			gold = max(gold,line_mask(motif,0.018,aa));
-			// Four spaced medallions align with the existing statue pedestals.
-			float idx = floor((-uv.y+3.0)/20.0);
-			vec2 m = vec2(uv.x,uv.y+7.0+20.0*idx);
+			// Align the medallions with the guardians' 78-degree facing axis at deck center.
+			float idx = floor((-uv.y+5.3)/20.0);
+			vec2 m = vec2(uv.x,uv.y+4.7+20.0*idx)/1.5;
+			float med_aa = aa/1.5;
 			float radius = length(m);
 			if (idx>=0.0 && idx<4.0 && radius<1.55) {
 				base = mix(base,base*0.79,1.0-smoothstep(1.31,1.40,radius));
 				groove *= smoothstep(1.32,1.45,radius);
 				float rings = min(abs(radius-1.29),abs(radius-1.13));
-				gold = max(gold,line_mask(rings,0.023,aa));
+				gold = max(gold,line_mask(rings,0.023,med_aa));
 				float tick_angle = atan(m.y,m.x);
 				float ticks = abs(sin(tick_angle*12.0))*radius/12.0;
-				float tick = line_mask(ticks,0.018,aa)*smoothstep(0.96,1.01,radius)*(1.0-smoothstep(1.07,1.11,radius));
+				float tick = line_mask(ticks,0.018,med_aa)*smoothstep(0.96,1.01,radius)*(1.0-smoothstep(1.07,1.11,radius));
 				gold = max(gold,tick);
-				gold = max(gold,line_mask(guardian_symbol(m,idx),0.033,aa));
+				gold = max(gold,line_mask(guardian_symbol(m,idx),0.033,med_aa));
 			}
 			if (folding_panel) {
 				// A dedicated fold insignia moves with the hinged deck.
