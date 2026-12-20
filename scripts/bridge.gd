@@ -356,6 +356,22 @@ func build_hud() -> void:
 	controls.offset_right=350
 	controls.offset_bottom=-12
 
+func clear_touch_state() -> void:
+	move_id = -1
+	look_id = -1
+	fold_id = -1
+	move_vector = Vector2.ZERO
+	if is_instance_valid(player):
+		player.velocity.x = 0.0
+		player.velocity.z = 0.0
+
+func _notification(what: int) -> void:
+	# iOS can suspend the app without delivering touch-up events.
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		clear_touch_state()
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player): return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -373,6 +389,12 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var vs := get_viewport().get_visible_rect().size
 		if event.pressed:
+			# A fresh press with a reused touch index must not inherit a stale gesture.
+			if event.index == move_id:
+				move_id = -1
+				move_vector = Vector2.ZERO
+			if event.index == look_id: look_id = -1
+			if event.index == fold_id: fold_id = -1
 			if event.position.x>vs.x-140 and event.position.y<80:
 				reset_level()
 				return
@@ -390,7 +412,7 @@ func _input(event: InputEvent) -> void:
 				move_vector=Vector2.ZERO
 			if event.index==look_id: look_id=-1
 			if event.index==fold_id:
-				request_fold()
+				if not event.canceled: request_fold()
 				fold_id=-1
 	if event is InputEventScreenDrag:
 		if event.index==move_id:
