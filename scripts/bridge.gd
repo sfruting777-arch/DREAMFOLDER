@@ -708,6 +708,7 @@ func request_action() -> void:
 		hero_facing = atan2(-player.position.x,-81.0-player.position.z)
 		play_hero(CAST_CLIP,1.0)
 		time_gate.begin()
+		scene_audio.play_gate()
 		fold_magic.begin_spell(time_gate.to_global(time_gate.medallion.position),false)
 	else:
 		request_fold()

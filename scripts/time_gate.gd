@@ -4,10 +4,13 @@ extends Node3D
 const STONE = preload("res://shaders/time_gate_stone.gdshader")
 const WINDOW = preload("res://shaders/time_gate_window.gdshader")
 const VISTA_SKY = preload("res://shaders/time_gate_sky.gdshader")
-const DURATION := 7.05
-const ASSEMBLED_AT := 2.75
-const SETTLED_AT := 3.60
-const OPEN_AT := 3.90
+const EXPANDED_AT := 1.00
+const ASSEMBLY_START := 1.63
+const ASSEMBLED_AT := 4.05
+const SETTLED_AT := 4.90
+const OPEN_AT := 5.20
+const DURATION := 8.35
+const EXTRA_SPREAD := 1.5
 const HOVER_HEIGHT := 0.78
 const FX_SHADER = preload("res://shaders/gate_motes.gdshader")
 const THREAD_SHADER = preload("res://shaders/gate_threads.gdshader")
@@ -438,14 +441,14 @@ func fx_update() -> void:
 	var count := 0
 	var line_count := 0
 	if opening:
-		var beam := smoothstep(0.16,0.58,age)*(1.0-smoothstep(2.25,2.85,age))
+		var beam := smoothstep(0.16,0.58,age)*(1.0-smoothstep(2.60,3.20,age))
 		for h in range(hand_points.size()):
 			for j in range(18):
 				var t := fposmod(age*0.84+float(j)/18.0,1.0)
 				var pos := curve_point(hand_points[h],medallion.position+Vector3(0,0,0.48),t,float(h)*PI)
 				mote(count,pos,0.075+0.065*sin(t*PI),Color(1,0.78,0.29,beam*sin(t*PI)))
 				count+=1
-		var binding := smoothstep(0.65,1.15,age)*(1.0-smoothstep(3.45,3.72,age))
+		var binding := smoothstep(0.65,1.15,age)*(1.0-smoothstep(SETTLED_AT-0.15,OPEN_AT-0.18,age))
 		if binding>0.005:
 			for k in range(moving_parts.size()-1):
 				var a := medallion.position+Vector3(0,0,0.45)
@@ -464,7 +467,7 @@ func fx_update() -> void:
 				mote(count,pos,0.24+dust_age*0.24,Color(0.55,0.43,0.29,(1.0-dust_age/1.1)*0.32))
 				count+=1
 	if window.visible:
-		var ready := smoothstep(OPEN_AT,6.60,age)
+		var ready := smoothstep(OPEN_AT,DURATION-0.45,age)
 		for j in range(42):
 			var t := fposmod(float(j)/42.0+idle_age*0.055,1.0)*4.0
 			var side := int(t)
@@ -518,6 +521,19 @@ func begin() -> void:
 	opening=true
 	age=0.0
 
+func burst_direction(i: int) -> Vector3:
+	# Every assembly has a distinct escape trajectory. Bases and side piers
+	# separate in depth; upper and lower sectors cannot cross the bridge deck.
+	var directions: Array[Vector3] = [
+		Vector3(-1.32,0.20,0.72),Vector3(-1.24,0.47,-0.70),
+		Vector3(1.32,0.20,0.72),Vector3(1.24,0.47,-0.70),
+		Vector3(0.0,1.42,-0.47),
+		Vector3(1.07,0.08,1.05),Vector3(0.0,1.11,1.0),
+		Vector3(-1.07,0.08,1.05),Vector3(0.0,0.18,1.49),
+		Vector3(0.0,0.26,1.47)
+	]
+	return directions[i].normalized()
+
 func advance(delta: float,viewer_x: float) -> void:
 	idle_age+=delta
 	if not opening and not opened:
@@ -525,17 +541,29 @@ func advance(delta: float,viewer_x: float) -> void:
 		return
 	if opening:
 		age=minf(age+delta,DURATION)
-		camera_focus=smoothstep(0.0,0.8,age)*(1.0-smoothstep(6.45,DURATION,age))
+		camera_focus=smoothstep(0.0,0.8,age)*(1.0-smoothstep(DURATION-0.60,DURATION,age))
 		var settle := smoothstep(ASSEMBLED_AT+0.10,SETTLED_AT,age)
 		for i in range(moving_parts.size()):
 			var part := moving_parts[i]
 			var base_rot := Vector3(PI*0.5,0,0) if part==medallion else Vector3.ZERO
-			var t := smoothstep(0.30+float(i%3)*0.13,ASSEMBLED_AT,age)
+			# Stone pieces first break farther apart, in distinct three-dimensional
+			# directions. The bottom sector travels forward rather than underground.
+			var spread_dir := burst_direction(i)
+			var out := smoothstep(0.04,EXPANDED_AT,age)
+			var t := smoothstep(ASSEMBLY_START+float(i%3)*0.10,ASSEMBLED_AT,age)
 			var turn := sin(t*PI)
 			var separation := moving_offsets[i]
 			var arc := Vector3(separation.x*0.23,0.28,0.40)*turn
-			part.position=start_positions[i].lerp(moving_rests[i]+Vector3.UP*HOVER_HEIGHT,t)+arc-Vector3.UP*HOVER_HEIGHT*settle
-			part.rotation=start_rotations[i].lerp(base_rot,t)+moving_tilts[i]*turn*1.65
+			var expanded := start_positions[i]+spread_dir*EXTRA_SPREAD*out
+			# The shaking is exclusively in the stone, with smooth entrance and
+			# exit and different phases, never in the player or camera.
+			var stress := smoothstep(0.58,0.96,age)*(1.0-smoothstep(1.62,1.98,age))
+			var phase := float(i)*1.83
+			var shiver := Vector3(sin(age*TAU*6.7+phase),sin(age*TAU*5.3+phase*1.4),cos(age*TAU*7.1+phase))*0.072*stress
+			var twist := Vector3(sin(age*TAU*5.4+phase),cos(age*TAU*6.2+phase),sin(age*TAU*4.9-phase))*0.018*stress
+			var release_turn := moving_tilts[i]*0.80*out*(1.0-t)
+			part.position=expanded.lerp(moving_rests[i]+Vector3.UP*HOVER_HEIGHT,t)+arc+shiver-Vector3.UP*HOVER_HEIGHT*settle
+			part.rotation=start_rotations[i].lerp(base_rot,t)+moving_tilts[i]*turn*1.65+release_turn+twist
 			if part==medallion:
 				part.position.z+=0.68*turn
 				part.rotation.y+=0.63*turn
@@ -545,8 +573,8 @@ func advance(delta: float,viewer_x: float) -> void:
 				if collision.disabled: collision.set_deferred("disabled",false)
 		if age>=OPEN_AT:
 			var extract := smoothstep(OPEN_AT,OPEN_AT+0.85,age)
-			var separate := smoothstep(OPEN_AT+0.40,6.60,age)
-			var lift := smoothstep(OPEN_AT+0.30,6.60,age)
+			var separate := smoothstep(OPEN_AT+0.40,DURATION-0.45,age)
+			var lift := smoothstep(OPEN_AT+0.30,DURATION-0.45,age)
 			for i in range(panels.size()):
 				var dir := panel_directions[i]
 				var spread := 2.5 if i%2==0 else (2.8 if i==1 else 3.35)
@@ -560,8 +588,8 @@ func advance(delta: float,viewer_x: float) -> void:
 			if not window.visible and age>=OPEN_AT+0.5:
 				window.show()
 				preview.render_target_update_mode=SubViewport.UPDATE_WHEN_VISIBLE
-			window_mat.set_shader_parameter("reveal",smoothstep(OPEN_AT+0.5,6.64,age))
-		var charge := smoothstep(0.35,0.80,age)*(1.0-0.67*smoothstep(6.05,DURATION,age))
+			window_mat.set_shader_parameter("reveal",smoothstep(OPEN_AT+0.5,DURATION-0.41,age))
+		var charge := smoothstep(0.35,0.80,age)*(1.0-0.67*smoothstep(DURATION-1.00,DURATION,age))
 		for mat in materials:
 			mat.set_shader_parameter("charge",charge)
 			mat.set_shader_parameter("charge_front",(age-0.48)*3.1)

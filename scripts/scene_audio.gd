@@ -7,10 +7,12 @@ const STEPS: Array[AudioStream] = [
 	preload("res://assets/audio/sfx/step_stone_4.wav"),
 ]
 const SPELL := preload("res://assets/audio/sfx/bridge_spell.wav")
+const GATE_ASSEMBLY := preload("res://assets/audio/sfx/gate_assembly.ogg")
 # Heel contacts measured on the existing 1.1667-second walk cycle.
 const CONTACTS := [0.015, 0.633333]
 var foot: AudioStreamPlayer
 var magic: AudioStreamPlayer
+var gate_sound: AudioStreamPlayer
 var last_position := -1.0
 var step_index := 0
 
@@ -24,6 +26,11 @@ func _ready() -> void:
 	magic.stream = SPELL
 	magic.volume_db = -18.0
 	add_child(magic)
+	gate_sound = AudioStreamPlayer.new()
+	gate_sound.name = "MonumentalGateAssembly"
+	gate_sound.stream = GATE_ASSEMBLY
+	gate_sound.volume_db = -14.0
+	add_child(gate_sound)
 
 func update_steps(walking: bool, animation_position: float) -> void:
 	if not walking:
@@ -50,7 +57,13 @@ func play_spell() -> void:
 	foot.stop()
 	magic.play()
 
+func play_gate() -> void:
+	last_position = -1.0
+	foot.stop()
+	gate_sound.play()
+
 func reset_audio() -> void:
 	last_position = -1.0
 	foot.stop()
 	magic.stop()
+	gate_sound.stop()

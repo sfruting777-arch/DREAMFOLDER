@@ -7,4 +7,4 @@ https://creativecommons.org/licenses/by/4.0/
 
 The original MP3 is unmodified. Game playback applies volume control, a 1.8-second start/loop offset to skip the near-silent lead-in, fades and looping.
 
-Stone footsteps and bridge spell: original synthesized sound effects created for DREAMFOLDER.
+Stone footsteps, bridge spell and gate assembly: original synthesized sound effects created for DREAMFOLDER.
