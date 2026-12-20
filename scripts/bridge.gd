@@ -22,7 +22,7 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const WALK_SPEED := 2.35
+const WALK_SPEED := 2.15
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
 const WALK_CLIP := "Walking"
@@ -363,12 +363,35 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 	var walk := hero_animation.get_animation(WALK_CLIP)
 	for track in range(walk.get_track_count()):
 		var joint := String(walk.track_get_path(track).get_concatenated_subnames()).trim_prefix("mixamorig_")
-		if walk.track_get_type(track) != Animation.TYPE_ROTATION_3D or joint not in ["LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "LeftForeArm", "RightForeArm"]:
+		var kind := walk.track_get_type(track)
+		if kind == Animation.TYPE_POSITION_3D and joint == "Hips":
+			# Reduce side-to-side sway and vertical bounce without shortening the stride.
+			var count := walk.track_get_key_count(track)
+			var center := Vector3.ZERO
+			for key in range(count):
+				var position: Vector3 = walk.track_get_key_value(track, key)
+				center += position
+			center /= float(count)
+			for key in range(count):
+				var position: Vector3 = walk.track_get_key_value(track, key)
+				position.x = lerpf(center.x, position.x, 0.7)
+				position.y = lerpf(center.y, position.y, 0.85)
+				walk.track_set_key_value(track, key, position)
+		if kind != Animation.TYPE_ROTATION_3D:
+			continue
+		var amount := 1.0
+		if joint in ["LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "LeftForeArm", "RightForeArm"]:
+			amount = 0.42
+		elif joint in ["Spine", "Spine1", "Spine2", "Neck", "Head"]:
+			amount = 0.55
+		elif joint == "Hips":
+			amount = 0.85
+		if amount == 1.0:
 			continue
 		var center := rotation_center(walk, track)
 		for key in range(walk.track_get_key_count(track)):
 			var pose: Quaternion = walk.track_get_key_value(track, key)
-			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), 0.6).normalized())
+			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
 	var center: Quaternion = clip.track_get_key_value(track, 0)
