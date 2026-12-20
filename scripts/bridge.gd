@@ -401,10 +401,12 @@ func _input(event: InputEvent) -> void:
 			if event.position.x>vs.x-235 and event.position.y>vs.y-130 and can_fold():
 				fold_id=event.index
 				fold_origin=event.position
-			elif event.position.x<vs.x*0.5 and move_id==-1:
-				move_id=event.index
-				move_origin=event.position
-			elif look_id==-1:
+			elif event.position.x<vs.x*0.5:
+				if move_id==-1:
+					move_id=event.index
+					move_origin=event.position
+			else:
+				# A new right-side press always reclaims camera control.
 				look_id=event.index
 		else:
 			if event.index==move_id:
@@ -419,8 +421,14 @@ func _input(event: InputEvent) -> void:
 			move_vector=((event.position-move_origin)/75.0).limit_length(1.0)
 		elif event.index==look_id:
 			look(event.relative,0.0035)
-		elif event.index==fold_id and event.position.y-fold_origin.y>30:
-			request_fold()
+		elif event.index==fold_id:
+			if event.position.y-fold_origin.y>30:
+				request_fold()
+		elif event.position.x>=get_viewport().get_visible_rect().size.x*0.5:
+			# Some host overlays swallow the initial press after resuming.
+			# Recover the look gesture from an otherwise unclaimed drag.
+			look_id=event.index
+			look(event.relative,0.0035)
 
 func look(relative: Vector2, sensitivity: float) -> void:
 	yaw -= relative.x*sensitivity
