@@ -389,9 +389,22 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 			var parent_basis := skeleton.get_bone_global_rest(parent).basis.orthonormalized()
 			var local_axis := (parent_basis.inverse() * Vector3.FORWARD).normalized()
 			inward = Quaternion(local_axis, deg_to_rad(6.0 if joint == "LeftArm" else -6.0))
+		# Lower the raised clavicles without rotating the entire arm inward again.
+		var shoulder_offset := Quaternion.IDENTITY
+		if joint in ["LeftShoulder", "RightShoulder", "LeftArm", "RightArm"]:
+			var left := joint.begins_with("Left")
+			var shoulder := skeleton.find_bone("mixamorig_LeftShoulder" if left else "mixamorig_RightShoulder")
+			var shoulder_basis := skeleton.get_bone_global_rest(shoulder).basis.orthonormalized()
+			var axis := (shoulder_basis.inverse() * Vector3.FORWARD).normalized()
+			shoulder_offset = Quaternion(axis, deg_to_rad(5.0 if left else -17.0))
 		for key in range(walk.track_get_key_count(track)):
 			var pose: Quaternion = walk.track_get_key_value(track, key)
-			walk.track_set_key_value(track, key, (inward * center.slerp(pose.normalized(), amount)).normalized())
+			var adjusted := (inward * center.slerp(pose.normalized(), amount)).normalized()
+			if joint in ["LeftShoulder", "RightShoulder"]:
+				adjusted = adjusted * shoulder_offset
+			elif joint in ["LeftArm", "RightArm"]:
+				adjusted = shoulder_offset.inverse() * adjusted
+			walk.track_set_key_value(track, key, adjusted.normalized())
 
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
