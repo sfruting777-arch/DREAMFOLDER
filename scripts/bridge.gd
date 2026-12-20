@@ -227,8 +227,9 @@ func deck(start_z: float, end_z: float) -> void:
 			box(self,Vector3(0,-3.1,z),Vector3(7.5,4.0,1.0),dark_stone)
 
 func build_statues() -> void:
-	for i in range(7):
-		var z := -7.0-i*11.3
+	# Four distinct guardians, spaced clear of the folding span.
+	for i in range(4):
+		var z := -7.0-i*20.0
 		var base := Node3D.new()
 		add_child(base)
 		base.position = Vector3(-10.8,-1.1,z)
