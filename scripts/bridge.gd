@@ -7,6 +7,7 @@ const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
 const CUMULUS = preload("res://shaders/cumulus.gdshader")
 const GUARDIAN_01 = preload("res://assets/statues/guardian_01.glb")
 const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
+const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -207,6 +208,9 @@ func build_bridge() -> void:
 	collider.position = Vector3(0,-0.4,-4)
 	for j in range(1,4):
 		box(hinge,Vector3(0,0.009,-2.0*j),Vector3(9,0.018,0.045),dark_stone)
+	# The raised fold should not obscure the nearby guardian's face.
+	for part in hinge.find_children("*", "MeshInstance3D", true, false):
+		(part as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hinge.rotation.x = fold_angle
 	# Finish portal is a landmark, not a separate chapter yet.
 	box(self,Vector3(-2.4,3.2,-81),Vector3(1.25,6.4,2),dark_stone,true)
@@ -235,15 +239,15 @@ func build_statues() -> void:
 		add_child(base)
 		base.position = Vector3(-10.8,-1.1,z)
 		base.rotation.y = deg_to_rad(78.0)
-		var s := 1.0 if i < 2 else 1.0 + 0.08*sin(float(i)*2.1)
+		var s := 1.0 if i < 3 else 1.0 + 0.08*sin(float(i)*2.1)
 		base.scale = Vector3.ONE*s
 		box(base,Vector3(0,-0.8,0),Vector3(8,1.6,6.7),dark_stone)
-		if i < 2:
+		if i < 3:
 			# Meshy guardian uses +Z as the face direction. Keep the original
 			# bridge-facing orientation and seat the model's base on its pedestal.
-			var model: PackedScene = GUARDIAN_01 if i == 0 else GUARDIAN_02
+			var model: PackedScene = [GUARDIAN_01, GUARDIAN_02, GUARDIAN_03][i]
 			var guardian := model.instantiate() as Node3D
-			guardian.name = "Guardian01_Gravity" if i == 0 else "Guardian02_Time"
+			guardian.name = ["Guardian01_Gravity", "Guardian02_Time", "Guardian03_Space"][i]
 			base.add_child(guardian)
 			var model_scale := 11.5 / 0.999512
 			guardian.scale = Vector3.ONE * model_scale
