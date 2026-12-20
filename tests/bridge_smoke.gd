@@ -21,16 +21,21 @@ func run() -> void:
 	await steps(30)
 	if not verify(game.player.is_on_floor(), "spawn on deck"): return
 	if not verify(absf(game.hinge.rotation.x-PI*0.5)<0.01 and game.hinge.position.y+4.0<=-2.29 and game.panel_collider.disabled, "detached slab hangs vertically below bridge"): return
+	if not verify(game.hero_animation.get_animation_list().size() == 10 and game.hero_state == game.IDLE_CLIP, "nomad imported with ten animations and idle"): return
+	if not verify(game.camera.global_position.distance_to(game.player.global_position)>2.5, "third-person camera offset"): return
 	game.request_fold()
 	if not verify(not game.opened, "cannot fold from spawn"): return
 	game.yaw=0.0
 	game.move_vector=Vector2(0,-1)
-	await steps(335)
+	await steps(100)
+	if not verify(game.hero_state == game.WALK_CLIP, "walk animation plays during motion"): return
+	await steps(640)
 	game.move_vector=Vector2.ZERO
 	await steps(20)
 	print("Approach: ",game.player.position)
 	if not verify(game.can_fold(), "player can approach fold"): return
 	game.request_fold()
+	if not verify(game.hero_state == game.CAST_CLIP, "fold triggers magic cast animation"): return
 	await steps(45)
 	if not verify(game.hinge.position.y > -6.3 and absf(game.hinge.rotation.x-PI*0.5)<0.01 and game.panel_collider.disabled, "panel rises vertically without collision"): return
 	await steps(70)
@@ -38,9 +43,9 @@ func run() -> void:
 	await steps(100)
 	if not verify(game.opened and game.bridge_ready and absf(game.hinge.rotation.x)<0.01 and absf(game.hinge.position.y+0.4)<0.01 and not game.panel_collider.disabled, "panel settles flush and becomes walkable"): return
 	game.move_vector=Vector2(0,-1)
-	await steps(180)
+	await steps(420)
 	if not verify(game.player.position.z < -43 and game.player.is_on_floor(), "cross folded bridge"): return
-	await steps(460)
+	await steps(1050)
 	if not verify(game.finished, "reach chapter exit"): return
 	game.reset_level()
 	await steps(30)

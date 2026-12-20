@@ -10,11 +10,23 @@ const GUARDIAN_01 = preload("res://assets/statues/guardian_01.glb")
 const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
 const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
 const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
+const NOMAD = preload("res://assets/hero/nomad.gltf")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
 var player: CharacterBody3D
 var camera: Camera3D
+var camera_pivot: Node3D
+var hero: Node3D
+var hero_animation: AnimationPlayer
+var hero_facing := PI
+var hero_state := ""
+const HERO_HEIGHT := 1.70
+const WALK_SPEED := 2.35
+const CAMERA_DISTANCE := 3.6
+const IDLE_CLIP := "Long_Breathe_and_Look_Around"
+const WALK_CLIP := "Walking"
+const CAST_CLIP := "mage_soell_cast_2"
 # Detached panel, rotating around its own center (not a hinge).
 var hinge: AnimatableBody3D
 var panel_collider: CollisionShape3D
@@ -27,7 +39,7 @@ const FOLD_SETTLE_TIME := 0.65
 const FOLD_DURATION := FOLD_LIFT_TIME + FOLD_TURN_TIME + FOLD_SETTLE_TIME
 var fold_progress := 0.0
 var bridge_ready := false
-var pitch := -0.06
+var pitch := -0.22
 var yaw := -0.16
 var opened := false
 var finished := false
@@ -289,10 +301,26 @@ func build_player() -> void:
 	capsule.height = 1.72
 	collider.shape = capsule
 	player.add_child(collider)
+	# The imported model has 1.75 m height, with its origin at the feet.
+	hero = Node3D.new()
+	hero.name = "SunlitNomad"
+	player.add_child(hero)
+	hero.position.y = -capsule.height*0.5
+	var model := NOMAD.instantiate() as Node3D
+	model.scale = Vector3.ONE*(HERO_HEIGHT/1.75)
+	hero.add_child(model)
+	var players := model.find_children("*", "AnimationPlayer", true, false)
+	hero_animation = players[0] as AnimationPlayer
+	hero_animation.get_animation(IDLE_CLIP).loop_mode = Animation.LOOP_LINEAR
+	hero_animation.get_animation(WALK_CLIP).loop_mode = Animation.LOOP_LINEAR
+	hero_animation.get_animation(CAST_CLIP).loop_mode = Animation.LOOP_NONE
+	camera_pivot = Node3D.new()
+	player.add_child(camera_pivot)
+	camera_pivot.position = Vector3(0,0.43,0)
 	camera = Camera3D.new()
-	player.add_child(camera)
-	camera.position = Vector3(0,0.67,0)
-	camera.fov = 75
+	camera_pivot.add_child(camera)
+	camera.position = Vector3(0,0,CAMERA_DISTANCE)
+	camera.fov = 72
 	camera.far = 850.0
 	camera.current = true
 	reset_player()
@@ -301,9 +329,14 @@ func reset_player() -> void:
 	player.position = Vector3(1.2,1.05,0.6)
 	player.velocity = Vector3.ZERO
 	yaw = -0.16
-	pitch = -0.06
+	pitch = -0.22
 	player.rotation.y = yaw
-	camera.rotation.x = pitch
+	hero_facing = yaw + PI
+	hero.rotation.y = PI
+	camera_pivot.rotation.x = pitch
+	camera.position.z = CAMERA_DISTANCE
+	hero_state = ""
+	play_hero(IDLE_CLIP, 1.0)
 	move_id = -1
 	look_id = -1
 	fold_id = -1
@@ -326,6 +359,45 @@ func can_fold() -> bool:
 func request_fold() -> void:
 	if not finished and can_fold() and not opened:
 		opened = true
+		player.velocity.x = 0.0
+		player.velocity.z = 0.0
+		hero_facing = atan2(-player.position.x,-36.0-player.position.z)
+		play_hero(CAST_CLIP, 1.0)
+
+func play_hero(clip: String, rate: float) -> void:
+	if hero_state != clip:
+		hero_state = clip
+		hero_animation.speed_scale = 1.0
+		hero_animation.play(clip, 0.14)
+	hero_animation.speed_scale = rate
+
+func update_hero(direction: Vector3, delta: float) -> void:
+	var speed := Vector2(player.velocity.x,player.velocity.z).length()
+	if opened and not bridge_ready:
+		# Keep the feet planted during the spell; camera is still free to orbit.
+		pass
+	elif direction.length_squared() > 0.01 and speed > 0.1:
+		hero_facing = lerp_angle(hero_facing,atan2(direction.x,direction.z),minf(1.0,delta*11.0))
+		play_hero(WALK_CLIP,clampf(speed/1.8,0.75,1.35))
+	elif speed > 0.12:
+		play_hero(WALK_CLIP,clampf(speed/1.8,0.65,1.35))
+	else:
+		play_hero(IDLE_CLIP,1.0)
+	hero.rotation.y = hero_facing-yaw
+
+func update_follow_camera(delta: float) -> void:
+	camera_pivot.rotation.x = pitch
+	var start := camera_pivot.global_position
+	var end := camera_pivot.to_global(Vector3(0,0,CAMERA_DISTANCE))
+	var ray := PhysicsRayQueryParameters3D.create(start,end,1,[player.get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	var desired := CAMERA_DISTANCE
+	if not hit.is_empty():
+		desired = maxf(0.25,start.distance_to(hit.position)-0.18)
+	if desired < camera.position.z:
+		camera.position.z = desired
+	else:
+		camera.position.z = lerpf(camera.position.z,desired,minf(delta*10.0,1.0))
 
 func update_floating_bridge(delta: float) -> void:
 	if not opened or bridge_ready:
@@ -487,7 +559,7 @@ func _input(event: InputEvent) -> void:
 
 func look(relative: Vector2, sensitivity: float) -> void:
 	yaw -= relative.x*sensitivity
-	pitch=clampf(pitch-relative.y*sensitivity,-1.25,1.25)
+	pitch=clampf(pitch-relative.y*sensitivity,-1.22,1.15)
 
 func update_camera_debug() -> void:
 	var p := camera.global_position
@@ -501,7 +573,6 @@ func _physics_process(delta: float) -> void:
 		cloud_bank.position.z = sin(elapsed * 0.011) * 2.4
 	update_floating_bridge(delta)
 	player.rotation.y=yaw
-	camera.rotation.x=pitch
 	var axis := move_vector
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): axis.y-=1
 	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): axis.y+=1
@@ -509,12 +580,14 @@ func _physics_process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): axis.x+=1
 	axis=axis.limit_length(1.0)
 	var direction := player.transform.basis * Vector3(axis.x,0,axis.y)
-	if finished: direction=Vector3.ZERO
-	player.velocity.x=move_toward(player.velocity.x,direction.x*5.2,20.0*delta)
-	player.velocity.z=move_toward(player.velocity.z,direction.z*5.2,20.0*delta)
+	if finished or (opened and not bridge_ready): direction=Vector3.ZERO
+	player.velocity.x=move_toward(player.velocity.x,direction.x*WALK_SPEED,16.0*delta)
+	player.velocity.z=move_toward(player.velocity.z,direction.z*WALK_SPEED,16.0*delta)
 	if not player.is_on_floor(): player.velocity.y-=18.0*delta
 	else: player.velocity.y=-0.1
 	player.move_and_slide()
+	update_hero(direction,delta)
+	update_follow_camera(delta)
 	debug_timer += delta
 	if debug_timer >= 0.2:
 		debug_timer = 0.0
