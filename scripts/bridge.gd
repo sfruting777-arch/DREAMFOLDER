@@ -13,6 +13,9 @@ const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
 const NOMAD = preload("res://assets/hero/nomad.gltf")
 const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
+const FOLD_MAGIC = preload("res://scripts/fold_magic.gd")
+var fold_magic: Node3D
+var magic_deck_materials: Array[ShaderMaterial] = []
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -71,6 +74,9 @@ func _ready() -> void:
 	build_statues()
 	build_player()
 	build_hud()
+	fold_magic = FOLD_MAGIC.new()
+	add_child(fold_magic)
+	fold_magic.setup(hero.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D, magic_deck_materials)
 
 func material(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -86,6 +92,8 @@ func bridge_material(center_z: float, folding := false, rim := false) -> ShaderM
 	mat.set_shader_parameter("rim", rim)
 	if rim:
 		mat.set_shader_parameter("stone_base", Color("#655747"))
+	else:
+		magic_deck_materials.append(mat)
 	return mat
 
 func box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material, solid := false) -> Node3D:
@@ -623,6 +631,7 @@ func reset_level() -> void:
 	finished = false
 	fold_progress = 0.0
 	bridge_ready = false
+	if is_instance_valid(fold_magic): fold_magic.reset_spell()
 	panel_collider.set_deferred("disabled", true)
 	fold_angle = PI * 0.5
 	hinge.position.y = PANEL_HIDDEN_Y
@@ -639,6 +648,7 @@ func request_fold() -> void:
 		player.velocity.z = 0.0
 		hero_facing = atan2(-player.position.x,-36.0-player.position.z)
 		play_hero(CAST_CLIP, 1.0)
+		fold_magic.begin_spell()
 
 func play_hero(clip: String, rate: float) -> void:
 	if hero_state != clip:
@@ -856,6 +866,10 @@ func update_camera_debug() -> void:
 	var p := camera.global_position
 	var heading := fposmod(-rad_to_deg(yaw),360.0)
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
+
+func _process(delta: float) -> void:
+	if is_instance_valid(fold_magic):
+		fold_magic.update_spell(delta, fold_progress, bridge_ready)
 
 func _physics_process(delta: float) -> void:
 	elapsed += delta
