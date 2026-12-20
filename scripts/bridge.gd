@@ -8,10 +8,10 @@ const CUMULUS = preload("res://shaders/cumulus.gdshader")
 const GUARDIAN_01 = preload("res://assets/statues/guardian_01.glb")
 const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
 const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
+const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
-var statue_stone: ShaderMaterial
 var player: CharacterBody3D
 var camera: Camera3D
 var hinge: AnimatableBody3D
@@ -39,7 +39,6 @@ func _ready() -> void:
 	rng.seed = 7105
 	stone = material(Color("#a38b6d"))
 	dark_stone = material(Color("#66584c"))
-	statue_stone = material(Color("#8d795f"))
 	build_environment()
 	build_bridge()
 	build_statues()
@@ -71,18 +70,6 @@ func box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material, solid := fa
 		collision.shape = b
 		body.add_child(collision)
 	return holder
-
-func ellipsoid(parent: Node3D, pos: Vector3, dims: Vector3, mat: Material) -> MeshInstance3D:
-	var mesh := MeshInstance3D.new()
-	var sphere := SphereMesh.new()
-	sphere.radial_segments = 24
-	sphere.rings = 14
-	mesh.mesh = sphere
-	mesh.material_override = mat
-	parent.add_child(mesh)
-	mesh.position = pos
-	mesh.scale = dims
-	return mesh
 
 func build_environment() -> void:
 	var env := Environment.new()
@@ -232,41 +219,22 @@ func deck(start_z: float, end_z: float) -> void:
 			box(self,Vector3(0,-3.1,z),Vector3(7.5,4.0,1.0),dark_stone)
 
 func build_statues() -> void:
-	# Four distinct guardians, spaced clear of the folding span.
-	for i in range(4):
-		var z := -7.0-i*20.0
+	# Four unique guardians at a 20 m interval.
+	var models: Array[PackedScene] = [GUARDIAN_01, GUARDIAN_02, GUARDIAN_03, GUARDIAN_04]
+	var names := ["Guardian01_Gravity", "Guardian02_Time", "Guardian03_Space", "Guardian04_Infinity"]
+	for i in range(models.size()):
 		var base := Node3D.new()
 		add_child(base)
-		base.position = Vector3(-10.8,-1.1,z)
+		base.position = Vector3(-10.8,-1.1,-7.0-i*20.0)
 		base.rotation.y = deg_to_rad(78.0)
-		var s := 1.0 if i < 3 else 1.0 + 0.08*sin(float(i)*2.1)
-		base.scale = Vector3.ONE*s
 		box(base,Vector3(0,-0.8,0),Vector3(8,1.6,6.7),dark_stone)
-		if i < 3:
-			# Meshy guardian uses +Z as the face direction. Keep the original
-			# bridge-facing orientation and seat the model's base on its pedestal.
-			var model: PackedScene = [GUARDIAN_01, GUARDIAN_02, GUARDIAN_03][i]
-			var guardian := model.instantiate() as Node3D
-			guardian.name = ["Guardian01_Gravity", "Guardian02_Time", "Guardian03_Space"][i]
-			base.add_child(guardian)
-			var model_scale := 11.5 / 0.999512
-			guardian.scale = Vector3.ONE * model_scale
-			guardian.position.y = 0.499756 * model_scale
-			continue
-		# Temporary placeholders until each distinct guardian is available.
-		ellipsoid(base,Vector3(0,2.0,0),Vector3(6.4,4.8,4.4),statue_stone)
-		ellipsoid(base,Vector3(0,4.5,0),Vector3(2.7,4.5,2.7),statue_stone)
-		ellipsoid(base,Vector3(0,8.0,0),Vector3(5.1,7.0,4.7),statue_stone)
-		ellipsoid(base,Vector3(0,6.4,0.55),Vector3(4.3,4.1,4.2),statue_stone)
-		for side in [-1,1]:
-			ellipsoid(base,Vector3(side*2.40,7.4,0),Vector3(0.82,1.8,0.8),statue_stone)
-			ellipsoid(base,Vector3(side*1.04,8.0,2.05),Vector3(1.4,0.56,0.50),dark_stone)
-			var brow := ellipsoid(base,Vector3(side*1.04,8.38,2.02),Vector3(1.8,0.55,0.78),statue_stone)
-			brow.rotation.z=side*0.12
-			ellipsoid(base,Vector3(side*1.4,7.15,1.87),Vector3(1.85,1.5,0.9),statue_stone)
-		ellipsoid(base,Vector3(0,7.52,2.5),Vector3(0.92,2.1,1.4),statue_stone)
-		ellipsoid(base,Vector3(0,6.24,2.36),Vector3(1.9,0.25,0.65),dark_stone)
-		ellipsoid(base,Vector3(0,5.77,2.03),Vector3(2.5,0.92,0.78),statue_stone)
+		# Meshy models share +Z face direction and identical normalized height.
+		var guardian := models[i].instantiate() as Node3D
+		guardian.name = names[i]
+		base.add_child(guardian)
+		var model_scale := 11.5 / 0.999512
+		guardian.scale = Vector3.ONE * model_scale
+		guardian.position.y = 0.499756 * model_scale
 
 func build_player() -> void:
 	player = CharacterBody3D.new()
