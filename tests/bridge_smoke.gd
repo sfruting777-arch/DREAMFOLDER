@@ -20,6 +20,7 @@ func run() -> void:
 	root.add_child(game)
 	await steps(30)
 	if not verify(game.player.is_on_floor(), "spawn on deck"): return
+	if not verify(absf(game.hinge.rotation.x-PI*0.5)<0.01 and game.hinge.position.y+4.0<=-2.29 and game.panel_collider.disabled, "detached slab hangs vertically below bridge"): return
 	game.request_fold()
 	if not verify(not game.opened, "cannot fold from spawn"): return
 	game.yaw=0.0
@@ -30,8 +31,12 @@ func run() -> void:
 	print("Approach: ",game.player.position)
 	if not verify(game.can_fold(), "player can approach fold"): return
 	game.request_fold()
-	await steps(110)
-	if not verify(game.opened and absf(game.hinge.rotation.x)<0.01, "bridge fully lowered"): return
+	await steps(45)
+	if not verify(game.hinge.position.y > -6.3 and absf(game.hinge.rotation.x-PI*0.5)<0.01 and game.panel_collider.disabled, "panel rises vertically without collision"): return
+	await steps(70)
+	if not verify(game.hinge.position.y > 0.9 and game.hinge.rotation.x > 0.01 and game.hinge.rotation.x < PI*0.5 and game.panel_collider.disabled, "panel rotates around its center above the gap"): return
+	await steps(100)
+	if not verify(game.opened and game.bridge_ready and absf(game.hinge.rotation.x)<0.01 and absf(game.hinge.position.y+0.4)<0.01 and not game.panel_collider.disabled, "panel settles flush and becomes walkable"): return
 	game.move_vector=Vector2(0,-1)
 	await steps(180)
 	if not verify(game.player.position.z < -43 and game.player.is_on_floor(), "cross folded bridge"): return
@@ -39,7 +44,7 @@ func run() -> void:
 	if not verify(game.finished, "reach chapter exit"): return
 	game.reset_level()
 	await steps(30)
-	if not verify(not game.finished and not game.opened and game.player.is_on_floor(), "reset works"): return
+	if not verify(not game.finished and not game.opened and not game.bridge_ready and game.panel_collider.disabled and absf(game.hinge.position.y+6.3)<0.01 and game.player.is_on_floor(), "reset works"): return
 	game.player.position=Vector3(30,-25,0)
 	await steps(4)
 	if not verify(game.player.position.x<3 and game.player.position.z>0, "fall respawn"): return

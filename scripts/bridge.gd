@@ -15,12 +15,23 @@ var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
 var player: CharacterBody3D
 var camera: Camera3D
+# Detached panel, rotating around its own center (not a hinge).
 var hinge: AnimatableBody3D
+var panel_collider: CollisionShape3D
+const PANEL_HIDDEN_Y := -6.3
+const PANEL_RAISED_Y := 1.0
+const PANEL_FINAL_Y := -0.4
+const FOLD_LIFT_TIME := 1.35
+const FOLD_TURN_TIME := 1.25
+const FOLD_SETTLE_TIME := 0.65
+const FOLD_DURATION := FOLD_LIFT_TIME + FOLD_TURN_TIME + FOLD_SETTLE_TIME
+var fold_progress := 0.0
+var bridge_ready := false
 var pitch := -0.06
 var yaw := -0.16
 var opened := false
 var finished := false
-var fold_angle := deg_to_rad(72.0)
+var fold_angle := PI * 0.5
 var move_id := -1
 var look_id := -1
 var fold_id := -1
@@ -196,14 +207,14 @@ func build_bridge() -> void:
 	hinge.name = "FoldableBridge"
 	hinge.sync_to_physics = false
 	add_child(hinge)
-	hinge.position = Vector3(0,0,-32)
-	box(hinge, Vector3(0,-0.40,-4),Vector3(9.0,0.80,8.0),bridge_material(-36.0, true))
-	var collider := CollisionShape3D.new()
+	hinge.position = Vector3(0,PANEL_HIDDEN_Y,-36)
+	box(hinge, Vector3.ZERO,Vector3(9.0,0.80,8.0),bridge_material(-36.0, true))
+	panel_collider = CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(9,0.8,8)
-	collider.shape = shape
-	hinge.add_child(collider)
-	collider.position = Vector3(0,-0.4,-4)
+	panel_collider.shape = shape
+	panel_collider.disabled = true
+	hinge.add_child(panel_collider)
 	# The raised fold should not obscure the nearby guardian's face.
 	for part in hinge.find_children("*", "MeshInstance3D", true, false):
 		(part as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -301,7 +312,11 @@ func reset_player() -> void:
 func reset_level() -> void:
 	opened = false
 	finished = false
-	fold_angle = deg_to_rad(72.0)
+	fold_progress = 0.0
+	bridge_ready = false
+	panel_collider.set_deferred("disabled", true)
+	fold_angle = PI * 0.5
+	hinge.position.y = PANEL_HIDDEN_Y
 	hinge.rotation.x = fold_angle
 	reset_player()
 
@@ -311,6 +326,32 @@ func can_fold() -> bool:
 func request_fold() -> void:
 	if not finished and can_fold() and not opened:
 		opened = true
+
+func update_floating_bridge(delta: float) -> void:
+	if not opened or bridge_ready:
+		return
+	fold_progress = minf(fold_progress + delta, FOLD_DURATION)
+	if fold_progress < FOLD_LIFT_TIME:
+		# Raise vertically, clear of both banks, with no attachment.
+		var t := smoothstep(0.0,1.0,fold_progress/FOLD_LIFT_TIME)
+		hinge.position.y = lerpf(PANEL_HIDDEN_Y,PANEL_RAISED_Y,t)
+		fold_angle = PI * 0.5
+	elif fold_progress < FOLD_LIFT_TIME + FOLD_TURN_TIME:
+		# Rotate around the slab's own center while hovering above the gap.
+		var t := smoothstep(0.0,1.0,(fold_progress-FOLD_LIFT_TIME)/FOLD_TURN_TIME)
+		hinge.position.y = PANEL_RAISED_Y
+		fold_angle = lerpf(PI * 0.5,0.0,t)
+	else:
+		# Lower the horizontal surface precisely into the existing deck.
+		var t := smoothstep(0.0,1.0,(fold_progress-FOLD_LIFT_TIME-FOLD_TURN_TIME)/FOLD_SETTLE_TIME)
+		hinge.position.y = lerpf(PANEL_RAISED_Y,PANEL_FINAL_Y,t)
+		fold_angle = 0.0
+	hinge.rotation.x = fold_angle
+	if fold_progress >= FOLD_DURATION:
+		hinge.position.y = PANEL_FINAL_Y
+		hinge.rotation.x = 0.0
+		panel_collider.set_deferred("disabled", false)
+		bridge_ready = true
 
 func make_label(text_value: String, size: int) -> Label:
 	var l := Label.new()
@@ -353,7 +394,7 @@ func build_hud() -> void:
 	hint.offset_top=-100
 	hint.offset_bottom=-52
 	hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	fold_label=make_label("↓  FOLD",25)
+	fold_label=make_label("↑  FOLD",25)
 	root.add_child(fold_label)
 	fold_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	fold_label.offset_left=-220
@@ -436,7 +477,7 @@ func _input(event: InputEvent) -> void:
 		elif event.index==look_id:
 			look(event.relative,0.0035)
 		elif event.index==fold_id:
-			if event.position.y-fold_origin.y>30:
+			if absf(event.position.y-fold_origin.y)>30:
 				request_fold()
 		elif event.position.x>=get_viewport().get_visible_rect().size.x*0.5:
 			# Some host overlays swallow the initial press after resuming.
@@ -458,9 +499,7 @@ func _physics_process(delta: float) -> void:
 	if is_instance_valid(cloud_bank):
 		cloud_bank.position.x = sin(elapsed * 0.018) * 3.5
 		cloud_bank.position.z = sin(elapsed * 0.011) * 2.4
-	var target := 0.0 if opened else deg_to_rad(72.0)
-	fold_angle=move_toward(fold_angle,target,0.85*delta)
-	hinge.rotation.x=fold_angle
+	update_floating_bridge(delta)
 	player.rotation.y=yaw
 	camera.rotation.x=pitch
 	var axis := move_vector
@@ -486,6 +525,6 @@ func _physics_process(delta: float) -> void:
 	fold_label.visible=can_fold() and not opened and not finished
 	if finished: hint.text="CHAPTER I COMPLETE"
 	elif fold_label.visible: hint.text="Fold the bridge to continue"
-	elif opened and fold_angle>0.02: hint.text="Space is unfolding..."
+	elif opened and not bridge_ready: hint.text="Space is unfolding..."
 	elif elapsed<7.0: hint.text="CHAPTER I  ·  BRIDGE OF DREAMS"
 	else: hint.text=""
