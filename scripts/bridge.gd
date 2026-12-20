@@ -239,11 +239,9 @@ func build_statues() -> void:
 			stabilize_guardian_shadows(guardian, i)
 
 func stabilize_guardian_shadows(guardian: Node3D, guardian_index: int) -> void:
-	# Static, UV-space occlusion baked from the original mesh and the sunset
-	# direction. No camera-dependent shadow lookup and no runtime raycasts.
-	var occlusion: Texture2D = preload("res://assets/statues/guardian_03_occlusion.png") if guardian_index == 2 else preload("res://assets/statues/guardian_04_occlusion.png")
-	# These two statues exhibit view-dependent shadow-map patches on iOS.
-	# Keep their PBR lighting and cast shadows; only bypass receiving shadow maps.
+	# Use static, baked sun visibility in the direct-light shader, rather than
+	# the renderer's camera-dependent shadow maps or ambient-occlusion channel.
+	var visibility: Texture2D = preload("res://assets/statues/guardian_03_sun_visibility.png") if guardian_index == 2 else preload("res://assets/statues/guardian_04_sun_visibility.png")
 	var meshes := guardian.find_children("*", "MeshInstance3D", true, false)
 	if guardian is MeshInstance3D:
 		meshes.push_front(guardian)
@@ -255,12 +253,13 @@ func stabilize_guardian_shadows(guardian: Node3D, guardian_index: int) -> void:
 			var original := mesh_instance.get_active_material(surface) as BaseMaterial3D
 			if original == null:
 				continue
-			# Each guardian is a unique imported scene/material, not a shared asset.
-			original.disable_receive_shadows = true
-			original.ao_enabled = true
-			original.ao_texture = occlusion
-			original.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-			original.ao_light_affect = 1.0
+			var fixed_sun := ShaderMaterial.new()
+			fixed_sun.shader = preload("res://shaders/guardian_static_sun.gdshader")
+			fixed_sun.set_shader_parameter("stone_albedo", original.albedo_texture)
+			fixed_sun.set_shader_parameter("stone_orm", original.roughness_texture)
+			fixed_sun.set_shader_parameter("stone_normal", original.normal_texture)
+			fixed_sun.set_shader_parameter("sun_visibility_map", visibility)
+			mesh_instance.set_surface_override_material(surface, fixed_sun)
 
 func build_player() -> void:
 	player = CharacterBody3D.new()
