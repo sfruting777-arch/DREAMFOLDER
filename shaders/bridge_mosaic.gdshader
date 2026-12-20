@@ -84,6 +84,8 @@ void fragment() {
 	vec3 base = stone_base.rgb*(0.79+0.24*broad+0.12*medium+0.065*fine);
 	base *= 1.0-0.105*veining;
 	float gold = 0.0;
+	float magic = 0.0;
+	float halo = 0.0;
 	float groove = 0.0;
 	float aa = clamp(max(fwidth(uv.x),fwidth(uv.y))*0.7,0.003,0.07);
 
@@ -112,8 +114,8 @@ void fragment() {
 			float motif = min(diamond(q,0.30),diamond(q,0.16));
 			gold = max(gold,line_mask(motif,0.018,aa));
 			// Align the medallions with the guardians' 78-degree facing axis at deck center.
-			float idx = floor((-uv.y+5.3)/20.0);
-			vec2 m = vec2(uv.x,uv.y+4.7+20.0*idx)/1.5;
+			float idx = floor((-uv.y+4.9)/20.0);
+			vec2 m = vec2(uv.x,uv.y+5.1+20.0*idx)/1.5;
 			float med_aa = aa/1.5;
 			float radius = length(m);
 			if (idx>=0.0 && idx<4.0 && radius<1.55) {
@@ -125,7 +127,13 @@ void fragment() {
 				float ticks = abs(sin(tick_angle*12.0))*radius/12.0;
 				float tick = line_mask(ticks,0.018,med_aa)*smoothstep(0.96,1.01,radius)*(1.0-smoothstep(1.07,1.11,radius));
 				gold = max(gold,tick);
-				gold = max(gold,line_mask(guardian_symbol(m,idx),0.033,med_aa));
+				float glyph = guardian_symbol(m,idx);
+				float glyph_line = line_mask(glyph,0.033,med_aa);
+				gold = max(gold,glyph_line);
+				magic = max(max(line_mask(rings,0.023,med_aa),tick),glyph_line);
+				// A soft, fixed surface halo also works on the mobile Compatibility renderer.
+				float glow_distance = min(rings,glyph);
+				halo = 1.0-smoothstep(0.025,0.14,glow_distance);
 			}
 			if (folding_panel) {
 				// A dedicated fold insignia moves with the hinged deck.
@@ -143,4 +151,7 @@ void fragment() {
 	ROUGHNESS = mix(0.84,0.44,gold);
 	METALLIC = gold*0.43;
 	SPECULAR = mix(0.35,0.48,gold);
+	// Subtle breathing light, confined to the four guardian seals.
+	float breath = 0.92 + 0.08*sin(TIME*0.82);
+	EMISSION = vec3(1.0,0.56,0.18)*(magic*0.30+halo*0.065)*breath;
 }
