@@ -398,6 +398,7 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 	# Shorten the ankle travel and reduce knee flex; compensate pelvis height
 	# to preserve the grounded step. Bake both leg chains without editing the mesh.
 	shorten_walk_stride(skeleton, walk)
+	plant_walk_soles(skeleton, walk)
 
 func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
 	var chains: Array[Dictionary] = []
@@ -504,6 +505,159 @@ func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
 					smooth = smooth.slerp(sample,weight/(total+weight)).normalized()
 					total += weight
 				walk.track_insert_key(track, walk.length * float(frame) / float(intervals), smooth)
+
+# Use the actual imported boot geometry rather than the toe bone as a floor
+# proxy. Restore a flat support phase but retain the heel strike and toe roll.
+func plant_walk_soles(skeleton: Skeleton3D, walk: Animation) -> void:
+	var count := maxi(1,int(round(walk.length*60.0)))
+	var foot_tracks: Array[Dictionary] = []
+	for side in ["Left","Right"]:
+		for part in ["Foot","ToeBase"]:
+			var joint: String = "mixamorig_"+side+part
+			var bone := skeleton.find_bone(joint)
+			var track := walk.find_track(NodePath("Armature/Skeleton3D:"+joint),Animation.TYPE_ROTATION_3D)
+			if bone >= 0 and track >= 0:
+				foot_tracks.append({"bone":bone,"track":track,"toe":part=="ToeBase","offset":0.0 if side=="Left" else 0.5,"keys":[]})
+	if foot_tracks.size() != 4:
+		return
+	hero_animation.play(WALK_CLIP)
+	for frame in range(count+1):
+		var t := float(frame)/count
+		hero_animation.seek(walk.length*t,true)
+		skeleton.force_update_all_bone_transforms()
+		for entry in foot_tracks:
+			var bone: int = entry.bone
+			var phase := fposmod(t+float(entry.offset),1.0)
+			var flat := smoothstep(0.21,0.32,phase)*(1.0-smoothstep(0.53,0.72,phase))
+			var current := skeleton.get_bone_pose_rotation(bone).normalized()
+			var desired: Quaternion
+			if entry.toe:
+				desired = skeleton.get_bone_rest(bone).basis.get_rotation_quaternion().normalized()
+			else:
+				var global_pose := skeleton.get_bone_global_pose(bone).basis.get_rotation_quaternion().normalized()
+				var global_rest := skeleton.get_bone_global_rest(bone).basis.get_rotation_quaternion().normalized()
+				var forward := (global_pose*global_rest.inverse())*Vector3.BACK
+				var heading := atan2(forward.x,forward.z)
+				var flat_global := Quaternion(Vector3.UP,heading)*global_rest
+				var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(bone)).basis.get_rotation_quaternion().normalized()
+				desired = (parent.inverse()*flat_global).normalized()
+			entry.keys.append(current.slerp(desired,flat*0.95).normalized())
+	hero_animation.stop()
+	for entry in foot_tracks:
+		var track: int = entry.track
+		while walk.track_get_key_count(track)>0:
+			walk.track_remove_key(track,walk.track_get_key_count(track)-1)
+		for frame in range(count+1):
+			walk.track_insert_key(track,walk.length*float(frame)/count,entry.keys[frame])
+	# Sample boot sole vertices, including their skin weights, in the final pose.
+	var mesh_instance := hero.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D
+	var skin := mesh_instance.skin
+	var arrays := mesh_instance.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var influences := int(joints.size()/vertices.size())
+	var soles: Array[int] = []
+	for i in range(vertices.size()):
+		if vertices[i].y < 0.055:
+			soles.append(i)
+	if skin == null or soles.is_empty():
+		return
+	var bind_bones: Array[int] = []
+	for i in range(skin.get_bind_count()):
+		var bone := skin.get_bind_bone(i)
+		if bone<0:
+			bone = skeleton.find_bone(skin.get_bind_name(i))
+		if bone<0:
+			return
+		bind_bones.append(bone)
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var hip_track := walk.find_track(NodePath("Armature/Skeleton3D:mixamorig_Hips"),Animation.TYPE_POSITION_3D)
+	var locations: Array[Vector3] = []
+	var offsets: Array[float] = []
+	var legs: Array[Dictionary] = []
+	for side in ["Left","Right"]:
+		var bones: Array[int] = []
+		var tracks: Array[int] = []
+		for part in ["UpLeg","Leg","Foot"]:
+			var joint: String = "mixamorig_"+side+part
+			bones.append(skeleton.find_bone(joint))
+			tracks.append(walk.find_track(NodePath("Armature/Skeleton3D:"+joint),Animation.TYPE_ROTATION_3D))
+		legs.append({"bones":bones,"tracks":tracks,"keys":[]})
+	hero_animation.play(WALK_CLIP)
+	for frame in range(count+1):
+		var t := walk.length*float(frame)/count
+		hero_animation.seek(t,true)
+		skeleton.force_update_all_bone_transforms()
+		var transforms: Array[Transform3D] = []
+		for i in range(bind_bones.size()):
+			transforms.append(skeleton.get_bone_global_pose(bind_bones[i])*skin.get_bind_pose(i))
+		var lowest := INF
+		var sole_heights := [INF,INF]
+		for i in soles:
+			var point := Vector3.ZERO
+			for j in range(influences):
+				var k := i*influences+j
+				if weights[k]>0.0001:
+					point += (transforms[joints[k]]*vertices[i])*weights[k]
+			lowest = minf(lowest,point.y)
+			var side := 0 if vertices[i].x>0.0 else 1
+			sole_heights[side] = minf(sole_heights[side],point.y)
+		for side in range(2):
+			var leg := legs[side]
+			var ids: Array[int] = leg.bones
+			var phase := fposmod(float(frame)/count+0.5*side,1.0)
+			var support := smoothstep(0.22,0.30,phase)*(1.0-smoothstep(0.55,0.69,phase))
+			var lower_by := minf(0.04,sole_heights[side]-lowest)*support
+			leg.keys.append(lower_support_foot(skeleton,ids,lower_by))
+		locations.append(skeleton.get_bone_pose_position(hips))
+		offsets.append(0.001-lowest)
+	hero_animation.stop()
+	for leg in legs:
+		for i in range(3):
+			var track: int = leg.tracks[i]
+			while walk.track_get_key_count(track)>0:
+				walk.track_remove_key(track,walk.track_get_key_count(track)-1)
+			for frame in range(count+1):
+				var sample: Quaternion = leg.keys[posmod(frame,count)][i]
+				var before: Quaternion = leg.keys[posmod(frame-1,count)][i]
+				var after: Quaternion = leg.keys[posmod(frame+1,count)][i]
+				sample = sample.slerp(before.slerp(after,0.5),0.35).normalized()
+				walk.track_insert_key(track,walk.length*float(frame)/count,sample)
+	while walk.track_get_key_count(hip_track)>0:
+		walk.track_remove_key(hip_track,walk.track_get_key_count(hip_track)-1)
+	for frame in range(count+1):
+		var index := posmod(frame,count)
+		# Smooth small contact-height corrections over adjacent frames.
+		var dy := (offsets[posmod(index-1,count)]+2.0*offsets[index]+offsets[posmod(index+1,count)])*0.25
+		walk.track_insert_key(hip_track,walk.length*float(frame)/count,locations[index]+Vector3.UP*dy)
+
+func lower_support_foot(skeleton: Skeleton3D, ids: Array[int], amount: float) -> Array[Quaternion]:
+	var thigh := skeleton.get_bone_global_pose(ids[0])
+	var shin := skeleton.get_bone_global_pose(ids[1])
+	var foot := skeleton.get_bone_global_pose(ids[2])
+	var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(ids[0]))
+	if amount<0.0001:
+		return [skeleton.get_bone_pose_rotation(ids[0]),skeleton.get_bone_pose_rotation(ids[1]),skeleton.get_bone_pose_rotation(ids[2])]
+	var target := foot.origin+Vector3.DOWN*amount
+	var upper := thigh.origin.distance_to(shin.origin)
+	var lower := shin.origin.distance_to(foot.origin)
+	var original_axis := (foot.origin-thigh.origin).normalized()
+	var max_reach := sqrt(upper*upper+lower*lower+2.0*upper*lower*cos(deg_to_rad(12.0)))
+	if thigh.origin.distance_to(foot.origin)>=max_reach:
+		return [skeleton.get_bone_pose_rotation(ids[0]),skeleton.get_bone_pose_rotation(ids[1]),skeleton.get_bone_pose_rotation(ids[2])]
+	var horizontal := Vector2(target.x-thigh.origin.x,target.z-thigh.origin.z)
+	target.y = maxf(target.y,thigh.origin.y-sqrt(maxf(0.0,max_reach*max_reach-horizontal.length_squared())))
+	var axis := (target-thigh.origin).normalized()
+	var distance := thigh.origin.distance_to(target)
+	var along := (upper*upper-lower*lower+distance*distance)/(2.0*distance)
+	var bend := shin.origin-thigh.origin
+	bend = (bend-original_axis*bend.dot(original_axis)).normalized()
+	bend = (Quaternion(original_axis,axis)*bend).normalized()
+	var knee := thigh.origin+axis*along+bend*sqrt(maxf(0.0,upper*upper-along*along))
+	var tq := (Quaternion((shin.origin-thigh.origin).normalized(),(knee-thigh.origin).normalized())*thigh.basis.get_rotation_quaternion()).normalized()
+	var sq := (Quaternion((foot.origin-shin.origin).normalized(),(target-knee).normalized())*shin.basis.get_rotation_quaternion()).normalized()
+	return [(parent.basis.get_rotation_quaternion().inverse()*tq).normalized(),(tq.inverse()*sq).normalized(),(sq.inverse()*foot.basis.get_rotation_quaternion()).normalized()]
 
 func gait_filter_weight(offset: int) -> float:
 	return exp(-0.5*pow(float(offset)/2.2,2.0))
