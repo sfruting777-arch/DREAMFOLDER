@@ -11,8 +11,6 @@ const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
 const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
 const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
 const NOMAD = preload("res://assets/hero/nomad.gltf")
-const NOMAD_SCARF = preload("res://scripts/nomad_scarf.gd")
-const SCARF_ENABLED := true
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -329,10 +327,6 @@ func build_player() -> void:
 	camera.far = 850.0
 	camera.current = true
 	reset_player()
-	if SCARF_ENABLED:
-		var scarf := NOMAD_SCARF.new()
-		hero.add_child(scarf)
-		scarf.setup(skeleton)
 
 # Edit local copies of imported clips; preserve the source rig and other moves.
 func tune_hero_animations(skeleton: Skeleton3D) -> void:
