@@ -407,6 +407,55 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 			walk.track_set_key_value(track, key, adjusted.normalized())
 
 
+	# The original loop ends in a different right-foot contact pose. Bridge
+	# only the short seam using matched endpoint velocities, not leg IK.
+	stitch_walk_loop(walk)
+
+func stitch_walk_loop(clip: Animation) -> void:
+	for track in range(clip.get_track_count()):
+		var kind := clip.track_get_type(track)
+		if kind not in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D]:
+			continue
+		var count := clip.track_get_key_count(track)
+		if count < 9:
+			continue
+		var left := count - 4
+		var right := 3
+		var start := clip.track_get_key_time(track, left)
+		var finish := clip.length + clip.track_get_key_time(track, right)
+		var span := finish - start
+		var dt_a := start - clip.track_get_key_time(track, left - 1)
+		var dt_b := clip.track_get_key_time(track, right + 1) - clip.track_get_key_time(track, right)
+		if span <= 0.0 or dt_a <= 0.0 or dt_b <= 0.0:
+			continue
+		var a: Variant = clip.track_get_key_value(track, left)
+		var b: Variant = clip.track_get_key_value(track, right)
+		var pre: Variant = clip.track_get_key_value(track, left - 1)
+		var post: Variant = clip.track_get_key_value(track, right + 1)
+		for key in range(count):
+			if key >= right and key <= left:
+				continue
+			var time := clip.track_get_key_time(track, key)
+			if key < right:
+				time += clip.length
+			var t := clampf((time - start) / span, 0.0, 1.0)
+			var value: Variant
+			if kind == Animation.TYPE_ROTATION_3D:
+				var c: Quaternion = a.slerp(pre, -span / (3.0 * dt_a))
+				var d: Quaternion = b.slerp(post, -span / (3.0 * dt_b))
+				var ab: Quaternion = a.slerp(c, t)
+				var bc := c.slerp(d, t)
+				var cd: Quaternion = d.slerp(b, t)
+				value = ab.slerp(bc, t).slerp(bc.slerp(cd, t), t).normalized()
+			else:
+				var va: Vector3 = (a - pre) * (span / dt_a)
+				var vb: Vector3 = (post - b) * (span / dt_b)
+				var t2 := t * t
+				var t3 := t2 * t
+				value = a * (2.0*t3-3.0*t2+1.0) + va * (t3-2.0*t2+t) + b * (-2.0*t3+3.0*t2) + vb * (t3-t2)
+			clip.track_set_key_value(track, key, value)
+
+
 func rotation_center(clip: Animation, track: int) -> Quaternion:
 	var center: Quaternion = clip.track_get_key_value(track, 0)
 	center = center.normalized()
