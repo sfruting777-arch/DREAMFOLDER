@@ -1,6 +1,6 @@
 extends Node3D
 # One batched, unlit particle mesh; no lights, physics, or particle shadows.
-const COUNT := 72
+const COUNT := 160
 const SEAL := Vector3(0.0,1.65,-36.0)
 const GOLD := Color(1.0,0.64,0.22,1.0)
 const PALE := Color(1.0,0.90,0.58,1.0)
@@ -122,12 +122,27 @@ func update_spell(delta: float, fold_time: float, bridge_ready: bool) -> void:
 			pos.x += sin(PI*time)*sin(seed*3.0)*0.18
 			var alpha := smoothstep(0.0,0.12,time)*(1.0-smoothstep(0.78,1.0,time))
 			spark(i,pos,0.12+r*0.09,alpha,PALE if i%3==0 else GOLD)
+		elif i < 116:
+			# Bright, dense golden sparks spiral closely around the palms.
+			var cycle := fposmod(age*1.8+float(i)*0.173,1.0)
+			var a := seed+age*(3.5+r*2.2)
+			var orbit := 0.055+0.17*cycle
+			var offset := Vector3(cos(a)*orbit,sin(a)*orbit+cycle*0.13,sin(a*0.73)*orbit)
+			var flicker := 0.82+0.18*sin(seed+age*15.0)
+			var alpha := charge * pow(sin(PI*cycle),0.6) * flicker
+			spark(i,hand+offset,0.105+r*0.085,alpha,PALE if i%4==0 else GOLD)
+		elif i < 156:
+			# Finer embers spread upwards and dissolve into the air.
+			var cycle := fposmod(age*1.35+float(i)*0.137,1.0)
+			var a := seed+age*1.6
+			var radius := 0.06+0.25*cycle
+			var offset := Vector3(cos(a)*radius,cycle*0.38+sin(seed)*0.045,sin(a)*radius)
+			var alpha := charge * smoothstep(0.0,0.12,cycle)*(1.0-smoothstep(0.35,1.0,cycle))
+			spark(i,hand+offset,0.066+r*0.09,alpha*0.85,GOLD)
 		else:
-			# Small softly glowing motes orbit the moving hands.
-			var cycle := fposmod(age*1.6+float(i)*0.173,1.0)
-			var a := seed+age*(3.0+r*2.0)
-			var orbit := 0.045+0.12*cycle
-			var offset := Vector3(cos(a)*orbit,sin(a)*orbit+cycle*0.09,sin(a*0.73)*orbit)
-			var flicker := 0.68+0.32*sin(seed+age*13.0)
-			var alpha := charge * sin(PI*cycle) * flicker
-			spark(i,hand+offset,0.075+r*0.075,alpha,PALE if i%4==0 else GOLD)
+			# Two soft light layers per palm anchor the spell in the hands.
+			var inner := i >= 158
+			var pulse := 0.89+0.11*sin(age*8.0+float(side)*0.6)
+			var size := 0.27 if inner else 0.55
+			var alpha := charge*pulse*(0.92 if inner else 0.62)
+			spark(i,hand,size,alpha,PALE if inner else GOLD)
