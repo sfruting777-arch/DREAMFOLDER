@@ -410,6 +410,7 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 	# The original loop ends in a different right-foot contact pose. Bridge
 	# only the short seam using matched endpoint velocities, not leg IK.
 	stitch_walk_loop(walk)
+	soften_walk_crouch(walk, skeleton)
 
 func stitch_walk_loop(clip: Animation) -> void:
 	for track in range(clip.get_track_count()):
@@ -454,6 +455,77 @@ func stitch_walk_loop(clip: Animation) -> void:
 				var t3 := t2 * t
 				value = a * (2.0*t3-3.0*t2+1.0) + va * (t3-2.0*t2+t) + b * (-2.0*t3+3.0*t2) + vb * (t3-t2)
 			clip.track_set_key_value(track, key, value)
+
+
+# Bake a modest pelvis lift into the walk and solve both legs to their
+# original ankle positions. Nothing runs per-frame during gameplay.
+func soften_walk_crouch(clip: Animation, skeleton: Skeleton3D) -> void:
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var hip_track := clip.find_track(NodePath("Armature/Skeleton3D:mixamorig_Hips"), Animation.TYPE_POSITION_3D)
+	var legs: Array = []
+	for side in ["Left", "Right"]:
+		var bones: Array[int] = []
+		var tracks: Array[int] = []
+		for suffix in ["UpLeg", "Leg", "Foot"]:
+			var name: String = "mixamorig_" + side + suffix
+			bones.append(skeleton.find_bone(name))
+			tracks.append(clip.find_track(NodePath("Armature/Skeleton3D:" + name), Animation.TYPE_ROTATION_3D))
+		legs.append([bones, tracks])
+	var frames := clip.track_get_key_count(hip_track)
+	var changes: Array = []
+	hero_animation.play(WALK_CLIP)
+	for key in range(frames):
+		hero_animation.seek(clip.track_get_key_time(hip_track, key), true)
+		skeleton.force_update_all_bone_transforms()
+		var hip_pose := skeleton.get_bone_global_pose(hips)
+		var neutral_y := skeleton.get_bone_global_rest(hips).origin.y
+		var lift := maxf(0.0, (neutral_y - hip_pose.origin.y) * 0.55)
+		for leg in legs:
+			var a := skeleton.get_bone_global_pose(leg[0][0]).origin
+			var b := skeleton.get_bone_global_pose(leg[0][1]).origin
+			var c := skeleton.get_bone_global_pose(leg[0][2]).origin
+			var length_a := a.distance_to(b)
+			var length_b := b.distance_to(c)
+			# Reserve a little bend so the knee never snaps straight.
+			var reach := sqrt(length_a*length_a + length_b*length_b + 2.0*length_a*length_b*cos(deg_to_rad(12.0)))
+			var offset := a - c
+			var cap := sqrt(maxf(0.0, reach*reach-offset.x*offset.x-offset.z*offset.z)) - offset.y
+			lift = minf(lift, maxf(0.0, cap)*0.9)
+		var delta := Vector3.UP * lift
+		var hip_parent := skeleton.get_bone_parent(hips)
+		var hip_local := skeleton.get_bone_pose_position(hips)
+		if hip_parent >= 0:
+			hip_local += skeleton.get_bone_global_pose(hip_parent).basis.inverse() * delta
+		else:
+			hip_local += delta
+		var row: Array = [[hip_track, hip_local]]
+		for leg in legs:
+			var bones: Array = leg[0]
+			var tracks: Array = leg[1]
+			var a := skeleton.get_bone_global_pose(bones[0])
+			var b := skeleton.get_bone_global_pose(bones[1])
+			var c := skeleton.get_bone_global_pose(bones[2])
+			var target_a := a.origin + delta
+			var axis := (c.origin-target_a).normalized()
+			var distance := target_a.distance_to(c.origin)
+			var la := a.origin.distance_to(b.origin)
+			var lb := b.origin.distance_to(c.origin)
+			var along := (la*la-lb*lb+distance*distance)/(2.0*distance)
+			var old_axis := (c.origin-a.origin).normalized()
+			var bend := (b.origin-a.origin-old_axis*(b.origin-a.origin).dot(old_axis)).normalized()
+			bend = (bend-axis*bend.dot(axis)).normalized()
+			var target_b := target_a + axis*along + bend*sqrt(maxf(0.0,la*la-along*along))
+			var a_basis := Basis(Quaternion((b.origin-a.origin).normalized(),(target_b-target_a).normalized()))*a.basis.orthonormalized()
+			var b_basis := Basis(Quaternion((c.origin-b.origin).normalized(),(c.origin-target_b).normalized()))*b.basis.orthonormalized()
+			var parent_basis := skeleton.get_bone_global_pose(skeleton.get_bone_parent(bones[0])).basis.orthonormalized()
+			row.append([tracks[0], (parent_basis.inverse()*a_basis).get_rotation_quaternion().normalized()])
+			row.append([tracks[1], (a_basis.inverse()*b_basis).get_rotation_quaternion().normalized()])
+			row.append([tracks[2], (b_basis.inverse()*c.basis.orthonormalized()).get_rotation_quaternion().normalized()])
+		changes.append(row)
+	hero_animation.stop()
+	for key in range(frames):
+		for change in changes[key]:
+			clip.track_set_key_value(change[0], key, change[1])
 
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
@@ -507,7 +579,7 @@ func play_hero(clip: String, rate: float) -> void:
 	if hero_state != clip:
 		hero_state = clip
 		hero_animation.speed_scale = 1.0
-		hero_animation.play(clip, 0.14)
+		hero_animation.play(clip, 0.32 if clip == WALK_CLIP else 0.14)
 	hero_animation.speed_scale = rate
 
 func update_hero(direction: Vector3, delta: float) -> void:
