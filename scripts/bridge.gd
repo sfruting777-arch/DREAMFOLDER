@@ -27,7 +27,7 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const WALK_SPEED := 1.265
+const WALK_SPEED := 1.45475
 const WALK_NATIVE_SPEED := 1.21
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
