@@ -29,7 +29,7 @@ func run() -> void:
 	game.move_vector=Vector2(0,-1)
 	await steps(100)
 	if not verify(game.hero_state == game.WALK_CLIP, "walk animation plays during motion"): return
-	await steps(980)
+	await steps(int(ceil(29.0 / game.WALK_SPEED * 60.0)) - 100)
 	game.move_vector=Vector2.ZERO
 	await steps(20)
 	print("Approach: ",game.player.position)
@@ -43,9 +43,9 @@ func run() -> void:
 	await steps(100)
 	if not verify(game.opened and game.bridge_ready and absf(game.hinge.rotation.x)<0.01 and absf(game.hinge.position.y+0.4)<0.01 and not game.panel_collider.disabled, "panel settles flush and becomes walkable"): return
 	game.move_vector=Vector2(0,-1)
-	await steps(630)
+	await steps(int(ceil(17.0 / game.WALK_SPEED * 60.0)))
 	if not verify(game.player.position.z < -43 and game.player.is_on_floor(), "cross folded bridge"): return
-	await steps(1580)
+	await steps(int(ceil(42.0 / game.WALK_SPEED * 60.0)))
 	if not verify(game.finished, "reach chapter exit"): return
 	game.reset_level()
 	await steps(30)
