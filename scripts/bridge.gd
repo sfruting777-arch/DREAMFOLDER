@@ -23,7 +23,7 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const STRIDE_SCALE := 0.82
+const STRIDE_SCALE := 0.475
 const WALK_SPEED := 2.15 * STRIDE_SCALE
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
@@ -377,7 +377,7 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 			for key in range(count):
 				var position: Vector3 = walk.track_get_key_value(track, key)
 				position.x = lerpf(center.x, position.x, 0.7)
-				position.y = lerpf(center.y, position.y, 0.85)
+				position.y = lerpf(1.025391, position.y, 0.28) + 0.004
 				walk.track_set_key_value(track, key, position)
 		if kind != Animation.TYPE_ROTATION_3D:
 			continue
@@ -389,11 +389,18 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 		elif joint == "Hips":
 			amount = 0.85
 		elif joint in ["LeftUpLeg", "RightUpLeg"]:
-			# Preserve the original key timing and knee/ankle rotations.
 			amount = STRIDE_SCALE
+		elif joint in ["LeftLeg", "RightLeg"]:
+			amount = 0.58
+		elif joint in ["LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
+			amount = 0.65
 		if amount == 1.0:
 			continue
 		var center := rotation_center(walk, track)
+		if joint in ["LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
+			var bone := skeleton.find_bone("mixamorig_"+joint)
+			if bone >= 0:
+				center = skeleton.get_bone_rest(bone).basis.get_rotation_quaternion().normalized()
 		for key in range(walk.track_get_key_count(track)):
 			var pose: Quaternion = walk.track_get_key_value(track, key)
 			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
