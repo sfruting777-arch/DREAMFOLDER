@@ -395,8 +395,8 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
 
 
-	# Shorten the horizontal ankle travel while retaining the original lift and
-	# global foot orientation. Bake both leg chains without editing the mesh.
+	# Shorten the ankle travel and reduce knee flex; compensate pelvis height
+	# to preserve the grounded step. Bake both leg chains without editing the mesh.
 	shorten_walk_stride(skeleton, walk)
 
 func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
@@ -413,14 +413,19 @@ func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
 				tracks.append(track)
 		if bones.size() == 3:
 			chains.append({"bones": bones, "tracks": tracks, "poses": []})
-	if chains.size() != 2:
+	var hips := skeleton.find_bone("mixamorig_Hips")
+	var hips_track := walk.find_track(NodePath("Armature/Skeleton3D:mixamorig_Hips"), Animation.TYPE_POSITION_3D)
+	if chains.size() != 2 or hips < 0 or hips_track < 0:
 		return
+	var hip_positions: Array[Vector3] = []
 	var intervals := maxi(1, int(round(walk.length * 60.0)))
 	hero_animation.play(WALK_CLIP)
 	for frame in range(intervals + 1):
 		var t := walk.length * float(frame) / float(intervals)
 		hero_animation.seek(t, true)
 		skeleton.force_update_all_bone_transforms()
+		var original_support := INF
+		var adjusted_support := INF
 		for chain in chains:
 			var ids: Array[int] = chain.bones
 			var thigh := skeleton.get_bone_global_pose(ids[0])
@@ -429,11 +434,21 @@ func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
 			var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(ids[0]))
 			var target := foot.origin
 			target.z = lerpf(thigh.origin.z, target.z, STRIDE_SCALE)
-			var axis := (target - thigh.origin).normalized()
 			var upper := thigh.origin.distance_to(shin.origin)
 			var lower := shin.origin.distance_to(foot.origin)
-			var distance := clampf(thigh.origin.distance_to(target), absf(upper - lower) + 0.0001, upper + lower - 0.0001)
-			target = thigh.origin + axis * distance
+			# The old IK retained ankle height after shortening the stride, forcing
+			# extra flexion. Set a straighter knee angle FIRST and solve ankle Y.
+			var original_flex := (shin.origin-thigh.origin).angle_to(foot.origin-shin.origin)
+			var flex := original_flex * 0.72
+			var distance := sqrt(upper*upper + lower*lower + 2.0*upper*lower*cos(flex))
+			distance = clampf(distance, absf(upper-lower)+0.0001, upper+lower-0.0001)
+			var horizontal := Vector2(target.x-thigh.origin.x,target.z-thigh.origin.z)
+			target.y = thigh.origin.y-sqrt(maxf(0.0001,distance*distance-horizontal.length_squared()))
+			var axis := (target-thigh.origin).normalized()
+			var toe := skeleton.find_bone(String(skeleton.get_bone_name(ids[2])).replace("Foot","ToeBase"))
+			var toe_y := skeleton.get_bone_global_pose(toe).origin.y if toe >= 0 else foot.origin.y
+			original_support = minf(original_support,toe_y)
+			adjusted_support = minf(adjusted_support,toe_y+target.y-foot.origin.y)
 			var along := (upper * upper - lower * lower + distance * distance) / (2.0 * distance)
 			var bend := shin.origin - thigh.origin
 			bend = (bend - axis * bend.dot(axis)).normalized()
@@ -448,7 +463,19 @@ func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
 				(thigh_q.inverse() * shin_q).normalized(),
 				(shin_q.inverse() * foot_q).normalized()
 			])
+		# Raise or lower the pelvis by the amount necessary to keep the lower
+		# foot at its original contact height; the swing foot now lifts less.
+		var hip_position := skeleton.get_bone_pose_position(hips)
+		var correction := Vector3.UP*(original_support-adjusted_support)
+		var hip_parent := skeleton.get_bone_parent(hips)
+		if hip_parent >= 0:
+			correction = skeleton.get_bone_global_pose(hip_parent).basis.inverse()*correction
+		hip_positions.append(hip_position+correction)
 	hero_animation.stop()
+	while walk.track_get_key_count(hips_track) > 0:
+		walk.track_remove_key(hips_track,walk.track_get_key_count(hips_track)-1)
+	for frame in range(intervals+1):
+		walk.track_insert_key(hips_track,walk.length*float(frame)/float(intervals),hip_positions[frame])
 	for chain in chains:
 		for i in range(3):
 			var track: int = chain.tracks[i]
