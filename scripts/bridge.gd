@@ -473,6 +473,7 @@ func soften_walk_crouch(clip: Animation, skeleton: Skeleton3D) -> void:
 		legs.append([bones, tracks])
 	var frames := clip.track_get_key_count(hip_track)
 	var changes: Array = []
+	var limits: Array[float] = []
 	hero_animation.play(WALK_CLIP)
 	for key in range(frames):
 		hero_animation.seek(clip.track_get_key_time(hip_track, key), true)
@@ -487,10 +488,27 @@ func soften_walk_crouch(clip: Animation, skeleton: Skeleton3D) -> void:
 			var length_a := a.distance_to(b)
 			var length_b := b.distance_to(c)
 			# Reserve a little bend so the knee never snaps straight.
-			var reach := sqrt(length_a*length_a + length_b*length_b + 2.0*length_a*length_b*cos(deg_to_rad(12.0)))
+			var reach := sqrt(length_a*length_a + length_b*length_b + 2.0*length_a*length_b*cos(deg_to_rad(20.0)))
 			var offset := a - c
 			var cap := sqrt(maxf(0.0, reach*reach-offset.x*offset.x-offset.z*offset.z)) - offset.y
 			lift = minf(lift, maxf(0.0, cap)*0.9)
+		limits.append(lift)
+	# Plan a smooth, conservative correction across the entire cycle.
+	# A two-frame minimum envelope followed by a triangular average
+	# cannot exceed the original reach limit at any frame.
+	var cycle := frames - 1
+	var envelope: Array[float] = []
+	for key in range(cycle):
+		var value := limits[key]
+		for offset in range(-2, 3):
+			value = minf(value, limits[posmod(key + offset, cycle)])
+		envelope.append(value)
+	for key in range(frames):
+		hero_animation.seek(clip.track_get_key_time(hip_track, key), true)
+		skeleton.force_update_all_bone_transforms()
+		var lift := 0.0
+		for offset in range(-2, 3):
+			lift += envelope[posmod(key + offset, cycle)] * float(3 - absi(offset)) / 9.0
 		var delta := Vector3.UP * lift
 		var hip_parent := skeleton.get_bone_parent(hips)
 		var hip_local := skeleton.get_bone_pose_position(hips)
