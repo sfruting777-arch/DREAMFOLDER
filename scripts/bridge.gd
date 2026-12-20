@@ -14,11 +14,13 @@ const NOMAD = preload("res://assets/hero/nomad.gltf")
 const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 const FOLD_MAGIC = preload("res://scripts/fold_magic.gd")
+const RUNE_STEP = preload("res://scripts/rune_step.gd")
 const ANCIENT_CITY = preload("res://scripts/ancient_city.gd")
 const SCENE_AUDIO = preload("res://scripts/scene_audio.gd")
 var scene_audio: Node
 var fold_magic: Node3D
 var magic_deck_materials: Array[ShaderMaterial] = []
+var rune_step := RUNE_STEP.new()
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -648,6 +650,9 @@ func rotation_center(clip: Animation, track: int) -> Quaternion:
 	return center
 
 func reset_player() -> void:
+	rune_step.reset()
+	for mat in magic_deck_materials:
+		mat.set_shader_parameter("foot_pulse",rune_step.pulse)
 	if is_instance_valid(scene_audio): scene_audio.reset_audio()
 	player.position = Vector3(1.2,1.05,0.6)
 	player.velocity = Vector3.ZERO
@@ -933,6 +938,10 @@ func _physics_process(delta: float) -> void:
 	if not player.is_on_floor(): player.velocity.y-=18.0*delta
 	else: player.velocity.y=-0.1
 	player.move_and_slide()
+	# No animation/physics adjustments: only the existing floor material reacts.
+	if rune_step.tick(Vector2(player.position.x,player.position.z),player.is_on_floor(),bridge_ready,delta):
+		for mat in magic_deck_materials:
+			mat.set_shader_parameter("foot_pulse",rune_step.pulse)
 	update_hero(direction,delta)
 	var real_velocity := player.get_real_velocity()
 	var walking := hero_state == WALK_CLIP and player.is_on_floor() and Vector2(real_velocity.x, real_velocity.z).length() > 0.12 and not finished and not (opened and not bridge_ready)

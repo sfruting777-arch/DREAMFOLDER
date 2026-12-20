@@ -7,6 +7,8 @@ uniform bool rim = false;
 uniform float spell_charge = 0.0;
 uniform float spell_wave = 0.0;
 uniform float spell_wave_radius = 0.0;
+// Entry point in deck X/Z, age, and the selected medallion center Z.
+uniform vec4 foot_pulse = vec4(0.0,0.0,-1.0,0.0);
 uniform vec4 stone_base : source_color = vec4(0.43, 0.385, 0.32, 1.0);
 uniform vec4 inlay_color : source_color = vec4(0.69, 0.51, 0.28, 1.0);
 varying vec3 p;
@@ -90,6 +92,8 @@ void fragment() {
 	float magic = 0.0;
 	float halo = 0.0;
 	float fold_glow = 0.0;
+	float step_lines = 0.0;
+	float step_halo = 0.0;
 	float groove = 0.0;
 	float aa = clamp(max(fwidth(uv.x),fwidth(uv.y))*0.7,0.003,0.07);
 
@@ -138,6 +142,10 @@ void fragment() {
 				// A soft, fixed surface halo also works on the mobile Compatibility renderer.
 				float glow_distance = min(rings,glyph);
 				halo = 1.0-smoothstep(0.025,0.14,glow_distance);
+				if (abs(foot_pulse.w-(-5.1-20.0*idx))<0.1) {
+					step_lines = magic;
+					step_halo = halo;
+				}
 			}
 			if (folding_panel) {
 				// A dedicated fold insignia moves with the hinged deck.
@@ -148,6 +156,10 @@ void fragment() {
 				float fold_distance = min(fold_border,fold_mark);
 				gold = max(gold,line_mask(fold_distance,0.028,aa));
 				fold_glow = line_mask(fold_distance,0.028,aa)*1.45 + (1.0-smoothstep(0.025,0.16,fold_distance))*0.22;
+				if (abs(foot_pulse.w+36.0)<0.1) {
+					step_lines = line_mask(fold_distance,0.028,aa);
+					step_halo = 1.0-smoothstep(0.025,0.16,fold_distance);
+				}
 			}
 		}
 	}
@@ -157,9 +169,28 @@ void fragment() {
 	ROUGHNESS = mix(0.84,0.44,gold);
 	METALLIC = gold*0.43;
 	SPECULAR = mix(0.35,0.48,gold);
+	// A rapid wave starts at the point of approach and crosses only this seal.
+	float step_flash = 0.0;
+	float step_aura = 0.0;
+	if (foot_pulse.z>=0.0 && top_face>0.5 && !rim) {
+		float age = foot_pulse.z;
+		// The smaller fold insignia receives the same full-length sweep.
+		float speed = abs(foot_pulse.w+36.0)<0.1 ? 3.8 : 8.2;
+		float distance_from_entry = length(uv-foot_pulse.xy);
+		float front = age*speed;
+		float d = abs(distance_from_entry-front);
+		float flash = 1.0-smoothstep(0.10,0.39,d);
+		float wake = (1.0-smoothstep(0.10,1.0,front-distance_from_entry))*smoothstep(-0.15,0.06,front-distance_from_entry);
+		float fade = (1.0-smoothstep(0.52,1.03,age));
+		float afterglow = smoothstep(0.01,0.10,age)*fade*0.22;
+		step_flash = (flash*1.50+wake*0.40+afterglow)*step_lines*fade;
+		step_aura = (flash*0.29+wake*0.12)*step_halo*fade;
+		ALBEDO = mix(ALBEDO,vec3(1.0,0.79,0.38),clamp(step_flash*0.56,0.0,0.86));
+	}
 	// Subtle breathing light, confined to the four guardian seals.
 	float breath = 0.92 + 0.08*sin(TIME*0.82);
 	EMISSION = vec3(1.0,0.56,0.18)*(magic*0.30+halo*0.065)*breath;
+	EMISSION += vec3(1.0,0.69,0.24)*(step_flash*1.65+step_aura);
 	if (top_face>0.5 && !rim) {
 		EMISSION += vec3(1.0,0.62,0.23)*spell_charge*(fold_glow + gold*0.60*float(folding_panel));
 		if (spell_wave>0.001) {
