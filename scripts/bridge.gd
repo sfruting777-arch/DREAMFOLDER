@@ -24,7 +24,7 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const WALK_SPEED := 1.10
+const WALK_SPEED := 1.265
 const WALK_NATIVE_SPEED := 1.21
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
@@ -381,9 +381,17 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 		if amount == 1.0:
 			continue
 		var center := rotation_center(walk, track)
+		var inward := Quaternion.IDENTITY
+		# Lower both upper arms by six degrees toward the torso in skeleton space.
+		if joint in ["LeftArm", "RightArm"]:
+			var bone := skeleton.find_bone("mixamorig_" + joint)
+			var parent := skeleton.get_bone_parent(bone)
+			var parent_basis := skeleton.get_bone_global_rest(parent).basis.orthonormalized()
+			var local_axis := (parent_basis.inverse() * Vector3.FORWARD).normalized()
+			inward = Quaternion(local_axis, deg_to_rad(6.0 if joint == "LeftArm" else -6.0))
 		for key in range(walk.track_get_key_count(track)):
 			var pose: Quaternion = walk.track_get_key_value(track, key)
-			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
+			walk.track_set_key_value(track, key, (inward * center.slerp(pose.normalized(), amount)).normalized())
 
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
