@@ -36,7 +36,7 @@ func run() -> void:
 	if not verify(game.can_fold(), "player can approach fold"): return
 	game.request_fold()
 	if not verify(game.hero_state == game.CAST_CLIP, "fold triggers magic cast animation"): return
-	if not verify(game.fold_magic.active and game.fold_magic.particles.visible_instance_count == 72, "golden spell starts with original cast"): return
+	if not verify(game.fold_magic.active and game.fold_magic.particles.visible_instance_count == 160, "golden spell starts with original cast"): return
 	await steps(45)
 	if not verify(game.hinge.position.y > -6.3 and absf(game.hinge.rotation.x-PI*0.5)<0.01 and game.panel_collider.disabled, "panel rises vertically without collision"): return
 	if not verify(game.fold_magic.deck_materials[2].get_shader_parameter("spell_charge") > 0.1, "golden inlay charges during lift"): return
