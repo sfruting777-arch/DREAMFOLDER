@@ -23,6 +23,24 @@ func run() -> void:
 	if not verify(absf(game.hinge.rotation.x-PI*0.5)<0.01 and game.hinge.position.y+4.0<=-2.29 and game.panel_collider.disabled, "detached slab hangs vertically below bridge"): return
 	if not verify(game.hero_animation.get_animation_list().size() == 14 and game.hero_state == game.IDLE_CLIP, "nomad imported with fourteen animations and idle"): return
 	if not verify(game.camera.global_position.distance_to(game.player.global_position)>2.5, "third-person camera offset"): return
+	# Deliberately walk against each exposed side, entrance, and both gap lips.
+	for sample in [
+		[Vector3(3.7,0.87,-7), Vector2(1,0)],
+		[Vector3(-3.7,0.87,-7), Vector2(-1,0)],
+		[Vector3(0,0.87,3.4), Vector2(0,1)],
+		[Vector3(0,0.87,-31.4), Vector2(0,-1)],
+		[Vector3(0,0.87,-40.6), Vector2(0,1)],
+		[Vector3(3.7,0.87,-50), Vector2(1,0)],
+		[Vector3(3.5,0.87,-85.4), Vector2(0,-1)],
+	]:
+		game.reset_player()
+		game.player.position = sample[0]
+		game.yaw = 0.0
+		game.move_vector = sample[1]
+		await steps(80)
+		if not verify(game.player.is_on_floor() and game.player.position.distance_to(sample[0]) < 1.0 and game.player.position.y > 0.7, "invisible safety rail prevents falling"): return
+	game.reset_player()
+	await steps(30)
 	game.request_fold()
 	if not verify(not game.opened, "cannot fold from spawn"): return
 	game.yaw=0.0
@@ -43,7 +61,7 @@ func run() -> void:
 	await steps(70)
 	if not verify(game.hinge.position.y > 0.9 and game.hinge.rotation.x > 0.01 and game.hinge.rotation.x < PI*0.5 and game.panel_collider.disabled, "panel rotates around its center above the gap"): return
 	await steps(100)
-	if not verify(game.opened and game.bridge_ready and absf(game.hinge.rotation.x)<0.01 and absf(game.hinge.position.y+0.4)<0.01 and not game.panel_collider.disabled, "panel settles flush and becomes walkable"): return
+	if not verify(game.opened and game.bridge_ready and absf(game.hinge.rotation.x)<0.01 and absf(game.hinge.position.y+0.4)<0.01 and not game.panel_collider.disabled and game.gap_rails[0].disabled and game.gap_rails[1].disabled, "panel settles flush and becomes walkable"): return
 	if not verify(game.fold_magic.wave_age >= 0.0 and game.fold_magic.deck_materials[2].get_shader_parameter("spell_wave") > 0.0, "golden wave follows bridge connection"): return
 	game.move_vector=Vector2(0,-1)
 	await steps(int(ceil(17.0 / game.WALK_SPEED * 60.0)))
@@ -53,7 +71,7 @@ func run() -> void:
 	if not verify(game.finished, "reach chapter exit"): return
 	game.reset_level()
 	await steps(30)
-	if not verify(not game.finished and not game.opened and not game.bridge_ready and game.panel_collider.disabled and absf(game.hinge.position.y+6.3)<0.01 and game.player.is_on_floor(), "reset works"): return
+	if not verify(not game.finished and not game.opened and not game.bridge_ready and game.panel_collider.disabled and not game.gap_rails[0].disabled and not game.gap_rails[1].disabled and absf(game.hinge.position.y+6.3)<0.01 and game.player.is_on_floor(), "reset works"): return
 	game.player.position=Vector3(30,-25,0)
 	await steps(4)
 	if not verify(game.player.position.x<3 and game.player.position.z>0, "fall respawn"): return
