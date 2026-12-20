@@ -19,6 +19,8 @@ void fragment() {
     vec3 shadow = vec3(0.20,0.23,0.31);
     vec3 light = mix(vec3(0.51,0.53,0.56),vec3(0.68,0.49,0.33),toward);
     vec3 c = mix(shadow,light,density);
-    vec3 horizon = mix(vec3(0.56,0.40,0.32),vec3(0.80,0.53,0.30),toward);
+    float sun_dot = clamp(dot(d,normalize(SUN)),0.0,1.0);
+    vec3 horizon = vec3(0.72,0.40,0.22) + vec3(0.37,0.19,0.055)*pow(sun_dot,22.0);
+    horizon += vec3(0.53,0.36,0.13)*pow(sun_dot,180.0);
     ALBEDO = mix(c,horizon,smoothstep(105.0,510.0,dist));
 }
