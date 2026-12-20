@@ -1,6 +1,5 @@
 shader_type spatial;
 render_mode cull_disabled, shadows_disabled;
-#include "res://shaders/guardian_gaze.gdshaderinc"
 
 uniform sampler2D stone_albedo : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D stone_orm : filter_linear_mipmap_anisotropic;
@@ -9,12 +8,8 @@ uniform sampler2D sun_visibility_map : filter_linear_mipmap;
 varying float direct_visibility;
 varying float stone_metallic;
 
-void vertex() {
-	gaze_local_position = VERTEX;
-}
-
 void fragment() {
-	ALBEDO = gaze_color(texture(stone_albedo, UV).rgb);
+	ALBEDO = texture(stone_albedo, UV).rgb;
 	vec4 orm = texture(stone_orm, UV);
 	ROUGHNESS = orm.g;
 	METALLIC = orm.b;
