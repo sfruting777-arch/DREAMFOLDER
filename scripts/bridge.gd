@@ -5,6 +5,7 @@ const SKY = preload("res://shaders/dream_sky.gdshader")
 const CLOUDS = preload("res://shaders/clouds.gdshader")
 const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
 const CUMULUS = preload("res://shaders/cumulus.gdshader")
+const INVERTED_CITY = preload("res://scripts/inverted_city.gd")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -38,6 +39,11 @@ func _ready() -> void:
 	dark_stone = material(Color("#66584c"))
 	statue_stone = material(Color("#8d795f"))
 	build_environment()
+	var city := INVERTED_CITY.new()
+	city.name = "InvertedCityPrototype"
+	city.position = Vector3(0,115,-155)
+	city.rotation.z = PI
+	add_child(city)
 	build_bridge()
 	build_statues()
 	build_player()
