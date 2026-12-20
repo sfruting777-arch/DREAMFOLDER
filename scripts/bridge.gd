@@ -23,7 +23,7 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const STRIDE_SCALE := 0.75
+const STRIDE_SCALE := 0.82
 const WALK_SPEED := 2.15 * STRIDE_SCALE
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
@@ -388,280 +388,15 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 			amount = 0.55
 		elif joint == "Hips":
 			amount = 0.85
+		elif joint in ["LeftUpLeg", "RightUpLeg"]:
+			# Preserve the original key timing and knee/ankle rotations.
+			amount = STRIDE_SCALE
 		if amount == 1.0:
 			continue
 		var center := rotation_center(walk, track)
 		for key in range(walk.track_get_key_count(track)):
 			var pose: Quaternion = walk.track_get_key_value(track, key)
 			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
-
-
-	# Shorten the ankle travel and reduce knee flex; compensate pelvis height
-	# to preserve the grounded step. Bake both leg chains without editing the mesh.
-	shorten_walk_stride(skeleton, walk)
-	plant_walk_soles(skeleton, walk)
-
-func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
-	var chains: Array[Dictionary] = []
-	for side in ["Left", "Right"]:
-		var bones: Array[int] = []
-		var tracks: Array[int] = []
-		for suffix in ["UpLeg", "Leg", "Foot"]:
-			var name: String = "mixamorig_" + side + suffix
-			var bone := skeleton.find_bone(name)
-			var track := walk.find_track(NodePath("Armature/Skeleton3D:" + name), Animation.TYPE_ROTATION_3D)
-			if bone >= 0 and track >= 0:
-				bones.append(bone)
-				tracks.append(track)
-		if bones.size() == 3:
-			chains.append({"bones": bones, "tracks": tracks, "poses": []})
-	var hips := skeleton.find_bone("mixamorig_Hips")
-	var hips_track := walk.find_track(NodePath("Armature/Skeleton3D:mixamorig_Hips"), Animation.TYPE_POSITION_3D)
-	if chains.size() != 2 or hips < 0 or hips_track < 0:
-		return
-	var hip_positions: Array[Vector3] = []
-	var intervals := maxi(1, int(round(walk.length * 60.0)))
-	hero_animation.play(WALK_CLIP)
-	for frame in range(intervals + 1):
-		var t := walk.length * float(frame) / float(intervals)
-		hero_animation.seek(t, true)
-		skeleton.force_update_all_bone_transforms()
-		var original_support := INF
-		var adjusted_support := INF
-		for chain in chains:
-			var ids: Array[int] = chain.bones
-			var thigh := skeleton.get_bone_global_pose(ids[0])
-			var shin := skeleton.get_bone_global_pose(ids[1])
-			var foot := skeleton.get_bone_global_pose(ids[2])
-			var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(ids[0]))
-			var target := foot.origin
-			target.z = lerpf(thigh.origin.z, target.z, STRIDE_SCALE)
-			var upper := thigh.origin.distance_to(shin.origin)
-			var lower := shin.origin.distance_to(foot.origin)
-			# The old IK retained ankle height after shortening the stride, forcing
-			# extra flexion. Set a straighter knee angle FIRST and solve ankle Y.
-			var original_flex := (shin.origin-thigh.origin).angle_to(foot.origin-shin.origin)
-			var flex := original_flex * 0.72
-			var distance := sqrt(upper*upper + lower*lower + 2.0*upper*lower*cos(flex))
-			distance = clampf(distance, absf(upper-lower)+0.0001, upper+lower-0.0001)
-			var horizontal := Vector2(target.x-thigh.origin.x,target.z-thigh.origin.z)
-			target.y = thigh.origin.y-sqrt(maxf(0.0001,distance*distance-horizontal.length_squared()))
-			var axis := (target-thigh.origin).normalized()
-			var toe := skeleton.find_bone(String(skeleton.get_bone_name(ids[2])).replace("Foot","ToeBase"))
-			var toe_y := skeleton.get_bone_global_pose(toe).origin.y if toe >= 0 else foot.origin.y
-			original_support = minf(original_support,toe_y)
-			adjusted_support = minf(adjusted_support,toe_y+target.y-foot.origin.y)
-			var along := (upper * upper - lower * lower + distance * distance) / (2.0 * distance)
-			# Keep an anatomical forward-facing knee pole. Projecting the old
-			# knee directly onto a changed ankle axis can flip when nearly straight.
-			var forward := Vector3.BACK
-			var bend := (forward-axis*forward.dot(axis)).normalized()
-			var old_axis := (foot.origin-thigh.origin).normalized()
-			var old_bend := shin.origin-thigh.origin
-			var plane := old_axis.cross(old_bend)
-			if plane.length_squared() > 0.000001:
-				var transferred := plane.normalized().cross(axis).normalized()
-				if transferred.dot(bend) > 0.35:
-					bend = bend.lerp(transferred,0.30).normalized()
-			var knee := thigh.origin + axis * along + bend * sqrt(maxf(0.0, upper * upper - along * along))
-			var thigh_q := (Quaternion((shin.origin - thigh.origin).normalized(), (knee - thigh.origin).normalized()) * thigh.basis.get_rotation_quaternion()).normalized()
-			var shin_q := (Quaternion((foot.origin - shin.origin).normalized(), (target - knee).normalized()) * shin.basis.get_rotation_quaternion()).normalized()
-			var foot_q := foot.basis.get_rotation_quaternion().normalized()
-			chain.poses.append([
-				(parent.basis.get_rotation_quaternion().inverse() * thigh_q).normalized(),
-				(thigh_q.inverse() * shin_q).normalized(),
-				(shin_q.inverse() * foot_q).normalized()
-			])
-		# Raise or lower the pelvis by the amount necessary to keep the lower
-		# foot at its original contact height; the swing foot now lifts less.
-		var hip_position := skeleton.get_bone_pose_position(hips)
-		var correction := Vector3.UP*(original_support-adjusted_support)
-		var hip_parent := skeleton.get_bone_parent(hips)
-		if hip_parent >= 0:
-			correction = skeleton.get_bone_global_pose(hip_parent).basis.inverse()*correction
-		hip_positions.append(hip_position+correction)
-	hero_animation.stop()
-	while walk.track_get_key_count(hips_track) > 0:
-		walk.track_remove_key(hips_track,walk.track_get_key_count(hips_track)-1)
-	for frame in range(intervals+1):
-		var smooth_position := Vector3.ZERO
-		var total := 0.0
-		for offset in range(-5,6):
-			var weight := gait_filter_weight(offset)
-			smooth_position += hip_positions[posmod(frame+offset,intervals)]*weight
-			total += weight
-		walk.track_insert_key(hips_track,walk.length*float(frame)/float(intervals),smooth_position/total)
-	for chain in chains:
-		for i in range(3):
-			var track: int = chain.tracks[i]
-			while walk.track_get_key_count(track) > 0:
-				walk.track_remove_key(track, walk.track_get_key_count(track) - 1)
-			for frame in range(intervals + 1):
-				# Circular filtering also smooths across the loop boundary.
-				var smooth: Quaternion = chain.poses[posmod(frame-5,intervals)][i]
-				var total := gait_filter_weight(-5)
-				for offset in range(-4,6):
-					var weight := gait_filter_weight(offset)
-					var sample: Quaternion = chain.poses[posmod(frame+offset,intervals)][i]
-					smooth = smooth.slerp(sample,weight/(total+weight)).normalized()
-					total += weight
-				walk.track_insert_key(track, walk.length * float(frame) / float(intervals), smooth)
-
-# Use the actual imported boot geometry rather than the toe bone as a floor
-# proxy. Restore a flat support phase but retain the heel strike and toe roll.
-func plant_walk_soles(skeleton: Skeleton3D, walk: Animation) -> void:
-	var count := maxi(1,int(round(walk.length*60.0)))
-	var foot_tracks: Array[Dictionary] = []
-	for side in ["Left","Right"]:
-		for part in ["Foot","ToeBase"]:
-			var joint: String = "mixamorig_"+side+part
-			var bone := skeleton.find_bone(joint)
-			var track := walk.find_track(NodePath("Armature/Skeleton3D:"+joint),Animation.TYPE_ROTATION_3D)
-			if bone >= 0 and track >= 0:
-				foot_tracks.append({"bone":bone,"track":track,"toe":part=="ToeBase","offset":0.0 if side=="Left" else 0.5,"keys":[]})
-	if foot_tracks.size() != 4:
-		return
-	hero_animation.play(WALK_CLIP)
-	for frame in range(count+1):
-		var t := float(frame)/count
-		hero_animation.seek(walk.length*t,true)
-		skeleton.force_update_all_bone_transforms()
-		for entry in foot_tracks:
-			var bone: int = entry.bone
-			var phase := fposmod(t+float(entry.offset),1.0)
-			var flat := smoothstep(0.21,0.32,phase)*(1.0-smoothstep(0.53,0.72,phase))
-			var current := skeleton.get_bone_pose_rotation(bone).normalized()
-			var desired: Quaternion
-			if entry.toe:
-				desired = skeleton.get_bone_rest(bone).basis.get_rotation_quaternion().normalized()
-			else:
-				var global_pose := skeleton.get_bone_global_pose(bone).basis.get_rotation_quaternion().normalized()
-				var global_rest := skeleton.get_bone_global_rest(bone).basis.get_rotation_quaternion().normalized()
-				var forward := (global_pose*global_rest.inverse())*Vector3.BACK
-				var heading := atan2(forward.x,forward.z)
-				var flat_global := Quaternion(Vector3.UP,heading)*global_rest
-				var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(bone)).basis.get_rotation_quaternion().normalized()
-				desired = (parent.inverse()*flat_global).normalized()
-			entry.keys.append(current.slerp(desired,flat*0.95).normalized())
-	hero_animation.stop()
-	for entry in foot_tracks:
-		var track: int = entry.track
-		while walk.track_get_key_count(track)>0:
-			walk.track_remove_key(track,walk.track_get_key_count(track)-1)
-		for frame in range(count+1):
-			walk.track_insert_key(track,walk.length*float(frame)/count,entry.keys[frame])
-	# Sample boot sole vertices, including their skin weights, in the final pose.
-	var mesh_instance := hero.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D
-	var skin := mesh_instance.skin
-	var arrays := mesh_instance.mesh.surface_get_arrays(0)
-	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var joints: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
-	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
-	var influences := int(joints.size()/vertices.size())
-	var soles: Array[int] = []
-	for i in range(vertices.size()):
-		if vertices[i].y < 0.055:
-			soles.append(i)
-	if skin == null or soles.is_empty():
-		return
-	var bind_bones: Array[int] = []
-	for i in range(skin.get_bind_count()):
-		var bone := skin.get_bind_bone(i)
-		if bone<0:
-			bone = skeleton.find_bone(skin.get_bind_name(i))
-		if bone<0:
-			return
-		bind_bones.append(bone)
-	var hips := skeleton.find_bone("mixamorig_Hips")
-	var hip_track := walk.find_track(NodePath("Armature/Skeleton3D:mixamorig_Hips"),Animation.TYPE_POSITION_3D)
-	var locations: Array[Vector3] = []
-	var offsets: Array[float] = []
-	var legs: Array[Dictionary] = []
-	for side in ["Left","Right"]:
-		var bones: Array[int] = []
-		var tracks: Array[int] = []
-		for part in ["UpLeg","Leg","Foot"]:
-			var joint: String = "mixamorig_"+side+part
-			bones.append(skeleton.find_bone(joint))
-			tracks.append(walk.find_track(NodePath("Armature/Skeleton3D:"+joint),Animation.TYPE_ROTATION_3D))
-		legs.append({"bones":bones,"tracks":tracks,"keys":[]})
-	hero_animation.play(WALK_CLIP)
-	for frame in range(count+1):
-		var t := walk.length*float(frame)/count
-		hero_animation.seek(t,true)
-		skeleton.force_update_all_bone_transforms()
-		var transforms: Array[Transform3D] = []
-		for i in range(bind_bones.size()):
-			transforms.append(skeleton.get_bone_global_pose(bind_bones[i])*skin.get_bind_pose(i))
-		var lowest := INF
-		var sole_heights := [INF,INF]
-		for i in soles:
-			var point := Vector3.ZERO
-			for j in range(influences):
-				var k := i*influences+j
-				if weights[k]>0.0001:
-					point += (transforms[joints[k]]*vertices[i])*weights[k]
-			lowest = minf(lowest,point.y)
-			var side := 0 if vertices[i].x>0.0 else 1
-			sole_heights[side] = minf(sole_heights[side],point.y)
-		for side in range(2):
-			var leg := legs[side]
-			var ids: Array[int] = leg.bones
-			var phase := fposmod(float(frame)/count+0.5*side,1.0)
-			var support := smoothstep(0.22,0.30,phase)*(1.0-smoothstep(0.55,0.69,phase))
-			var lower_by := minf(0.04,sole_heights[side]-lowest)*support
-			leg.keys.append(lower_support_foot(skeleton,ids,lower_by))
-		locations.append(skeleton.get_bone_pose_position(hips))
-		offsets.append(0.001-lowest)
-	hero_animation.stop()
-	for leg in legs:
-		for i in range(3):
-			var track: int = leg.tracks[i]
-			while walk.track_get_key_count(track)>0:
-				walk.track_remove_key(track,walk.track_get_key_count(track)-1)
-			for frame in range(count+1):
-				var sample: Quaternion = leg.keys[posmod(frame,count)][i]
-				var before: Quaternion = leg.keys[posmod(frame-1,count)][i]
-				var after: Quaternion = leg.keys[posmod(frame+1,count)][i]
-				sample = sample.slerp(before.slerp(after,0.5),0.35).normalized()
-				walk.track_insert_key(track,walk.length*float(frame)/count,sample)
-	while walk.track_get_key_count(hip_track)>0:
-		walk.track_remove_key(hip_track,walk.track_get_key_count(hip_track)-1)
-	for frame in range(count+1):
-		var index := posmod(frame,count)
-		# Smooth small contact-height corrections over adjacent frames.
-		var dy := (offsets[posmod(index-1,count)]+2.0*offsets[index]+offsets[posmod(index+1,count)])*0.25
-		walk.track_insert_key(hip_track,walk.length*float(frame)/count,locations[index]+Vector3.UP*dy)
-
-func lower_support_foot(skeleton: Skeleton3D, ids: Array[int], amount: float) -> Array[Quaternion]:
-	var thigh := skeleton.get_bone_global_pose(ids[0])
-	var shin := skeleton.get_bone_global_pose(ids[1])
-	var foot := skeleton.get_bone_global_pose(ids[2])
-	var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(ids[0]))
-	if amount<0.0001:
-		return [skeleton.get_bone_pose_rotation(ids[0]),skeleton.get_bone_pose_rotation(ids[1]),skeleton.get_bone_pose_rotation(ids[2])]
-	var target := foot.origin+Vector3.DOWN*amount
-	var upper := thigh.origin.distance_to(shin.origin)
-	var lower := shin.origin.distance_to(foot.origin)
-	var original_axis := (foot.origin-thigh.origin).normalized()
-	var max_reach := sqrt(upper*upper+lower*lower+2.0*upper*lower*cos(deg_to_rad(12.0)))
-	if thigh.origin.distance_to(foot.origin)>=max_reach:
-		return [skeleton.get_bone_pose_rotation(ids[0]),skeleton.get_bone_pose_rotation(ids[1]),skeleton.get_bone_pose_rotation(ids[2])]
-	var horizontal := Vector2(target.x-thigh.origin.x,target.z-thigh.origin.z)
-	target.y = maxf(target.y,thigh.origin.y-sqrt(maxf(0.0,max_reach*max_reach-horizontal.length_squared())))
-	var axis := (target-thigh.origin).normalized()
-	var distance := thigh.origin.distance_to(target)
-	var along := (upper*upper-lower*lower+distance*distance)/(2.0*distance)
-	var bend := shin.origin-thigh.origin
-	bend = (bend-original_axis*bend.dot(original_axis)).normalized()
-	bend = (Quaternion(original_axis,axis)*bend).normalized()
-	var knee := thigh.origin+axis*along+bend*sqrt(maxf(0.0,upper*upper-along*along))
-	var tq := (Quaternion((shin.origin-thigh.origin).normalized(),(knee-thigh.origin).normalized())*thigh.basis.get_rotation_quaternion()).normalized()
-	var sq := (Quaternion((foot.origin-shin.origin).normalized(),(target-knee).normalized())*shin.basis.get_rotation_quaternion()).normalized()
-	return [(parent.basis.get_rotation_quaternion().inverse()*tq).normalized(),(tq.inverse()*sq).normalized(),(sq.inverse()*foot.basis.get_rotation_quaternion()).normalized()]
-
-func gait_filter_weight(offset: int) -> float:
-	return exp(-0.5*pow(float(offset)/2.2,2.0))
 
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
@@ -815,11 +550,8 @@ func build_hud() -> void:
 	hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	fold_label=FOLD_SEAL.new()
 	root.add_child(fold_label)
-	fold_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	fold_label.offset_left=-242
-	fold_label.offset_right=-22
-	fold_label.offset_top=-303
-	fold_label.offset_bottom=-83
+	fold_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	fold_label.size=Vector2(220,220)
 	fold_label.hide()
 	var controls := make_label("LEFT: WALK     RIGHT: LOOK",16)
 	root.add_child(controls)
@@ -845,8 +577,24 @@ func _notification(what: int) -> void:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func update_fold_seal(available: bool) -> void:
+	# Project a fixed world-space point above the open gap. The seal faces the
+	# camera and is tappable only while its anchor is in view.
+	var anchor := Vector3(0.0,1.65,-36.0)
+	var in_view := available and not camera.is_position_behind(anchor)
+	if in_view:
+		var center := camera.unproject_position(anchor)
+		var top := camera.unproject_position(anchor+Vector3.UP*1.0)
+		var diameter := clampf(center.distance_to(top)*2.15,145.0,265.0)
+		var viewport_rect := get_viewport().get_visible_rect()
+		in_view = viewport_rect.grow(-diameter*0.2).has_point(center)
+		if in_view:
+			fold_label.size=Vector2.ONE*diameter
+			fold_label.position=center-fold_label.size*0.5
+	fold_label.set_available(in_view)
+
 func fold_hit(pos: Vector2) -> bool:
-	return is_instance_valid(fold_label) and can_fold() and not opened and not finished and fold_label.get_global_rect().has_point(pos)
+	return is_instance_valid(fold_label) and fold_label.available and can_fold() and not opened and not finished and fold_label.get_global_rect().has_point(pos)
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player): return
@@ -945,7 +693,7 @@ func _physics_process(delta: float) -> void:
 	if player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
 		finished=true
 	var fold_available := can_fold() and not opened and not finished
-	fold_label.set_available(fold_available)
+	update_fold_seal(fold_available)
 	if finished: hint.text="CHAPTER I COMPLETE"
 	elif fold_available: hint.text="Fold the bridge to continue"
 	elif opened and not bridge_ready: hint.text="Space is unfolding..."
