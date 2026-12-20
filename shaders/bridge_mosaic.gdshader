@@ -4,6 +4,9 @@ render_mode diffuse_burley, specular_schlick_ggx;
 uniform float origin_z = 0.0;
 uniform bool folding_panel = false;
 uniform bool rim = false;
+uniform float spell_charge = 0.0;
+uniform float spell_wave = 0.0;
+uniform float spell_wave_radius = 0.0;
 uniform vec4 stone_base : source_color = vec4(0.43, 0.385, 0.32, 1.0);
 uniform vec4 inlay_color : source_color = vec4(0.69, 0.51, 0.28, 1.0);
 varying vec3 p;
@@ -86,6 +89,7 @@ void fragment() {
 	float gold = 0.0;
 	float magic = 0.0;
 	float halo = 0.0;
+	float fold_glow = 0.0;
 	float groove = 0.0;
 	float aa = clamp(max(fwidth(uv.x),fwidth(uv.y))*0.7,0.003,0.07);
 
@@ -141,7 +145,9 @@ void fragment() {
 				float fr = length(f);
 				float fold_border = min(abs(fr-0.90),abs(fr-0.76));
 				float fold_mark = min(diamond(f,0.48),segment(f,vec2(-0.48,0.0),vec2(0.48,0.0)));
-				gold = max(gold,line_mask(min(fold_border,fold_mark),0.028,aa));
+				float fold_distance = min(fold_border,fold_mark);
+				gold = max(gold,line_mask(fold_distance,0.028,aa));
+				fold_glow = line_mask(fold_distance,0.028,aa)*1.45 + (1.0-smoothstep(0.025,0.16,fold_distance))*0.22;
 			}
 		}
 	}
@@ -154,4 +160,13 @@ void fragment() {
 	// Subtle breathing light, confined to the four guardian seals.
 	float breath = 0.92 + 0.08*sin(TIME*0.82);
 	EMISSION = vec3(1.0,0.56,0.18)*(magic*0.30+halo*0.065)*breath;
+	if (top_face>0.5 && !rim) {
+		EMISSION += vec3(1.0,0.62,0.23)*spell_charge*(fold_glow + gold*0.60*float(folding_panel));
+		if (spell_wave>0.001) {
+			float radius = length(vec2(uv.x,uv.y+36.0));
+			float d = abs(radius-spell_wave_radius);
+			float wave = (1.0-smoothstep(0.08,0.75,d))*0.20 + (1.0-smoothstep(0.025,0.16,d))*0.40;
+			EMISSION += vec3(1.0,0.69,0.30)*spell_wave*wave*(0.40+gold*1.2);
+		}
+	}
 }
