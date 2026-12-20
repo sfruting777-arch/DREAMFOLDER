@@ -450,10 +450,17 @@ func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
 			original_support = minf(original_support,toe_y)
 			adjusted_support = minf(adjusted_support,toe_y+target.y-foot.origin.y)
 			var along := (upper * upper - lower * lower + distance * distance) / (2.0 * distance)
-			var bend := shin.origin - thigh.origin
-			bend = (bend - axis * bend.dot(axis)).normalized()
-			if bend.length_squared() < 0.5:
-				bend = (Vector3.FORWARD - axis * Vector3.FORWARD.dot(axis)).normalized()
+			# Keep an anatomical forward-facing knee pole. Projecting the old
+			# knee directly onto a changed ankle axis can flip when nearly straight.
+			var forward := Vector3.BACK
+			var bend := (forward-axis*forward.dot(axis)).normalized()
+			var old_axis := (foot.origin-thigh.origin).normalized()
+			var old_bend := shin.origin-thigh.origin
+			var plane := old_axis.cross(old_bend)
+			if plane.length_squared() > 0.000001:
+				var transferred := plane.normalized().cross(axis).normalized()
+				if transferred.dot(bend) > 0.35:
+					bend = bend.lerp(transferred,0.30).normalized()
 			var knee := thigh.origin + axis * along + bend * sqrt(maxf(0.0, upper * upper - along * along))
 			var thigh_q := (Quaternion((shin.origin - thigh.origin).normalized(), (knee - thigh.origin).normalized()) * thigh.basis.get_rotation_quaternion()).normalized()
 			var shin_q := (Quaternion((foot.origin - shin.origin).normalized(), (target - knee).normalized()) * shin.basis.get_rotation_quaternion()).normalized()
@@ -475,14 +482,31 @@ func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
 	while walk.track_get_key_count(hips_track) > 0:
 		walk.track_remove_key(hips_track,walk.track_get_key_count(hips_track)-1)
 	for frame in range(intervals+1):
-		walk.track_insert_key(hips_track,walk.length*float(frame)/float(intervals),hip_positions[frame])
+		var smooth_position := Vector3.ZERO
+		var total := 0.0
+		for offset in range(-5,6):
+			var weight := gait_filter_weight(offset)
+			smooth_position += hip_positions[posmod(frame+offset,intervals)]*weight
+			total += weight
+		walk.track_insert_key(hips_track,walk.length*float(frame)/float(intervals),smooth_position/total)
 	for chain in chains:
 		for i in range(3):
 			var track: int = chain.tracks[i]
 			while walk.track_get_key_count(track) > 0:
 				walk.track_remove_key(track, walk.track_get_key_count(track) - 1)
 			for frame in range(intervals + 1):
-				walk.track_insert_key(track, walk.length * float(frame) / float(intervals), chain.poses[frame][i])
+				# Circular filtering also smooths across the loop boundary.
+				var smooth: Quaternion = chain.poses[posmod(frame-5,intervals)][i]
+				var total := gait_filter_weight(-5)
+				for offset in range(-4,6):
+					var weight := gait_filter_weight(offset)
+					var sample: Quaternion = chain.poses[posmod(frame+offset,intervals)][i]
+					smooth = smooth.slerp(sample,weight/(total+weight)).normalized()
+					total += weight
+				walk.track_insert_key(track, walk.length * float(frame) / float(intervals), smooth)
+
+func gait_filter_weight(offset: int) -> float:
+	return exp(-0.5*pow(float(offset)/2.2,2.0))
 
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
