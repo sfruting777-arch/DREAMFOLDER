@@ -73,7 +73,7 @@ func run() -> void:
 	if not verify(game.can_open_gate() and not game.time_gate.opened, "approach sealed time gate"): return
 	game.request_action()
 	if not verify(game.time_gate.opening and game.hero_state==game.CAST_CLIP, "gate reuses original cast animation"): return
-	await steps(280)
+	await steps(int(ceil(game.time_gate.DURATION*60.0))+24)
 	if not verify(game.time_gate.opened and game.time_gate.blocker.disabled, "gate opens and releases passage"): return
 	game.move_vector=Vector2(0,-1)
 	await steps(int(ceil(12.0 / game.WALK_SPEED * 60.0)))

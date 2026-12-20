@@ -24,6 +24,7 @@ var magic_deck_materials: Array[ShaderMaterial] = []
 var rune_step := RUNE_STEP.new()
 var time_gate: TIME_GATE
 var gate_cast := false
+var gate_camera_blend := 0.0
 var portal_fade: ColorRect
 var exit_fade := 0.0
 
@@ -677,6 +678,7 @@ func reset_player() -> void:
 
 func reset_level() -> void:
 	gate_cast = false
+	gate_camera_blend = 0.0
 	exit_fade = 0.0
 	if is_instance_valid(portal_fade): portal_fade.color.a = 0.0
 	if is_instance_valid(time_gate): time_gate.reset()
@@ -706,7 +708,7 @@ func request_action() -> void:
 		hero_facing = atan2(-player.position.x,-81.0-player.position.z)
 		play_hero(CAST_CLIP,1.0)
 		time_gate.begin()
-		fold_magic.begin_spell(Vector3(0,3.0,-80.4),false)
+		fold_magic.begin_spell(time_gate.to_global(time_gate.medallion.position),false)
 	else:
 		request_fold()
 
@@ -729,8 +731,12 @@ func play_hero(clip: String, rate: float) -> void:
 
 func update_hero(direction: Vector3, delta: float) -> void:
 	var speed := Vector2(player.velocity.x,player.velocity.z).length()
-	if (opened and not bridge_ready) or time_gate.opening:
-		# Keep the feet planted during the spell; camera is still free to orbit.
+	if time_gate.opening:
+		# The original casting clip plays once; let the hero breathe while
+		# the already-charged mechanism finishes folding on its own.
+		if time_gate.age > hero_animation.get_animation(CAST_CLIP).length + 0.12:
+			play_hero(IDLE_CLIP,1.0)
+	elif opened and not bridge_ready:
 		pass
 	elif direction.length_squared() > 0.01 and speed > 0.1:
 		hero_facing = lerp_angle(hero_facing,atan2(direction.x,direction.z),minf(1.0,delta*11.0))
@@ -742,12 +748,15 @@ func update_hero(direction: Vector3, delta: float) -> void:
 	hero.rotation.y = hero_facing-yaw
 
 func update_follow_camera(delta: float) -> void:
-	camera_pivot.rotation.x = pitch
+	gate_camera_blend=lerpf(gate_camera_blend,time_gate.camera_focus,minf(delta*4.0,1.0))
+	camera_pivot.rotation.x=pitch+gate_camera_blend*0.12
+	var camera_distance := CAMERA_DISTANCE*(1.0+0.25*gate_camera_blend)
+	camera.fov=72.0+gate_camera_blend*7.0
 	var start := camera_pivot.global_position
-	var end := camera_pivot.to_global(Vector3(0,0,CAMERA_DISTANCE))
+	var end := camera_pivot.to_global(Vector3(0,0,camera_distance))
 	var ray := PhysicsRayQueryParameters3D.create(start,end,1,[player.get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
-	var desired := CAMERA_DISTANCE
+	var desired := camera_distance
 	if not hit.is_empty():
 		desired = maxf(0.25,start.distance_to(hit.position)-0.18)
 	if desired < camera.position.z:
@@ -947,6 +956,8 @@ func _process(delta: float) -> void:
 	if is_instance_valid(fold_magic):
 		if gate_cast:
 			fold_magic.update_spell(delta,minf(time_gate.age,FOLD_DURATION),time_gate.opened)
+			if time_gate.opening:
+				time_gate.hand_points.assign([time_gate.to_local(fold_magic.palm(0)),time_gate.to_local(fold_magic.palm(1))])
 		else:
 			fold_magic.update_spell(delta, fold_progress, bridge_ready)
 	if finished and is_instance_valid(portal_fade):
@@ -996,7 +1007,7 @@ func _physics_process(delta: float) -> void:
 	var fold_available := can_fold() and not opened and not finished
 	update_fold_seal(fold_available or can_open_gate())
 	if finished: hint.text="CHAPTER I COMPLETE"
-	elif time_gate.opening: hint.text="Time is unfolding..."
+	elif time_gate.opening: hint.text="Space is folding..." if time_gate.age<time_gate.SETTLED_AT else "Time is unfolding..."
 	elif time_gate.opened and player.position.z < -72.0: hint.text="Enter the Gates of Time"
 	elif can_open_gate(): hint.text="Awaken the Gates of Time"
 	elif fold_available: hint.text="Fold the bridge to continue"
