@@ -6,6 +6,7 @@ const CLOUDS = preload("res://shaders/clouds.gdshader")
 const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
 const CUMULUS = preload("res://shaders/cumulus.gdshader")
 const GUARDIAN_01 = preload("res://assets/statues/guardian_01.glb")
+const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -234,14 +235,15 @@ func build_statues() -> void:
 		add_child(base)
 		base.position = Vector3(-10.8,-1.1,z)
 		base.rotation.y = deg_to_rad(78.0)
-		var s := 1.0 + 0.08*sin(float(i)*2.1)
+		var s := 1.0 if i < 2 else 1.0 + 0.08*sin(float(i)*2.1)
 		base.scale = Vector3.ONE*s
 		box(base,Vector3(0,-0.8,0),Vector3(8,1.6,6.7),dark_stone)
-		if i == 0:
+		if i < 2:
 			# Meshy guardian uses +Z as the face direction. Keep the original
 			# bridge-facing orientation and seat the model's base on its pedestal.
-			var guardian := GUARDIAN_01.instantiate() as Node3D
-			guardian.name = "Guardian01_Gravity"
+			var model: PackedScene = GUARDIAN_01 if i == 0 else GUARDIAN_02
+			var guardian := model.instantiate() as Node3D
+			guardian.name = "Guardian01_Gravity" if i == 0 else "Guardian02_Time"
 			base.add_child(guardian)
 			var model_scale := 11.5 / 0.999512
 			guardian.scale = Vector3.ONE * model_scale
