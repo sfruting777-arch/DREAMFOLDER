@@ -4,6 +4,7 @@ const STONE = preload("res://shaders/stone.gdshader")
 const SKY = preload("res://shaders/dream_sky.gdshader")
 const CLOUDS = preload("res://shaders/clouds.gdshader")
 const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
+const CUMULUS = preload("res://shaders/cumulus.gdshader")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -158,16 +159,11 @@ func build_cloud_banks() -> void:
 	if textures.is_empty():
 		push_warning("Cloud textures were not decoded; using distant mist only.")
 		return
-	var mats: Array[StandardMaterial3D] = []
+	var mats: Array[ShaderMaterial] = []
 	for texture in textures:
-		var m := StandardMaterial3D.new()
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		m.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
-		m.albedo_texture = texture
-		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-		m.disable_fog = false
+		var m := ShaderMaterial.new()
+		m.shader = CUMULUS
+		m.set_shader_parameter("cloud_texture", texture)
 		mats.append(m)
 	var crng := RandomNumberGenerator.new()
 	crng.seed = 5421
