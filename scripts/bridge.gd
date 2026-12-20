@@ -23,8 +23,8 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const STRIDE_SCALE := 0.475
-const WALK_SPEED := 2.15 * STRIDE_SCALE
+const WALK_SPEED := 0.75
+const WALK_NATIVE_SPEED := 0.33
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
 const WALK_CLIP := "Walking"
@@ -335,7 +335,9 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 	var local_library := AnimationLibrary.new()
 	for clip_name in source_library.get_animation_list():
 		var clip := source_library.get_animation(clip_name)
-		if clip_name == IDLE_CLIP or clip_name == WALK_CLIP or clip_name == CAST_CLIP:
+		if clip_name == WALK_CLIP:
+			clip = make_relaxed_walk(source_library.get_animation("Walk_Slowly_and_Look_Around"))
+		elif clip_name == IDLE_CLIP or clip_name == CAST_CLIP:
 			clip = clip.duplicate() as Animation
 		local_library.add_animation(clip_name, clip)
 	hero_animation.remove_animation_library("")
@@ -362,48 +364,41 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 				var amount := 0.0 if planted else (0.45 if joint in ["Neck", "Head"] else 0.25)
 				var motion := (center.inverse() * pose).normalized()
 				idle.track_set_key_value(track, key, (upright * Quaternion.IDENTITY.slerp(motion, amount)).normalized())
-	var walk := hero_animation.get_animation(WALK_CLIP)
-	for track in range(walk.get_track_count()):
-		var joint := String(walk.track_get_path(track).get_concatenated_subnames()).trim_prefix("mixamorig_")
-		var kind := walk.track_get_type(track)
-		if kind == Animation.TYPE_POSITION_3D and joint == "Hips":
-			# Reduce side-to-side sway and vertical bounce without shortening the stride.
-			var count := walk.track_get_key_count(track)
-			var center := Vector3.ZERO
-			for key in range(count):
-				var position: Vector3 = walk.track_get_key_value(track, key)
-				center += position
-			center /= float(count)
-			for key in range(count):
-				var position: Vector3 = walk.track_get_key_value(track, key)
-				position.x = lerpf(center.x, position.x, 0.7)
-				position.y = lerpf(1.025391, position.y, 0.28) + 0.004
-				walk.track_set_key_value(track, key, position)
-		if kind != Animation.TYPE_ROTATION_3D:
+
+# Extract a continuous two-step cycle from the imported slow walk. No limb
+# offsets, inverse kinematics, or altered knee/foot rotations.
+func make_relaxed_walk(original: Animation) -> Animation:
+	var walk := Animation.new()
+	var start := 7.6
+	var duration := 76.0/30.0
+	var seam := 0.22
+	var intervals := int(round(duration*60.0))
+	walk.length = duration
+	walk.loop_mode = Animation.LOOP_LINEAR
+	for i in range(original.get_track_count()):
+		var kind := original.track_get_type(i)
+		if kind not in [Animation.TYPE_ROTATION_3D,Animation.TYPE_POSITION_3D,Animation.TYPE_SCALE_3D]:
 			continue
-		var amount := 1.0
-		if joint in ["LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "LeftForeArm", "RightForeArm"]:
-			amount = 0.42
-		elif joint in ["Spine", "Spine1", "Spine2", "Neck", "Head"]:
-			amount = 0.55
-		elif joint == "Hips":
-			amount = 0.85
-		elif joint in ["LeftUpLeg", "RightUpLeg"]:
-			amount = STRIDE_SCALE
-		elif joint in ["LeftLeg", "RightLeg"]:
-			amount = 0.58
-		elif joint in ["LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
-			amount = 0.65
-		if amount == 1.0:
-			continue
-		var center := rotation_center(walk, track)
-		if joint in ["LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
-			var bone := skeleton.find_bone("mixamorig_"+joint)
-			if bone >= 0:
-				center = skeleton.get_bone_rest(bone).basis.get_rotation_quaternion().normalized()
-		for key in range(walk.track_get_key_count(track)):
-			var pose: Quaternion = walk.track_get_key_value(track, key)
-			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
+		var track := walk.add_track(kind)
+		walk.track_set_path(track,original.track_get_path(i))
+		for frame in range(intervals+1):
+			var t := duration*float(frame)/intervals
+			var blend := smoothstep(duration-seam,duration,t)
+			var a: Variant
+			var b: Variant
+			if kind == Animation.TYPE_ROTATION_3D:
+				a = original.rotation_track_interpolate(i,start+t)
+				b = original.rotation_track_interpolate(i,start+t-duration)
+				walk.track_insert_key(track,t,a.slerp(b,blend).normalized())
+			elif kind == Animation.TYPE_POSITION_3D:
+				a = original.position_track_interpolate(i,start+t)
+				b = original.position_track_interpolate(i,start+t-duration)
+				walk.track_insert_key(track,t,a.lerp(b,blend))
+			else:
+				a = original.scale_track_interpolate(i,start+t)
+				b = original.scale_track_interpolate(i,start+t-duration)
+				walk.track_insert_key(track,t,a.lerp(b,blend))
+	return walk
 
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
@@ -467,9 +462,9 @@ func update_hero(direction: Vector3, delta: float) -> void:
 		pass
 	elif direction.length_squared() > 0.01 and speed > 0.1:
 		hero_facing = lerp_angle(hero_facing,atan2(direction.x,direction.z),minf(1.0,delta*11.0))
-		play_hero(WALK_CLIP,clampf(speed/(1.8 * STRIDE_SCALE),0.75,1.35))
+		play_hero(WALK_CLIP,clampf(speed/WALK_NATIVE_SPEED,0.7,2.5))
 	elif speed > 0.12:
-		play_hero(WALK_CLIP,clampf(speed/(1.8 * STRIDE_SCALE),0.65,1.35))
+		play_hero(WALK_CLIP,clampf(speed/WALK_NATIVE_SPEED,0.65,2.5))
 	else:
 		play_hero(IDLE_CLIP,1.0)
 	hero.rotation.y = hero_facing-yaw
