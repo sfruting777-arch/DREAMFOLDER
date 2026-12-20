@@ -17,12 +17,12 @@ var step_index := 0
 func _ready() -> void:
 	foot = AudioStreamPlayer.new()
 	foot.name = "StoneFootsteps"
-	foot.volume_db = -22.0
+	foot.volume_db = -28.0
 	add_child(foot)
 	magic = AudioStreamPlayer.new()
 	magic.name = "BridgeSpell"
 	magic.stream = SPELL
-	magic.volume_db = -13.0
+	magic.volume_db = -18.0
 	add_child(magic)
 
 func update_steps(walking: bool, animation_position: float) -> void:
