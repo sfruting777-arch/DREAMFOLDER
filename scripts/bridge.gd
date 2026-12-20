@@ -5,6 +5,7 @@ const SKY = preload("res://shaders/dream_sky.gdshader")
 const CLOUDS = preload("res://shaders/clouds.gdshader")
 const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
 const CUMULUS = preload("res://shaders/cumulus.gdshader")
+const GUARDIAN_01 = preload("res://assets/statues/guardian_01.glb")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -235,7 +236,17 @@ func build_statues() -> void:
 		var s := 1.0 + 0.08*sin(float(i)*2.1)
 		base.scale = Vector3.ONE*s
 		box(base,Vector3(0,-0.8,0),Vector3(8,1.6,6.7),dark_stone)
-		# Stylised placeholder bust; all surfaces are replaceable with a single GLB later.
+		if i == 0:
+			# Meshy guardian uses +Z as the face direction. Keep the original
+			# bridge-facing orientation and seat the model's base on its pedestal.
+			var guardian := GUARDIAN_01.instantiate() as Node3D
+			guardian.name = "Guardian01_Gravity"
+			base.add_child(guardian)
+			var model_scale := 11.5 / 0.999512
+			guardian.scale = Vector3.ONE * model_scale
+			guardian.position.y = 0.499756 * model_scale
+			continue
+		# Temporary placeholders until each distinct guardian is available.
 		ellipsoid(base,Vector3(0,2.0,0),Vector3(6.4,4.8,4.4),statue_stone)
 		ellipsoid(base,Vector3(0,4.5,0),Vector3(2.7,4.5,2.7),statue_stone)
 		ellipsoid(base,Vector3(0,8.0,0),Vector3(5.1,7.0,4.7),statue_stone)
