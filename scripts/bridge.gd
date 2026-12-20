@@ -235,6 +235,25 @@ func build_statues() -> void:
 		var model_scale := 11.5 / 0.999512
 		guardian.scale = Vector3.ONE * model_scale
 		guardian.position.y = 0.499756 * model_scale
+		if i >= 2:
+			stabilize_guardian_shadows(guardian)
+
+func stabilize_guardian_shadows(guardian: Node3D) -> void:
+	# These two statues exhibit view-dependent shadow-map patches on iOS.
+	# Keep their PBR lighting and cast shadows; only bypass receiving shadow maps.
+	var meshes := guardian.find_children("*", "MeshInstance3D", true, false)
+	if guardian is MeshInstance3D:
+		meshes.push_front(guardian)
+	for part in meshes:
+		var mesh_instance := part as MeshInstance3D
+		if mesh_instance.mesh == null:
+			continue
+		for surface in range(mesh_instance.mesh.get_surface_count()):
+			var original := mesh_instance.get_active_material(surface) as BaseMaterial3D
+			if original == null:
+				continue
+			# Each guardian is a unique imported scene/material, not a shared asset.
+			original.disable_receive_shadows = true
 
 func build_player() -> void:
 	player = CharacterBody3D.new()
