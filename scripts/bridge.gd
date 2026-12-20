@@ -366,6 +366,26 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 				var motion := (center.inverse() * pose).normalized()
 				idle.track_set_key_value(track, key, (upright * Quaternion.IDENTITY.slerp(motion, amount)).normalized())
 
+
+	# Reduce only the upper-body motion of the approved walk.
+	var walk := hero_animation.get_animation(WALK_CLIP)
+	for track in range(walk.get_track_count()):
+		if walk.track_get_type(track) != Animation.TYPE_ROTATION_3D:
+			continue
+		var joint := String(walk.track_get_path(track).get_concatenated_subnames()).trim_prefix("mixamorig_")
+		var amount := 1.0
+		if joint in ["LeftShoulder", "RightShoulder", "LeftArm", "RightArm", "LeftForeArm", "RightForeArm"]:
+			amount = 0.60
+		elif joint in ["Spine", "Spine1", "Spine2"]:
+			amount = 0.80
+		if amount == 1.0:
+			continue
+		var center := rotation_center(walk, track)
+		for key in range(walk.track_get_key_count(track)):
+			var pose: Quaternion = walk.track_get_key_value(track, key)
+			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
+
+
 func rotation_center(clip: Animation, track: int) -> Quaternion:
 	var center: Quaternion = clip.track_get_key_value(track, 0)
 	center = center.normalized()
