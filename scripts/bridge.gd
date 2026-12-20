@@ -25,6 +25,8 @@ var fold_origin := Vector2.ZERO
 var hint: Label
 var fold_label: Label
 var title_label: Label
+var camera_debug: Label
+var debug_timer := 0.0
 var elapsed := 0.0
 var cloud_bank: Node3D
 var rng := RandomNumberGenerator.new()
@@ -317,6 +319,10 @@ func build_hud() -> void:
 	title_label=make_label("D R E A M F O L D E R   /   I",22)
 	root.add_child(title_label)
 	title_label.position=Vector2(28,20)
+	camera_debug=make_label("",19)
+	root.add_child(camera_debug)
+	camera_debug.position=Vector2(28,56)
+	update_camera_debug()
 	var reset := Button.new()
 	reset.text="RESET"
 	reset.focus_mode=Control.FOCUS_NONE
@@ -398,6 +404,11 @@ func look(relative: Vector2, sensitivity: float) -> void:
 	yaw -= relative.x*sensitivity
 	pitch=clampf(pitch-relative.y*sensitivity,-1.25,1.25)
 
+func update_camera_debug() -> void:
+	var p := camera.global_position
+	var heading := fposmod(-rad_to_deg(yaw),360.0)
+	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
+
 func _physics_process(delta: float) -> void:
 	elapsed += delta
 	if is_instance_valid(cloud_bank):
@@ -421,6 +432,10 @@ func _physics_process(delta: float) -> void:
 	if not player.is_on_floor(): player.velocity.y-=18.0*delta
 	else: player.velocity.y=-0.1
 	player.move_and_slide()
+	debug_timer += delta
+	if debug_timer >= 0.2:
+		debug_timer = 0.0
+		update_camera_debug()
 	if player.position.y < -18.0: reset_player()
 	if player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
 		finished=true
