@@ -11,6 +11,7 @@ const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
 const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
 const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
 const NOMAD = preload("res://assets/hero/nomad.gltf")
+const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 
 var stone: ShaderMaterial
@@ -23,11 +24,11 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const WALK_SPEED := 0.75
-const WALK_NATIVE_SPEED := 0.33
+const WALK_SPEED := 1.10
+const WALK_NATIVE_SPEED := 1.21
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
-const WALK_CLIP := "Walking"
+const WALK_CLIP := "walking_2_inplace"
 const CAST_CLIP := "mage_soell_cast_2"
 # Detached panel, rotating around its own center (not a hinge).
 var hinge: AnimatableBody3D
@@ -335,11 +336,11 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 	var local_library := AnimationLibrary.new()
 	for clip_name in source_library.get_animation_list():
 		var clip := source_library.get_animation(clip_name)
-		if clip_name == WALK_CLIP:
-			clip = make_relaxed_walk(source_library.get_animation("Walk_Slowly_and_Look_Around"))
-		elif clip_name == IDLE_CLIP or clip_name == CAST_CLIP:
+		if clip_name == IDLE_CLIP or clip_name == CAST_CLIP:
 			clip = clip.duplicate() as Animation
 		local_library.add_animation(clip_name, clip)
+	for clip_name in NOMAD_EXTRA_MOVES.get_animation_list():
+		local_library.add_animation(clip_name, NOMAD_EXTRA_MOVES.get_animation(clip_name).duplicate() as Animation)
 	hero_animation.remove_animation_library("")
 	hero_animation.add_animation_library("", local_library)
 	var idle := hero_animation.get_animation(IDLE_CLIP)
@@ -364,42 +365,6 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 				var amount := 0.0 if planted else (0.45 if joint in ["Neck", "Head"] else 0.25)
 				var motion := (center.inverse() * pose).normalized()
 				idle.track_set_key_value(track, key, (upright * Quaternion.IDENTITY.slerp(motion, amount)).normalized())
-
-# Extract a continuous two-step cycle from the imported slow walk. No limb
-# offsets, inverse kinematics, or altered knee/foot rotations.
-func make_relaxed_walk(original: Animation) -> Animation:
-	var walk := Animation.new()
-	var start := 7.6
-	var duration := 76.0/30.0
-	var seam := 0.22
-	var intervals := int(round(duration*60.0))
-	walk.length = duration
-	walk.loop_mode = Animation.LOOP_LINEAR
-	for i in range(original.get_track_count()):
-		var kind := original.track_get_type(i)
-		if kind not in [Animation.TYPE_ROTATION_3D,Animation.TYPE_POSITION_3D,Animation.TYPE_SCALE_3D]:
-			continue
-		var track := walk.add_track(kind)
-		walk.track_set_path(track,original.track_get_path(i))
-		for frame in range(intervals+1):
-			var t := duration*float(frame)/intervals
-			var blend := smoothstep(duration-seam,duration,t)
-			var a: Variant
-			var b: Variant
-			if kind == Animation.TYPE_ROTATION_3D:
-				a = original.rotation_track_interpolate(i,start+t)
-				b = original.rotation_track_interpolate(i,start+t-duration)
-				walk.track_insert_key(track,t,a.slerp(b,blend).normalized())
-			elif kind == Animation.TYPE_POSITION_3D:
-				a = original.position_track_interpolate(i,start+t)
-				b = original.position_track_interpolate(i,start+t-duration)
-				walk.track_insert_key(track,t,a.lerp(b,blend))
-			else:
-				a = original.scale_track_interpolate(i,start+t)
-				b = original.scale_track_interpolate(i,start+t-duration)
-				walk.track_insert_key(track,t,a.lerp(b,blend))
-	return walk
-
 
 func rotation_center(clip: Animation, track: int) -> Quaternion:
 	var center: Quaternion = clip.track_get_key_value(track, 0)
