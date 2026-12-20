@@ -36,6 +36,9 @@ const CAST_CLIP := "mage_soell_cast_2"
 # Detached panel, rotating around its own center (not a hinge).
 var hinge: AnimatableBody3D
 var panel_collider: CollisionShape3D
+# Separate collision layer so invisible safety rails never block camera rays.
+const SAFETY_LAYER := 2
+var gap_rails: Array[CollisionShape3D] = []
 const PANEL_HIDDEN_Y := -6.3
 const PANEL_RAISED_Y := 1.0
 const PANEL_FINAL_Y := -0.4
@@ -226,6 +229,7 @@ func build_bridge() -> void:
 	# Deck surface at y = 0. Eight metre gap from z=-32 to z=-40.
 	deck(4.0,-32.0)
 	deck(-40.0,-86.0)
+	build_safety_rails()
 	hinge = AnimatableBody3D.new()
 	hinge.name = "FoldableBridge"
 	hinge.sync_to_physics = false
@@ -246,6 +250,35 @@ func build_bridge() -> void:
 	box(self,Vector3(-2.4,3.2,-81),Vector3(1.25,6.4,2),dark_stone,true)
 	box(self,Vector3(2.4,3.2,-81),Vector3(1.25,6.4,2),dark_stone,true)
 	box(self,Vector3(0,6.0,-81),Vector3(6.1,1.4,2),stone,true)
+
+# Invisible, player-only boundaries along the actual deck silhouette.
+func safety_rail(label: String, pos: Vector3, size: Vector3) -> CollisionShape3D:
+	var body := StaticBody3D.new()
+	body.name = label
+	body.collision_layer = SAFETY_LAYER
+	body.collision_mask = 0
+	add_child(body)
+	body.position = pos
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collision.shape = shape
+	body.add_child(collision)
+	return collision
+
+func build_safety_rails() -> void:
+	# The deck spans x +/-4.5, z +4 to -86. Include the movable span.
+	for side in [-1, 1]:
+		safety_rail("BridgeSideRail", Vector3(side*4.65,1.0,-41.0), Vector3(0.3,4.0,90.6))
+	safety_rail("StartRail", Vector3(0,1.0,4.15), Vector3(9.6,4.0,0.3))
+	safety_rail("EndRail", Vector3(0,1.0,-86.15), Vector3(9.6,4.0,0.3))
+	# Both lips of the gap stay protected until the slab is fully settled.
+	gap_rails.append(safety_rail("NearGapRail", Vector3(0,1.0,-32.15), Vector3(9.6,4.0,0.3)))
+	gap_rails.append(safety_rail("FarGapRail", Vector3(0,1.0,-39.85), Vector3(9.6,4.0,0.3)))
+
+func set_gap_rails(enabled: bool) -> void:
+	for rail in gap_rails:
+		rail.set_deferred("disabled", not enabled)
 
 func deck(start_z: float, end_z: float) -> void:
 	var length := start_z-end_z
@@ -305,6 +338,7 @@ func stabilize_guardian_shadows(guardian: Node3D, guardian_index: int) -> void:
 func build_player() -> void:
 	player = CharacterBody3D.new()
 	player.name = "Dreamer"
+	player.collision_mask = 1 | SAFETY_LAYER
 	add_child(player)
 	var collider := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -633,6 +667,7 @@ func reset_level() -> void:
 	bridge_ready = false
 	if is_instance_valid(fold_magic): fold_magic.reset_spell()
 	panel_collider.set_deferred("disabled", true)
+	set_gap_rails(true)
 	fold_angle = PI * 0.5
 	hinge.position.y = PANEL_HIDDEN_Y
 	hinge.rotation.x = fold_angle
@@ -709,6 +744,7 @@ func update_floating_bridge(delta: float) -> void:
 		hinge.position.y = PANEL_FINAL_Y
 		hinge.rotation.x = 0.0
 		panel_collider.set_deferred("disabled", false)
+		set_gap_rails(false)
 		bridge_ready = true
 
 func make_label(text_value: String, size: int) -> Label:
