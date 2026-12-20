@@ -11,6 +11,7 @@ const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
 const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
 const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
 const NOMAD = preload("res://assets/hero/nomad.gltf")
+const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -52,7 +53,7 @@ var move_origin := Vector2.ZERO
 var move_vector := Vector2.ZERO
 var fold_origin := Vector2.ZERO
 var hint: Label
-var fold_label: Label
+var fold_label: Control
 var title_label: Label
 var camera_debug: Label
 var debug_timer := 0.0
@@ -812,15 +813,14 @@ func build_hud() -> void:
 	hint.offset_top=-100
 	hint.offset_bottom=-52
 	hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	fold_label=make_label("↑  FOLD",25)
+	fold_label=FOLD_SEAL.new()
 	root.add_child(fold_label)
 	fold_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	fold_label.offset_left=-220
-	fold_label.offset_right=-24
-	fold_label.offset_top=-105
-	fold_label.offset_bottom=-35
-	fold_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	fold_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	fold_label.offset_left=-242
+	fold_label.offset_right=-22
+	fold_label.offset_top=-303
+	fold_label.offset_bottom=-83
+	fold_label.hide()
 	var controls := make_label("LEFT: WALK     RIGHT: LOOK",16)
 	root.add_child(controls)
 	controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -845,6 +845,9 @@ func _notification(what: int) -> void:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func fold_hit(pos: Vector2) -> bool:
+	return is_instance_valid(fold_label) and can_fold() and not opened and not finished and fold_label.get_global_rect().has_point(pos)
+
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player): return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -853,7 +856,7 @@ func _input(event: InputEvent) -> void:
 		if event.keycode == KEY_ESCAPE: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		var vs := get_viewport().get_visible_rect().size
-		if event.position.x>vs.x-230 and event.position.y>vs.y-120:
+		if fold_hit(event.position):
 			request_fold()
 		elif not (event.position.x>vs.x-140 and event.position.y<80):
 			Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
@@ -871,7 +874,7 @@ func _input(event: InputEvent) -> void:
 			if event.position.x>vs.x-140 and event.position.y<80:
 				reset_level()
 				return
-			if event.position.x>vs.x-235 and event.position.y>vs.y-130 and can_fold():
+			if fold_hit(event.position):
 				fold_id=event.index
 				fold_origin=event.position
 			elif event.position.x<vs.x*0.5:
@@ -941,9 +944,10 @@ func _physics_process(delta: float) -> void:
 	if player.position.y < -18.0: reset_player()
 	if player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
 		finished=true
-	fold_label.visible=can_fold() and not opened and not finished
+	var fold_available := can_fold() and not opened and not finished
+	fold_label.set_available(fold_available)
 	if finished: hint.text="CHAPTER I COMPLETE"
-	elif fold_label.visible: hint.text="Fold the bridge to continue"
+	elif fold_available: hint.text="Fold the bridge to continue"
 	elif opened and not bridge_ready: hint.text="Space is unfolding..."
 	elif elapsed<7.0: hint.text="CHAPTER I  ·  BRIDGE OF DREAMS"
 	else: hint.text=""
