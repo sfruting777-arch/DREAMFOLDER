@@ -22,7 +22,8 @@ var hero_animation: AnimationPlayer
 var hero_facing := PI
 var hero_state := ""
 const HERO_HEIGHT := 1.70
-const WALK_SPEED := 2.15
+const STRIDE_SCALE := 0.75
+const WALK_SPEED := 2.15 * STRIDE_SCALE
 const CAMERA_DISTANCE := 3.6
 const IDLE_CLIP := "Long_Breathe_and_Look_Around"
 const WALK_CLIP := "Walking"
@@ -393,6 +394,70 @@ func tune_hero_animations(skeleton: Skeleton3D) -> void:
 			var pose: Quaternion = walk.track_get_key_value(track, key)
 			walk.track_set_key_value(track, key, center.slerp(pose.normalized(), amount).normalized())
 
+
+	# Shorten the horizontal ankle travel while retaining the original lift and
+	# global foot orientation. Bake both leg chains without editing the mesh.
+	shorten_walk_stride(skeleton, walk)
+
+func shorten_walk_stride(skeleton: Skeleton3D, walk: Animation) -> void:
+	var chains: Array[Dictionary] = []
+	for side in ["Left", "Right"]:
+		var bones: Array[int] = []
+		var tracks: Array[int] = []
+		for suffix in ["UpLeg", "Leg", "Foot"]:
+			var name: String = "mixamorig_" + side + suffix
+			var bone := skeleton.find_bone(name)
+			var track := walk.find_track(NodePath("Armature/Skeleton3D:" + name), Animation.TYPE_ROTATION_3D)
+			if bone >= 0 and track >= 0:
+				bones.append(bone)
+				tracks.append(track)
+		if bones.size() == 3:
+			chains.append({"bones": bones, "tracks": tracks, "poses": []})
+	if chains.size() != 2:
+		return
+	var intervals := maxi(1, int(round(walk.length * 60.0)))
+	hero_animation.play(WALK_CLIP)
+	for frame in range(intervals + 1):
+		var t := walk.length * float(frame) / float(intervals)
+		hero_animation.seek(t, true)
+		skeleton.force_update_all_bone_transforms()
+		for chain in chains:
+			var ids: Array[int] = chain.bones
+			var thigh := skeleton.get_bone_global_pose(ids[0])
+			var shin := skeleton.get_bone_global_pose(ids[1])
+			var foot := skeleton.get_bone_global_pose(ids[2])
+			var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(ids[0]))
+			var target := foot.origin
+			target.z = lerpf(thigh.origin.z, target.z, STRIDE_SCALE)
+			var axis := (target - thigh.origin).normalized()
+			var upper := thigh.origin.distance_to(shin.origin)
+			var lower := shin.origin.distance_to(foot.origin)
+			var distance := clampf(thigh.origin.distance_to(target), absf(upper - lower) + 0.0001, upper + lower - 0.0001)
+			target = thigh.origin + axis * distance
+			var along := (upper * upper - lower * lower + distance * distance) / (2.0 * distance)
+			var bend := shin.origin - thigh.origin
+			bend = (bend - axis * bend.dot(axis)).normalized()
+			if bend.length_squared() < 0.5:
+				bend = (Vector3.FORWARD - axis * Vector3.FORWARD.dot(axis)).normalized()
+			var knee := thigh.origin + axis * along + bend * sqrt(maxf(0.0, upper * upper - along * along))
+			var thigh_q := (Quaternion((shin.origin - thigh.origin).normalized(), (knee - thigh.origin).normalized()) * thigh.basis.get_rotation_quaternion()).normalized()
+			var shin_q := (Quaternion((foot.origin - shin.origin).normalized(), (target - knee).normalized()) * shin.basis.get_rotation_quaternion()).normalized()
+			var foot_q := foot.basis.get_rotation_quaternion().normalized()
+			chain.poses.append([
+				(parent.basis.get_rotation_quaternion().inverse() * thigh_q).normalized(),
+				(thigh_q.inverse() * shin_q).normalized(),
+				(shin_q.inverse() * foot_q).normalized()
+			])
+	hero_animation.stop()
+	for chain in chains:
+		for i in range(3):
+			var track: int = chain.tracks[i]
+			while walk.track_get_key_count(track) > 0:
+				walk.track_remove_key(track, walk.track_get_key_count(track) - 1)
+			for frame in range(intervals + 1):
+				walk.track_insert_key(track, walk.length * float(frame) / float(intervals), chain.poses[frame][i])
+
+
 func rotation_center(clip: Animation, track: int) -> Quaternion:
 	var center: Quaternion = clip.track_get_key_value(track, 0)
 	center = center.normalized()
@@ -454,9 +519,9 @@ func update_hero(direction: Vector3, delta: float) -> void:
 		pass
 	elif direction.length_squared() > 0.01 and speed > 0.1:
 		hero_facing = lerp_angle(hero_facing,atan2(direction.x,direction.z),minf(1.0,delta*11.0))
-		play_hero(WALK_CLIP,clampf(speed/1.8,0.75,1.35))
+		play_hero(WALK_CLIP,clampf(speed/(1.8 * STRIDE_SCALE),0.75,1.35))
 	elif speed > 0.12:
-		play_hero(WALK_CLIP,clampf(speed/1.8,0.65,1.35))
+		play_hero(WALK_CLIP,clampf(speed/(1.8 * STRIDE_SCALE),0.65,1.35))
 	else:
 		play_hero(IDLE_CLIP,1.0)
 	hero.rotation.y = hero_facing-yaw
