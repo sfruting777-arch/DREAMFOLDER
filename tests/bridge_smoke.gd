@@ -67,11 +67,20 @@ func run() -> void:
 	await steps(int(ceil(17.0 / game.WALK_SPEED * 60.0)))
 	if not verify(game.player.position.z < -43 and game.player.is_on_floor(), "cross folded bridge"): return
 	if not verify(not game.fold_magic.active and game.fold_magic.particles.visible_instance_count == 0, "spell completes and particles are hidden"): return
-	await steps(int(ceil(42.0 / game.WALK_SPEED * 60.0)))
-	if not verify(game.finished, "reach chapter exit"): return
+	await steps(int(ceil(30.0 / game.WALK_SPEED * 60.0)))
+	game.move_vector=Vector2.ZERO
+	await steps(20)
+	if not verify(game.can_open_gate() and not game.time_gate.opened, "approach sealed time gate"): return
+	game.request_action()
+	if not verify(game.time_gate.opening and game.hero_state==game.CAST_CLIP, "gate reuses original cast animation"): return
+	await steps(280)
+	if not verify(game.time_gate.opened and game.time_gate.blocker.disabled, "gate opens and releases passage"): return
+	game.move_vector=Vector2(0,-1)
+	await steps(int(ceil(12.0 / game.WALK_SPEED * 60.0)))
+	if not verify(game.finished, "cross opened time gate to finish chapter"): return
 	game.reset_level()
 	await steps(30)
-	if not verify(not game.finished and not game.opened and not game.bridge_ready and game.panel_collider.disabled and not game.gap_rails[0].disabled and not game.gap_rails[1].disabled and absf(game.hinge.position.y+6.3)<0.01 and game.player.is_on_floor(), "reset works"): return
+	if not verify(not game.finished and not game.opened and not game.bridge_ready and not game.time_gate.opened and game.panel_collider.disabled and not game.gap_rails[0].disabled and not game.gap_rails[1].disabled and absf(game.hinge.position.y+6.3)<0.01 and game.player.is_on_floor(), "reset works"): return
 	game.player.position=Vector3(30,-25,0)
 	await steps(4)
 	if not verify(game.player.position.x<3 and game.player.position.z>0, "fall respawn"): return

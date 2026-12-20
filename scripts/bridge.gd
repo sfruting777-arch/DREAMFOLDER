@@ -15,12 +15,17 @@ const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 const FOLD_MAGIC = preload("res://scripts/fold_magic.gd")
 const RUNE_STEP = preload("res://scripts/rune_step.gd")
+const TIME_GATE = preload("res://scripts/time_gate.gd")
 const ANCIENT_CITY = preload("res://scripts/ancient_city.gd")
 const SCENE_AUDIO = preload("res://scripts/scene_audio.gd")
 var scene_audio: Node
 var fold_magic: Node3D
 var magic_deck_materials: Array[ShaderMaterial] = []
 var rune_step := RUNE_STEP.new()
+var time_gate: TIME_GATE
+var gate_cast := false
+var portal_fade: ColorRect
+var exit_fade := 0.0
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -252,10 +257,10 @@ func build_bridge() -> void:
 	for part in hinge.find_children("*", "MeshInstance3D", true, false):
 		(part as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hinge.rotation.x = fold_angle
-	# Finish portal is a landmark, not a separate chapter yet.
-	box(self,Vector3(-2.4,3.2,-81),Vector3(1.25,6.4,2),dark_stone,true)
-	box(self,Vector3(2.4,3.2,-81),Vector3(1.25,6.4,2),dark_stone,true)
-	box(self,Vector3(0,6.0,-81),Vector3(6.1,1.4,2),stone,true)
+	# Final landmark: the physical Gates of Time.
+	time_gate = TIME_GATE.new()
+	time_gate.position = Vector3(0,0,-81)
+	add_child(time_gate)
 
 # Invisible, player-only boundaries along the actual deck silhouette.
 func safety_rail(label: String, pos: Vector3, size: Vector3) -> CollisionShape3D:
@@ -671,6 +676,10 @@ func reset_player() -> void:
 	move_vector = Vector2.ZERO
 
 func reset_level() -> void:
+	gate_cast = false
+	exit_fade = 0.0
+	if is_instance_valid(portal_fade): portal_fade.color.a = 0.0
+	if is_instance_valid(time_gate): time_gate.reset()
 	opened = false
 	finished = false
 	fold_progress = 0.0
@@ -685,6 +694,21 @@ func reset_level() -> void:
 
 func can_fold() -> bool:
 	return player.position.z < -24.0 and player.position.z > -43.0
+
+func can_open_gate() -> bool:
+	return bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z < -72.0 and player.position.z > -80.0 and absf(player.position.x)<3.5
+
+func request_action() -> void:
+	if can_open_gate():
+		gate_cast = true
+		player.velocity.x = 0.0
+		player.velocity.z = 0.0
+		hero_facing = atan2(-player.position.x,-81.0-player.position.z)
+		play_hero(CAST_CLIP,1.0)
+		time_gate.begin()
+		fold_magic.begin_spell(Vector3(0,3.0,-80.4),false)
+	else:
+		request_fold()
 
 func request_fold() -> void:
 	if not finished and can_fold() and not opened:
@@ -705,7 +729,7 @@ func play_hero(clip: String, rate: float) -> void:
 
 func update_hero(direction: Vector3, delta: float) -> void:
 	var speed := Vector2(player.velocity.x,player.velocity.z).length()
-	if opened and not bridge_ready:
+	if (opened and not bridge_ready) or time_gate.opening:
 		# Keep the feet planted during the spell; camera is still free to orbit.
 		pass
 	elif direction.length_squared() > 0.01 and speed > 0.1:
@@ -776,6 +800,11 @@ func build_hud() -> void:
 	layer.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	portal_fade = ColorRect.new()
+	portal_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	portal_fade.color = Color(0.035,0.028,0.045,0.0)
+	root.add_child(portal_fade)
+	portal_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	title_label=make_label("D R E A M F O L D E R   /   I",22)
 	root.add_child(title_label)
 	title_label.position=Vector2(28,20)
@@ -831,7 +860,7 @@ func _notification(what: int) -> void:
 func update_fold_seal(available: bool) -> void:
 	# Project a fixed world-space point above the open gap. The seal faces the
 	# camera and is tappable only while its anchor is in view.
-	var anchor := Vector3(0.0,1.65,-36.0)
+	var anchor := Vector3(0.0,3.0,-80.4) if can_open_gate() else Vector3(0.0,1.65,-36.0)
 	var in_view := available and not camera.is_position_behind(anchor)
 	if in_view:
 		var center := camera.unproject_position(anchor)
@@ -845,18 +874,18 @@ func update_fold_seal(available: bool) -> void:
 	fold_label.set_available(in_view)
 
 func fold_hit(pos: Vector2) -> bool:
-	return is_instance_valid(fold_label) and fold_label.available and can_fold() and not opened and not finished and fold_label.get_global_rect().has_point(pos)
+	return is_instance_valid(fold_label) and fold_label.available and ((can_fold() and not opened and not finished) or can_open_gate()) and fold_label.get_global_rect().has_point(pos)
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player): return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_F: request_fold()
+		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_level()
 		if event.keycode == KEY_ESCAPE: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		var vs := get_viewport().get_visible_rect().size
 		if fold_hit(event.position):
-			request_fold()
+			request_action()
 		elif not (event.position.x>vs.x-140 and event.position.y<80):
 			Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -889,7 +918,7 @@ func _input(event: InputEvent) -> void:
 				move_vector=Vector2.ZERO
 			if event.index==look_id: look_id=-1
 			if event.index==fold_id:
-				if not event.canceled: request_fold()
+				if not event.canceled: request_action()
 				fold_id=-1
 	if event is InputEventScreenDrag:
 		if event.index==move_id:
@@ -898,7 +927,7 @@ func _input(event: InputEvent) -> void:
 			look(event.relative,0.0035)
 		elif event.index==fold_id:
 			if absf(event.position.y-fold_origin.y)>30:
-				request_fold()
+				request_action()
 		elif event.position.x>=get_viewport().get_visible_rect().size.x*0.5:
 			# Some host overlays swallow the initial press after resuming.
 			# Recover the look gesture from an otherwise unclaimed drag.
@@ -916,7 +945,13 @@ func update_camera_debug() -> void:
 
 func _process(delta: float) -> void:
 	if is_instance_valid(fold_magic):
-		fold_magic.update_spell(delta, fold_progress, bridge_ready)
+		if gate_cast:
+			fold_magic.update_spell(delta,minf(time_gate.age,FOLD_DURATION),time_gate.opened)
+		else:
+			fold_magic.update_spell(delta, fold_progress, bridge_ready)
+	if finished and is_instance_valid(portal_fade):
+		exit_fade = minf(1.0,exit_fade+delta*0.8)
+		portal_fade.color.a = smoothstep(0.0,1.0,exit_fade)*0.95
 
 func _physics_process(delta: float) -> void:
 	elapsed += delta
@@ -924,6 +959,7 @@ func _physics_process(delta: float) -> void:
 		cloud_bank.position.x = sin(elapsed * 0.018) * 3.5
 		cloud_bank.position.z = sin(elapsed * 0.011) * 2.4
 	update_floating_bridge(delta)
+	time_gate.advance(delta,player.position.x)
 	player.rotation.y=yaw
 	var axis := move_vector
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): axis.y-=1
@@ -932,7 +968,7 @@ func _physics_process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): axis.x+=1
 	axis=axis.limit_length(1.0)
 	var direction := player.transform.basis * Vector3(axis.x,0,axis.y)
-	if finished or (opened and not bridge_ready): direction=Vector3.ZERO
+	if finished or (opened and not bridge_ready) or time_gate.opening: direction=Vector3.ZERO
 	player.velocity.x=move_toward(player.velocity.x,direction.x*WALK_SPEED,16.0*delta)
 	player.velocity.z=move_toward(player.velocity.z,direction.z*WALK_SPEED,16.0*delta)
 	if not player.is_on_floor(): player.velocity.y-=18.0*delta
@@ -944,7 +980,7 @@ func _physics_process(delta: float) -> void:
 			mat.set_shader_parameter("foot_pulse",rune_step.pulse)
 	update_hero(direction,delta)
 	var real_velocity := player.get_real_velocity()
-	var walking := hero_state == WALK_CLIP and player.is_on_floor() and Vector2(real_velocity.x, real_velocity.z).length() > 0.12 and not finished and not (opened and not bridge_ready)
+	var walking := hero_state == WALK_CLIP and player.is_on_floor() and Vector2(real_velocity.x, real_velocity.z).length() > 0.12 and not finished and not (opened and not bridge_ready) and not time_gate.opening
 	if walking:
 		scene_audio.update_steps(true, hero_animation.current_animation_position)
 	else:
@@ -955,11 +991,14 @@ func _physics_process(delta: float) -> void:
 		debug_timer = 0.0
 		update_camera_debug()
 	if player.position.y < -18.0: reset_player()
-	if player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
+	if time_gate.opened and player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
 		finished=true
 	var fold_available := can_fold() and not opened and not finished
-	update_fold_seal(fold_available)
+	update_fold_seal(fold_available or can_open_gate())
 	if finished: hint.text="CHAPTER I COMPLETE"
+	elif time_gate.opening: hint.text="Time is unfolding..."
+	elif time_gate.opened and player.position.z < -72.0: hint.text="Enter the Gates of Time"
+	elif can_open_gate(): hint.text="Awaken the Gates of Time"
 	elif fold_available: hint.text="Fold the bridge to continue"
 	elif opened and not bridge_ready: hint.text="Space is unfolding..."
 	elif elapsed<7.0: hint.text="CHAPTER I  ·  BRIDGE OF DREAMS"

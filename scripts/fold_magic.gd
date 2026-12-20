@@ -33,6 +33,8 @@ var particles: MultiMesh
 var active := false
 var age := 0.0
 var wave_age := -1.0
+var seal_origin := SEAL
+var affect_deck := true
 
 func setup(rig: Skeleton3D, mats: Array[ShaderMaterial]) -> void:
 	skeleton = rig
@@ -53,14 +55,16 @@ func setup(rig: Skeleton3D, mats: Array[ShaderMaterial]) -> void:
 	particles.mesh = quad
 	particles.instance_count = COUNT
 	particles.visible_instance_count = 0
-	particles.custom_aabb = AABB(Vector3(-9,-2,-49),Vector3(18,15,35))
+	particles.custom_aabb = AABB(Vector3(-9,-2,-85),Vector3(18,15,71))
 	var mesh := MultiMeshInstance3D.new()
 	mesh.name = "GoldenSpellSparks"
 	mesh.multimesh = particles
 	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mesh)
 
-func begin_spell() -> void:
+func begin_spell(origin := SEAL, deck_effect := true) -> void:
+	seal_origin = origin
+	affect_deck = deck_effect
 	age = 0.0
 	wave_age = -1.0
 	active = true
@@ -98,10 +102,11 @@ func update_spell(delta: float, fold_time: float, bridge_ready: bool) -> void:
 	if wave_age >= 0.0:
 		wave = (1.0-smoothstep(0.55,1.55,wave_age))*0.90
 		wave_radius = wave_age*12.0
-	for mat in deck_materials:
-		mat.set_shader_parameter("spell_charge",charge)
-		mat.set_shader_parameter("spell_wave",wave)
-		mat.set_shader_parameter("spell_wave_radius",wave_radius)
+	if affect_deck:
+		for mat in deck_materials:
+			mat.set_shader_parameter("spell_charge",charge)
+			mat.set_shader_parameter("spell_wave",wave)
+			mat.set_shader_parameter("spell_wave_radius",wave_radius)
 	if wave_age >= 1.60:
 		reset_spell()
 		return
@@ -116,7 +121,7 @@ func update_spell(delta: float, fold_time: float, bridge_ready: bool) -> void:
 			# Break the interaction seal into fragments drawn to both palms.
 			var delay := float(i%10)*0.025
 			var time := clampf((age-delay)/0.78,0.0,1.0)
-			var start := SEAL+Vector3(cos(seed)*0.95,sin(seed)*0.95,0.06*sin(seed*4.0))
+			var start := seal_origin+Vector3(cos(seed)*0.95,sin(seed)*0.95,0.06*sin(seed*4.0))
 			var pos := start.lerp(hand,smoothstep(0.0,1.0,time))
 			pos.y += sin(PI*time)*(0.45+r*0.35)
 			pos.x += sin(PI*time)*sin(seed*3.0)*0.18
