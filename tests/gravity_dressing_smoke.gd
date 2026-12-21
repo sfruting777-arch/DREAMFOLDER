@@ -212,6 +212,17 @@ func run() -> void:
 	if not verify(library.glyph_motes.multimesh.instance_count==18,"archive levitation particles use one shared multimesh"): return
 	if not verify(library.chronicle_art[0].material_override.albedo_texture!=null and library.chronicle_art[1].material_override.albedo_texture!=null,"both illustrated world textures load"): return
 	if not verify(not library.has_node("LivingShelfVolume0") and not library.has_node("LivingShelfVolume3"),"no protruding floating shelf volumes"): return
+	if not verify(library.engraving_bands.size()==2 and library.chronicle_frames.size()==2 and library.machinery_audio.size()==2 and library.page_audio.size()==4,"archive has engraved pedestals, two responsive Chronicle frames and local sound emitters"): return
+	for a in library.machinery_audio:
+		if not verify(a.stream!=null and a.stream.loop and a.max_distance==6.0,"relief mechanism hum is looped and spatially limited"): return
+	for a in library.page_audio:
+		if not verify(a.stream!=null and not a.stream.loop and a.max_distance==5.0,"page turning has a spatial single-shot sound"): return
+	sunny.update_light_seal(library.to_global(library.CENTER+Vector3(-1.7,0.9,0)),1.0)
+	if not verify(library.chronicle_presence>0.95 and float(library.chronicle_frames[0].get_shader_parameter("presence"))>0.95,"approaching Chronicle activates its perimeter light"): return
+	sunny.update_light_seal(library.to_global(library.mechanisms[0].position),1.0)
+	if not verify(library.machinery_audio[0].playing and not library.machinery_audio[1].playing,"only a nearby mechanism emits the local resonance"): return
+	sunny.update_light_seal(library.to_global(Vector3(0,0,-60)),1.0)
+	if not verify(library.chronicle_presence<0.01 and not library.machinery_audio[0].playing,"departing archive fades Chronicle and stops distant audio"): return
 	var before_breath: float=library.folio_gold.emission_energy_multiplier
 	library.advance(0.016)
 	if not verify(absf(library.folio_gold.emission_energy_multiplier-before_breath)<0.04,"folio gilding fades smoothly frame to frame without flashing"): return
@@ -342,6 +353,8 @@ func run() -> void:
 	await process_frame
 	if not verify(not sunny.light_terraces.visible and sunny.night_rail_caps.visible and sunny.terrace_colliders[0].disabled,"night restores the original overhead skyline and disables terrace collisions"): return
 	if not verify(not library.is_visible_in_tree(),"the entire consciousness sanctuary hides in the dark world"): return
+	for a in library.machinery_audio+library.page_audio:
+		if not verify(not a.playing,"archive sound is silenced in the dark world"): return
 	if not verify(not sunny.light_seal.visible and sunny.night_seal.visible,"night restores the original portal ornament"): return
 	for detail in sunny.day_detail_roots:
 		if not verify(not detail.visible,"new architecture and waterfalls remain exclusive to the Light world"): return

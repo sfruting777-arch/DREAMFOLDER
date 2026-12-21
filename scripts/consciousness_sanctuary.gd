@@ -33,6 +33,14 @@ var vault_bands: Array[MeshInstance3D]=[]
 var orbital_gimbals: Array[Node3D]=[]
 var energy_cores: Array[MeshInstance3D]=[]
 var energy_materials: Array[ShaderMaterial]=[]
+var engraving_bands: Array[MeshInstance3D]=[]
+var chronicle_frames: Array[ShaderMaterial]=[]
+var chronicle_presence:=0.0
+var chronicle_phase:=0.0
+var day_level:=0.0
+var visitor_pos:=Vector3(1000,1000,1000)
+var machinery_audio: Array[AudioStreamPlayer3D]=[]
+var page_audio: Array[AudioStreamPlayer3D]=[]
 
 func mat(color: Color,roughness: float=0.7,metal: float=0.0,glow: float=0.0) -> StandardMaterial3D:
 	var m:=StandardMaterial3D.new()
@@ -536,8 +544,115 @@ func orbital_gimbal(machine: Node3D,index: int,r: float,tilt: Vector3) -> void:
 			piece(p,"engine_trace" if index==1 else "engine_trace_gold",d*r+Vector3.UP*0.046,Vector3(0.029,0.012,0.028),b*Basis(Vector3.UP,PI*0.25))
 	flush(gimbal,p)
 
+func engraved_pedestal(p: Vector3,index: int) -> void:
+	var m:=ShaderMaterial.new()
+	m.shader=Shader.new()
+	m.shader.code="""shader_type spatial;
+uniform float pattern=0.;
+void fragment(){
+	vec2 q=vec2(fract(UV.x*8.)-.5,UV.y-.5);
+	float border=1.-smoothstep(.012,.035,abs(abs(q.y)-.40));
+	float diamond=1.-smoothstep(.020,.045,abs(abs(q.x)*1.4+abs(q.y)-.30));
+	float ray=1.-smoothstep(.012,.030,abs(q.x));
+	ray*=smoothstep(.08,.14,abs(q.y))*(1.-smoothstep(.27,.33,abs(q.y)));
+	float orbit=1.-smoothstep(.015,.037,abs(length(q*vec2(1.5,1.))-.18));
+	float glyph=mix(max(diamond,ray),max(orbit,ray),pattern);
+	float grain=.94+.06*sin(UV.x*180.+sin(UV.y*41.))*sin(UV.y*90.);
+	vec3 stone=vec3(.31,.37,.37)*grain;
+	ALBEDO=mix(stone,vec3(.64,.40,.13),max(border,glyph)*.90);
+	EMISSION=vec3(.34,.17,.035)*glyph*.22;
+	ROUGHNESS=.83;
+	METALLIC=.12;
+}"""
+	m.set_shader_parameter("pattern",float(index))
+	var cylinder:=CylinderMesh.new()
+	cylinder.top_radius=0.79*0.64+0.008
+	cylinder.bottom_radius=cylinder.top_radius
+	cylinder.height=0.29
+	cylinder.radial_segments=48
+	cylinder.cap_top=false
+	cylinder.cap_bottom=false
+	var band:=mesh(self,"AncientPedestalEngraving",cylinder,"engine_dark",p+Vector3.UP*0.49)
+	band.material_override=m
+	engraving_bands.append(band)
+
+func make_archive_audio(label: String,path: String,p: Vector3,looped: bool,distance: float) -> AudioStreamPlayer3D:
+	var a:=AudioStreamPlayer3D.new()
+	a.name=label
+	var stream:=load(path) as AudioStreamOggVorbis
+	if stream: stream.loop=looped
+	a.stream=stream
+	a.position=p
+	a.max_distance=distance
+	a.unit_size=1.7
+	a.volume_db=-80.0
+	add_child(a)
+	return a
+
+func build_archive_audio() -> void:
+	for i in range(mechanisms.size()):
+		var file: String="archive_gyro.ogg" if i==0 else "archive_fold.ogg"
+		machinery_audio.append(make_archive_audio("RelicResonance"+str(i),"res://assets/audio/sfx/"+file,mechanisms[i].position,true,6.0))
+	for i in range(book_homes.size()):
+		page_audio.append(make_archive_audio("ManuscriptRustle"+str(i),"res://assets/audio/sfx/archive_page.ogg",book_homes[i],false,5.0))
+
+func update_presence(world_pos: Vector3,delta: float) -> void:
+	if not visible or day_level<0.80: return
+	visitor_pos=to_local(world_pos)
+	var distance:=visitor_pos.distance_to(CENTER+Vector3.UP*0.9)
+	var target:=1.0-smoothstep(1.9,4.1,distance)
+	chronicle_presence=move_toward(chronicle_presence,target,delta*1.35)
+	chronicle_phase=fposmod(chronicle_phase+delta*0.43,1.0)
+	for i in range(chronicle_frames.size()):
+		chronicle_frames[i].set_shader_parameter("presence",chronicle_presence)
+		chronicle_frames[i].set_shader_parameter("phase",chronicle_phase if i==0 else 1.0-chronicle_phase)
+	for i in range(machinery_audio.size()):
+		var a:=machinery_audio[i]
+		var d:=visitor_pos.distance_to(a.position)
+		var gain: float=1.0-smoothstep(2.2,5.8,d)
+		if gain>0.002 and a.stream:
+			if not a.playing: a.play()
+			a.volume_db=-22.0+linear_to_db(gain)
+		elif a.playing: a.stop()
+
+func chronicle_frame(parent: Node3D) -> void:
+	# Continuous rectangular engraving with perimeter UVs: a single golden
+	# current travels around each page, rather than independently flashing bars.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var outer: Array[Vector2]=[Vector2(-.485,-.604),Vector2(.485,-.604),Vector2(.485,.624),Vector2(-.485,.624)]
+	var inner: Array[Vector2]=[Vector2(-.461,-.578),Vector2(.461,-.578),Vector2(.461,.598),Vector2(-.461,.598)]
+	for i in range(4):
+		var j: int=(i+1)%4
+		var verts: Array[Vector2]=[outer[i],outer[j],inner[j],inner[i]]
+		var uvs: Array[Vector2]=[Vector2(float(i)/4.,0),Vector2(float(i+1)/4.,0),Vector2(float(i+1)/4.,1),Vector2(float(i)/4.,1)]
+		for k: int in [0,2,1,0,3,2]:
+			st.set_uv(uvs[k])
+			st.set_normal(Vector3.BACK)
+			st.add_vertex(Vector3(verts[k].x,verts[k].y,0.158))
+	var m:=ShaderMaterial.new()
+	m.shader=Shader.new()
+	m.shader.code="""shader_type spatial;
+render_mode cull_disabled;
+uniform float presence=0.;
+uniform float phase=0.;
+void fragment(){
+	float d=abs(fract(UV.x-phase+.5)-.5);
+	float head=1.-smoothstep(.015,.12,d);
+	float wake=1.-smoothstep(.04,.25,d);
+	float glow=presence*(.15+head*1.4+wake*.30);
+	ALBEDO=mix(vec3(.56,.30,.075),vec3(.98,.80,.34),.28+head*presence*.60);
+	EMISSION=vec3(1.,.64,.19)*glow;
+	ROUGHNESS=.47;
+	METALLIC=.25;
+}"""
+	chronicle_frames.append(m)
+	var frame:=mesh(parent,"ResponsiveChronicleFrame",st.commit(),"gold",Vector3.ZERO)
+	frame.material_override=m
+
 func invention(p: Vector3,collider: Callable,index: int) -> void:
 	base_exhibit(p,collider,0.79)
+	engraved_pedestal(p,index)
 	# Two distinct ancient instruments with a common core technology.
 	var machine:=Node3D.new()
 	machine.name="MemoryGyroscope" if index==0 else "FoldEngine"
@@ -598,8 +713,7 @@ func world_page(parent: Node3D,index: int) -> void:
 			piece(p,"gold",Vector3(0.53,y+float(i)*0.018,0.075),Vector3(0.025,0.004,0.060))
 	piece(p,"ivory",Vector3(0,0,0.085),Vector3(1.07,1.53,0.09))
 	piece(p,"navy",Vector3(0,0.01,0.138),Vector3(0.91,1.13,0.012))
-	for x in [-0.475,0.475]: piece(p,"gold",Vector3(x,0.01,0.14),Vector3(0.025,1.20,0.018))
-	for y in [-0.59,0.61]: piece(p,"gold",Vector3(0,y,0.14),Vector3(0.97,0.025,0.018))
+	chronicle_frame(parent)
 	for x: float in [-0.42,0.42]:
 		for y: float in [-0.53,0.55]:
 			piece(p,"gold",Vector3(x,y,0.153),Vector3(0.059,0.059,0.018),Basis(Vector3.BACK,PI*0.25))
@@ -663,10 +777,20 @@ func setup(collider: Callable) -> void:
 	invention(Vector3(12.6,FLOOR,-55.4),collider,0)
 	invention(Vector3(12.6,FLOOR,-68.5),collider,1)
 	setup_motes()
+	build_archive_audio()
 	advance(0.0)
 
 func set_day(t: float) -> void:
+	day_level=t
 	visible=t>0.56
+	if day_level<0.80:
+		for a in machinery_audio:
+			if a.playing: a.stop()
+		for a in page_audio:
+			if a.playing: a.stop()
+		visitor_pos=Vector3(1000,1000,1000)
+		chronicle_presence=0.0
+		for m in chronicle_frames: m.set_shader_parameter("presence",0.0)
 
 func advance(delta: float) -> void:
 	if not visible: return
@@ -681,6 +805,13 @@ func advance(delta: float) -> void:
 			folio_wings[i][j].rotation.z=side*(0.20+0.16*sin(clock*1.65+float(i)*1.2+float(j)*0.13))
 		var turn:=fposmod(clock*0.24+float(i)*0.31,1.0)
 		var active:=turn>0.72
+		if active and not turning_leaves[i].visible and day_level>0.80 and i<page_audio.size():
+			var a:=page_audio[i]
+			var d:=visitor_pos.distance_to(a.position)
+			var gain:=1.0-smoothstep(2.0,4.8,d)
+			if gain>0.002 and a.stream:
+				a.volume_db=-21.0+linear_to_db(gain)
+				a.play()
 		turning_leaves[i].visible=active
 		turning_leaves[i].rotation.z=lerpf(0.25,PI-0.25,smoothstep(0.72,1.0,turn))
 	for i in range(rune_materials.size()):

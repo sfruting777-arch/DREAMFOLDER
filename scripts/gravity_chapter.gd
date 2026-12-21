@@ -1953,6 +1953,7 @@ func build_terrace_cascades() -> void:
 		finish_curtain(inner,st)
 
 func update_light_seal(world_pos: Vector3,delta: float) -> void:
+	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.update_presence(world_pos,delta)
 	if is_instance_valid(light_seal):
 		light_seal.set_presence(flipped and (can_act(world_pos) or active==2),delta)
 
