@@ -30,6 +30,8 @@ var portal_fade: ColorRect
 var exit_fade := 0.0
 var gravity: GRAVITY_CHAPTER
 var gravity_loading := false
+@export var start_in_gravity := true
+var chapter_one_button: Button
 var original_world: WorldEnvironment
 var original_environment: Environment
 var chapter_hidden: Array[Node3D] = []
@@ -105,6 +107,7 @@ func _ready() -> void:
 	fold_magic = FOLD_MAGIC.new()
 	add_child(fold_magic)
 	fold_magic.setup(hero.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D, magic_deck_materials)
+	if start_in_gravity: start_gravity_test.call_deferred()
 
 func material(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -696,6 +699,19 @@ func reset_player() -> void:
 	fold_id = -1
 	move_vector = Vector2.ZERO
 
+# Temporary development entry point; the complete Chapter I is still playable.
+func start_gravity_test() -> void:
+	if is_instance_valid(gravity): return
+	finished=true
+	exit_fade=1.0
+	portal_fade.color.a=0.95
+	enter_gravity_chapter()
+
+func reset_current_chapter() -> void:
+	var was_gravity:=is_instance_valid(gravity)
+	reset_level()
+	if was_gravity: start_gravity_test.call_deferred()
+
 func reset_level() -> void:
 	if is_instance_valid(gravity):
 		leave_gravity_chapter()
@@ -900,7 +916,17 @@ func build_hud() -> void:
 	reset.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	reset.position -= Vector2(120,-20)
 	reset.size=Vector2(96,42)
-	reset.pressed.connect(reset_level)
+	reset.pressed.connect(reset_current_chapter)
+	chapter_one_button=Button.new()
+	chapter_one_button.text="I"
+	chapter_one_button.focus_mode=Control.FOCUS_NONE
+	chapter_one_button.tooltip_text="Return to Chapter I"
+	root.add_child(chapter_one_button)
+	chapter_one_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	chapter_one_button.position-=Vector2(180,-20)
+	chapter_one_button.size=Vector2(48,42)
+	chapter_one_button.pressed.connect(reset_level)
+	chapter_one_button.hide()
 	hint=make_label("",23)
 	root.add_child(hint)
 	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -939,6 +965,18 @@ func _notification(what: int) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func update_fold_seal(available: bool) -> void:
+	# The gravity control belongs to the circle, not a particular camera
+	# direction. It remains tappable even while facing the opposite city.
+	var gravity_circle:=is_instance_valid(gravity) and gravity.stage>=2
+	fold_label.gravity_mode=gravity_circle
+	if gravity_circle:
+		fold_label.gravity_to_light=not gravity.flipped
+		var rect:=get_viewport().get_visible_rect()
+		var button_size:=clampf(rect.size.x*0.21,115.0,176.0)
+		fold_label.size=Vector2.ONE*button_size
+		fold_label.position=Vector2(rect.get_center().x-button_size*0.5,rect.end.y-124.0-button_size)
+		fold_label.set_available(available)
+		return
 	# Project a fixed world-space point above the open gap. The seal faces the
 	# camera and is tappable only while its anchor is in view.
 	var anchor := gravity.action_anchor() if is_instance_valid(gravity) else (Vector3(0.0,3.0,-80.4) if can_open_gate() else Vector3(0.0,1.65,-36.0))
@@ -963,13 +1001,13 @@ func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player): return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F: request_action()
-		if event.keycode == KEY_R: reset_level()
+		if event.keycode == KEY_R: reset_current_chapter()
 		if event.keycode == KEY_ESCAPE: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		var vs := get_viewport().get_visible_rect().size
 		if fold_hit(event.position):
 			request_action()
-		elif not (event.position.x>vs.x-140 and event.position.y<80):
+		elif not (event.position.x>vs.x-185 and event.position.y<80):
 			Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		look(event.relative,0.0024)
@@ -982,8 +1020,11 @@ func _input(event: InputEvent) -> void:
 				move_vector = Vector2.ZERO
 			if event.index == look_id: look_id = -1
 			if event.index == fold_id: fold_id = -1
-			if event.position.x>vs.x-140 and event.position.y<80:
+			if is_instance_valid(gravity) and chapter_one_button.get_global_rect().has_point(event.position):
 				reset_level()
+				return
+			if event.position.x>vs.x-125 and event.position.y<80:
+				reset_current_chapter()
 				return
 			if fold_hit(event.position):
 				fold_id=event.index
@@ -1088,6 +1129,7 @@ func enter_gravity_chapter() -> void:
 	camera.position.z=CAMERA_DISTANCE
 	camera.fov=72.0
 	title_label.text="D R E A M F O L D E R   /   I I"
+	chapter_one_button.show()
 	hint.text="CHAPTER II  ·  GRAVITY"
 	gravity_loading=false
 
@@ -1107,6 +1149,8 @@ func leave_gravity_chapter() -> void:
 	if is_instance_valid(original_world): original_world.environment=original_environment
 	fold_magic.particles.custom_aabb=chapter_spell_bounds
 	title_label.text="D R E A M F O L D E R   /   I"
+	chapter_one_button.hide()
+	fold_label.gravity_mode=false
 
 func update_gravity_camera(delta: float) -> void:
 	var blend:=gravity.cinematic_blend()
