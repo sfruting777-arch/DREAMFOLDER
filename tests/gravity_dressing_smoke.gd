@@ -227,7 +227,13 @@ func run() -> void:
 	var lip: MeshInstance3D=garden.get_node("CarvedBasinLip")
 	if not verify(lip.material_override==garden.get_node("BronzeInlay").material_override and "TIME" in lip.material_override.shader.code and "EMISSION" in lip.material_override.shader.code,"existing golden lip carries moving emissive highlights"): return
 	var floor_light: MeshInstance3D=garden.get_node("FountainGroundLight")
-	if not verify(floor_light.mesh is TorusMesh and floor_light.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and is_equal_approx(floor_light.position.y,garden.FLOOR+0.051),"floor ring carries a thin non-colliding light above existing ornament"): return
+	if not verify(floor_light.mesh is TorusMesh and floor_light.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and is_equal_approx(floor_light.position.y,garden.FLOOR+0.060),"floor ring carries a thin non-colliding light above existing ornament"): return
+	if not verify(is_equal_approx(pool.material_override.get_shader_parameter("pattern_strength"),0.80) and is_equal_approx(upper_water.material_override.get_shader_parameter("pattern_strength"),0.80),"both pools keep their water pattern at 80 percent intensity"): return
+	var inner_light: MeshInstance3D=garden.get_node("FountainInnerLight")
+	if not verify(inner_light.mesh is TorusMesh and is_equal_approx((inner_light.mesh.inner_radius+inner_light.mesh.outer_radius)*0.5,2.42) and is_equal_approx((floor_light.mesh.inner_radius+floor_light.mesh.outer_radius)*0.5,2.70),"animated strips follow the two existing gold rings"): return
+	if not verify(floor_light.material_override.get_shader_parameter("flow_direction")==1.0 and inner_light.material_override.get_shader_parameter("flow_direction")==-1.0,"ring light streams circulate in opposite directions"): return
+	var motes: MeshInstance3D=garden.get_node("FountainSolarMotes")
+	if not verify(motes.mesh.surface_get_array_len(0)==18*6 and motes.extra_cull_margin>=3.0 and motes.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"18 gentle rising sparks share one billboard mesh with safe animated bounds"): return
 	var splashes: MeshInstance3D=garden.get_node("FountainSplashDroplets")
 	if not verify(splashes.mesh.surface_get_array_len(0)==60*24 and "TIME" in splashes.material_override.shader.code and splashes.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"60 ballistic droplets use a single batched mesh with no shadows"): return
 	var cup: Node3D=garden.get_node("WaterSource")

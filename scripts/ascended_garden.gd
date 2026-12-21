@@ -516,6 +516,7 @@ func living_water(radius: float,jet_impacts: bool) -> ShaderMaterial:
 render_mode cull_back;
 uniform float basin_radius=1.83;
 uniform bool jet_impacts=true;
+uniform float pattern_strength=0.80;
 varying vec2 water_pos;
 void vertex(){water_pos=VERTEX.xz;}
 void fragment(){
@@ -545,17 +546,18 @@ void fragment(){
 	vec3 water_color=mix(deep,aqua,0.22+0.68*shallow+0.045*swell);
 	// Soft sky reflection at a grazing angle; light remains localized.
 	float fresnel=pow(1.0-clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.0,1.0),3.0);
-	ALBEDO=water_color+caustics*vec3(0.085,0.18,0.16)*(0.48+0.52*shallow)
-		+rings*vec3(0.20,0.42,0.43)+foam*vec3(0.53,0.68,0.63)
+	ALBEDO=water_color+pattern_strength*(caustics*vec3(0.085,0.18,0.16)*(0.48+0.52*shallow)
+		+rings*vec3(0.20,0.42,0.43))+foam*vec3(0.53,0.68,0.63)
 		+fresnel*vec3(0.095,0.145,0.17);
 	float ripple_slope=cos(ripple_distance*62.0-time*8.0)*falloff;
 	vec2 radial_dir=jet_impacts?(p-impact)/max(d,0.015):p/max(r,0.015);
-	NORMAL_MAP=vec3(vec2(0.5)+vec2(swell,cross_wave)*0.042+radial_dir*ripple_slope*0.068,1.0);
+	NORMAL_MAP=vec3(vec2(0.5)+vec2(swell,cross_wave)*0.042+radial_dir*ripple_slope*0.068*pattern_strength,1.0);
 	ROUGHNESS=0.19+0.13*foam;
 	SPECULAR=0.53;
 }"""
 	mat.set_shader_parameter("basin_radius",radius)
 	mat.set_shader_parameter("jet_impacts",jet_impacts)
+	mat.set_shader_parameter("pattern_strength",0.80)
 	return mat
 
 func flowing_gold() -> ShaderMaterial:
@@ -582,27 +584,76 @@ void fragment(){
 	return mat
 
 func fountain_ring_light(center: Vector3) -> void:
-	var mat:=ShaderMaterial.new()
-	mat.shader=Shader.new()
-	mat.shader.code="""shader_type spatial;
+	var shader:=Shader.new()
+	shader.code="""shader_type spatial;
 render_mode unshaded,blend_add,depth_draw_never,cull_back,shadows_disabled;
+uniform float flow_direction=1.0;
+uniform float phase_offset=0.0;
 varying vec2 ring_pos;
 void vertex(){ring_pos=VERTEX.xz;}
 void fragment(){
 	float angle=atan(ring_pos.y,ring_pos.x);
-	float wave=pow(max(0.0,0.5+0.5*cos(angle+TIME*0.48)),18.0);
-	float echo=pow(max(0.0,0.5+0.5*cos(angle+TIME*0.48+3.14159)),22.0);
-	ALBEDO=vec3(1.0,0.70,0.23);
-	ALPHA=0.74*wave+0.37*echo;
+	float phase=angle+TIME*0.53*flow_direction+phase_offset;
+	float wave=pow(max(0.0,0.5+0.5*cos(phase)),12.0);
+	float tail=pow(max(0.0,0.5+0.5*cos(phase-flow_direction*0.48)),7.0);
+	ALBEDO=vec3(1.0,0.76,0.30);
+	ALPHA=clamp(0.91*wave+0.25*tail,0.0,0.95);
 }"""
-	var torus:=TorusMesh.new()
-	torus.inner_radius=2.688
-	torus.outer_radius=2.712
-	torus.rings=96
-	torus.ring_segments=6
-	# Slightly above the existing segmented floor ornament, with no
-	# opaque overlay or overlapping coplanar gold surfaces.
-	mesh_at("FountainGroundLight",torus,mat,center+Vector3.UP*0.051,false)
+	# Both concentric golden inlays stay intact. Two slim animated highlights
+	# trace their radii with opposite angular velocities.
+	for i in range(2):
+		var mat:=ShaderMaterial.new()
+		mat.shader=shader
+		mat.set_shader_parameter("flow_direction",1.0 if i==0 else -1.0)
+		mat.set_shader_parameter("phase_offset",0.0 if i==0 else PI)
+		var radius:=2.7 if i==0 else 2.42
+		var width:=0.040 if i==0 else 0.030
+		var torus:=TorusMesh.new()
+		torus.inner_radius=radius-width*0.5
+		torus.outer_radius=radius+width*0.5
+		torus.rings=96
+		torus.ring_segments=6
+		mesh_at("FountainGroundLight" if i==0 else "FountainInnerLight",torus,mat,center+Vector3.UP*0.060,false)
+
+func fountain_solar_motes(center: Vector3) -> void:
+	# Eighteen drifting points in one small billboard mesh. Their orbit
+	# contracts as they rise, making a subtle visual link to the solar heart.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var gen:=RandomNumberGenerator.new()
+	gen.seed=9585
+	for i in range(18):
+		var data:=Color(float(i)/18.0,gen.randf(),gen.randf(),1.0)
+		var size:=gen.randf_range(0.045,0.075)
+		for uv: Vector2 in [Vector2(0,0),Vector2(1,0),Vector2(1,1),Vector2(0,0),Vector2(1,1),Vector2(0,1)]:
+			st.set_uv(uv)
+			st.set_color(data)
+			st.add_vertex(Vector3((uv.x-0.5)*size,(uv.y-0.5)*size,0))
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode unshaded,cull_disabled,blend_mix,depth_draw_never,shadows_disabled;
+varying float fade;
+void vertex(){
+	float t=fract(TIME*(0.115+COLOR.b*0.055)+COLOR.r);
+	float angle=COLOR.g*6.2831853+t*2.2;
+	float start_radius=0.78+COLOR.b*0.65;
+	float radius=mix(start_radius,0.25,smoothstep(0.24,0.96,t));
+	vec3 pos=vec3(cos(angle)*radius,0.44+1.68*t,sin(angle)*radius);
+	pos.xz+=vec2(sin(TIME*1.2+COLOR.g*21.0),cos(TIME*1.1+COLOR.b*19.0))*0.035;
+	vec4 view_center=VIEW_MATRIX*MODEL_MATRIX*vec4(pos,1.0);
+	POSITION=PROJECTION_MATRIX*(view_center+vec4(VERTEX.xy,0.0,0.0));
+	fade=smoothstep(0.0,0.12,t)*(1.0-smoothstep(0.78,1.0,t));
+}
+void fragment(){
+	float r=length(UV*2.0-1.0);
+	float halo=exp(-r*r*5.0)*(1.0-smoothstep(0.65,1.0,r));
+	float core=1.0-smoothstep(0.12,0.32,r);
+	ALBEDO=mix(vec3(1.0,0.57,0.11),vec3(1.0,0.96,0.65),core);
+	ALPHA=fade*(halo*0.32+core*0.58);
+}"""
+	var motes:=mesh_at("FountainSolarMotes",st.commit(),mat,center,false)
+	motes.extra_cull_margin=3.0
 
 func fountain_splashes(center: Vector3) -> void:
 	# Just 60 little droplets; one mesh, with ballistic motion in vertex
@@ -727,6 +778,7 @@ void fragment(){
 	mesh_at("FlowingJets",jets.commit(),jet,center,false)
 	fountain_splashes(center)
 	fountain_ring_light(center)
+	fountain_solar_motes(center)
 	make_fountain_orb(center)
 	collider.call(center+Vector3.UP*0.65,Vector3(3.75,1.3,3.75),2)
 	for i in range(4):
