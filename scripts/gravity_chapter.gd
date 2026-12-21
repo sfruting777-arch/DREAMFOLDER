@@ -5,9 +5,9 @@ extends Node3D
 const CITY_SHADER = preload("res://shaders/ancient_city.gdshader")
 const CLOUD_SHADER = preload("res://shaders/cumulus.gdshader")
 const CLOUD_TEXTURES = preload("res://scripts/cloud_sprites.gd")
-const DARK := Color("#343b49")
-const DARK_EDGE := Color("#5b5b62")
-const DARK_BLACK := Color("#222b34")
+const DARK := Color("#554e48")
+const DARK_EDGE := Color("#6a6055")
+const DARK_BLACK := Color("#37322e")
 const GOLD := Color("#b18b53")
 const IVORY := Color("#d5c4a2")
 const PALE := Color("#eddec4")
@@ -27,6 +27,8 @@ var sky_mat: ProceduralSkyMaterial
 var sun: DirectionalLight3D
 var stone_mat: ShaderMaterial
 var cyan_mat: StandardMaterial3D
+var ruin_mat: ShaderMaterial
+var ember_mat: StandardMaterial3D
 var foliage_mat: StandardMaterial3D
 var batches: Dictionary = {}
 var blocks: Array[Node3D] = []
@@ -57,6 +59,58 @@ func _ready() -> void:
 	cyan_mat.emission_enabled=true
 	cyan_mat.emission=Color("#36d8ff")
 	cyan_mat.emission_energy_multiplier=1.2
+	ruin_mat=ShaderMaterial.new()
+	ruin_mat.shader=Shader.new()
+	ruin_mat.shader.code="""shader_type spatial;
+render_mode cull_back, diffuse_burley;
+varying vec3 local_normal;
+varying vec3 metric;
+varying vec4 stone_tint;
+varying float finish;
+float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+float noise(vec2 p) {
+	vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+	return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+}
+void vertex() {
+	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
+	local_normal=NORMAL; stone_tint=COLOR; finish=INSTANCE_CUSTOM.r;
+}
+void fragment() {
+	vec3 n=abs(normalize(local_normal));
+	vec2 p=n.y>0.65?metric.xz:vec2(n.x>n.z?metric.z:metric.x,metric.y);
+	float broad=noise(p*0.37), weather=noise(p*1.3+5.7);
+	float grit=mix(noise(p*7.0),0.5,smoothstep(0.05,0.30,length(fwidth(p))));
+	vec3 col=stone_tint.rgb*(0.64+0.38*broad+0.22*weather+0.11*grit);
+	float ao=1.0;
+	if (finish<0.75) {
+		// Broken mineral veins and recessed, irregular masonry joints.
+		vec2 q=p*vec2(0.67,0.85)+vec2(noise(p*0.73),noise(p*0.83+8.2))*0.20;
+		float d=abs(fract(q.x+q.y*0.22+noise(p*1.4)*0.31)-0.5);
+		float crack=(1.0-smoothstep(0.012,0.028+fwidth(d),d))*smoothstep(0.43,0.70,noise(p*0.43+11.0));
+		if(finish<0.25) {
+			vec2 rows=p/vec2(2.1,1.35)+(vec2(noise(p*0.55),noise(p*0.59+3.2))-0.5)*0.075;
+			rows.x+=mod(floor(rows.y),2.0)*0.5;
+			vec2 edge=min(fract(rows),1.0-fract(rows));
+			vec2 aa=max(fwidth(rows),vec2(0.001));
+			float joint=1.0-min(smoothstep(0.005,0.028+aa.x,edge.x),smoothstep(0.005,0.025+aa.y,edge.y));
+			joint*=1.0-smoothstep(0.12,0.33,max(aa.x,aa.y));
+			ao*=1.0-joint*0.35;
+			col*=mix(0.83,1.10,hash(floor(rows)));
+		}
+		ao*=1.0-crack*0.60;
+		col*=ao;
+	}
+	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:0.95;
+	METALLIC=finish>0.75?0.18:0.0;
+	EMISSION=col*0.025;
+}"""
+	ember_mat=StandardMaterial3D.new()
+	ember_mat.albedo_color=Color("#ad8959")
+	ember_mat.roughness=0.85
+	ember_mat.emission_enabled=true
+	ember_mat.emission=Color("#bd8c50")
+	ember_mat.emission_energy_multiplier=0.34
 	foliage_mat=StandardMaterial3D.new()
 	foliage_mat.albedo_color=GREEN
 	foliage_mat.roughness=0.92
@@ -106,17 +160,20 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_3=0.52
 
 func set_light(t: float) -> void:
-	env.ambient_light_energy=lerpf(0.32,0.72,t)
-	env.ambient_light_color=Color("#779cc5").lerp(Color("#b8d0ef"),t)
-	env.fog_light_color=Color("#203d55").lerp(Color("#a4c8e2"),t)
-	env.fog_density=lerpf(0.010,0.003,t)
-	sky_mat.sky_top_color=Color("#18334c").lerp(Color("#326ca9"),t)
-	sky_mat.sky_horizon_color=Color("#7093ae").lerp(Color("#c0dfed"),t)
+	env.ambient_light_energy=lerpf(0.40,0.72,t)
+	env.ambient_light_color=Color("#a2a3a9").lerp(Color("#b8d0ef"),t)
+	env.fog_light_color=Color("#353139").lerp(Color("#a4c8e2"),t)
+	env.fog_density=lerpf(0.009,0.003,t)
+	sky_mat.sky_top_color=Color("#282e3c").lerp(Color("#326ca9"),t)
+	sky_mat.sky_horizon_color=Color("#666c78").lerp(Color("#c0dfed"),t)
 	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
-	sun.light_color=Color("#9ebbdc").lerp(Color("#ffe0ac"),t)
-	sun.light_energy=lerpf(0.72,1.65,t)
+	sun.light_color=Color("#e1c6a4").lerp(Color("#ffe0ac"),t)
+	sun.light_energy=lerpf(0.85,1.65,t)
 
 func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0) -> void:
+	if parent==lower or lower.is_ancestor_of(parent):
+		if kind==0: kind=3
+		elif kind==1: kind=4
 	var key:=str(parent.get_instance_id())+":"+str(kind)
 	if not batches.has(key):
 		batches[key]=[parent,kind,[]]
@@ -136,6 +193,8 @@ func flush_batches() -> void:
 			ball.radial_segments=10
 			ball.rings=5
 			mm.mesh=ball
+		elif kind==5:
+			mm.mesh=broken_rock_mesh()
 		else:
 			var unit:=BoxMesh.new()
 			unit.size=Vector3.ONE
@@ -148,10 +207,45 @@ func flush_batches() -> void:
 			mm.set_instance_custom_data(i,Color(item[2],0,0,1))
 		var mesh:=MultiMeshInstance3D.new()
 		mesh.multimesh=mm
-		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else stone_mat)
-		if kind==1: mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind==3 or kind==5 else stone_mat)))
+		if kind==1 or kind==4: mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		data[0].add_child(mesh)
 	batches.clear()
+
+func broken_rock_mesh() -> ArrayMesh:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var profile: Array[Vector2]=[Vector2(-0.5,-0.22),Vector2(-0.24,-0.5),Vector2(0.36,-0.46),Vector2(0.5,0.06),Vector2(0.18,0.5),Vector2(-0.46,0.35)]
+	var top: Array[Vector3]=[]
+	var bottom: Array[Vector3]=[]
+	for i in range(profile.size()):
+		var v:=profile[i]
+		top.append(Vector3(v.x*0.79+0.06,0.36+0.13*sin(float(i)*2.2),v.y*0.85))
+		bottom.append(Vector3(v.x,-0.36+0.12*cos(float(i)*2.1),v.y))
+	for i in range(profile.size()):
+		var j:=(i+1)%profile.size()
+		for v in [top[i],top[j],Vector3(0.02,0.5,0),bottom[j],bottom[i],Vector3(-0.04,-0.5,0),bottom[i],bottom[j],top[j],bottom[i],top[j],top[i]]:
+			st.add_vertex(v)
+	st.generate_normals()
+	return st.commit()
+
+func debris(parent: Node3D,p: Vector3,size: Vector3,rotation: Vector3,tint: Color=DARK_EDGE) -> void:
+	add_piece(parent,p,size,tint,0.33,Basis.from_euler(rotation),5)
+
+func dark_rune(parent: Node3D,center: Vector3,r: float,flat: bool) -> void:
+	# Stone tablets and interrupted bronze inlays, not a luminous tube.
+	var count:=24 if flat else 32
+	for i in range(count):
+		var a:=TAU*(float(i)+0.5)/float(count)
+		var pos:=Vector3(cos(a)*r,0,sin(a)*r) if flat else Vector3(cos(a)*r,sin(a)*r,0)
+		var rot:=Basis(Vector3.UP,-a-PI*0.5) if flat else Basis(Vector3.BACK,a-PI*0.5)
+		var size:=Vector3(TAU*r/float(count)*0.82,0.025,0.09) if flat else Vector3(TAU*r/float(count)*0.85,0.19,0.16)
+		gold(parent,center+pos,size,rot)
+		if i%4==0:
+			var offset:=Vector3(0,0.012,0) if flat else Vector3(0,0,0.10)
+			var mark:=Vector3(0.12,0.030,0.12) if flat else Vector3(0.13,0.13,0.12)
+			cyan(parent,center+pos+offset,mark,rot)
 
 func gold(parent: Node3D,p: Vector3,size: Vector3,rot:=Basis.IDENTITY) -> void:
 	add_piece(parent,p,size,GOLD,1.0,rot)
@@ -187,14 +281,23 @@ func path_segment(parent: Node3D,a: float,b: float,width: float,light: bool,soli
 	var center:=(a+b)*0.5
 	var length:=a-b
 	var tint:=IVORY if light else DARK
-	add_piece(parent,Vector3(0,-0.52,center),Vector3(width,1.04,length),tint)
+	# Tile tops sit at y=0; the dark foundation is recessed, never coplanar.
+	if light:
+		add_piece(parent,Vector3(0,-0.52,center),Vector3(width,1.04,length),tint)
+	else:
+		add_piece(parent,Vector3(0,-0.5525,center),Vector3(width,0.975,length),DARK_BLACK)
 	for i in range(int(ceil(length/1.7))):
 		var z: float=a-(float(i)+0.5)*length/ceilf(length/1.7)
 		for k in range(3):
-			add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.035,z),Vector3(width/3.0-0.045,0.07,length/ceil(length/1.7)-0.035),tint,0.30)
+			add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.035,z),Vector3(width/3.0-0.045,0.07,length/ceil(length/1.7)-0.035),tint if light else tint.lerp(DARK_EDGE,float((i*7+k*3)%5)*0.11),0.30)
 	for side in [-1.0,1.0]:
 		add_piece(parent,Vector3(side*(width*0.5-0.13),0.11,center),Vector3(0.26,0.22,length),BRONZE if light else DARK_BLACK,0.30)
-		gold(parent,Vector3(side*(width*0.5-0.13),0.23,center),Vector3(0.05,0.02,length))
+		if light:
+			gold(parent,Vector3(side*(width*0.5-0.13),0.23,center),Vector3(0.05,0.02,length))
+		else:
+			for j in range(int(length/1.4)):
+				if j%4!=2:
+					gold(parent,Vector3(side*(width*0.5-0.13),0.23,a-0.65-float(j)*1.4),Vector3(0.07,0.02,1.0))
 	if solid:
 		var list:=upper_colliders if light else lower_colliders
 		list.append(collision(Vector3(0,-0.52,center),Vector3(width,1.04,length),1,light))
@@ -220,7 +323,11 @@ func pillar(parent: Node3D,p: Vector3,h: float,w: float,light: bool) -> void:
 	add_piece(parent,p+Vector3(0,h-0.4,0),Vector3(w*1.45,0.8,w*1.45),trim)
 	gold(parent,p+Vector3(0,h-0.87,w*0.51),Vector3(w*0.88,0.09,0.10))
 	if not light:
-		cyan(parent,p+Vector3(0,h*0.46,w*0.51),Vector3(0.045,h*0.34,0.09))
+		for j in range(3):
+			var y:=h*(0.32+0.17*float(j))
+			var relief_pos:=p+Vector3(0,y,w*0.54)
+			add_piece(parent,relief_pos,Vector3(w*0.44,w*0.44,0.16),DARK_BLACK,0.30,Basis(Vector3.BACK,PI*0.25))
+			gold(parent,relief_pos+Vector3(0,0,0.09),Vector3(w*0.20,w*0.20,0.05),Basis(Vector3.BACK,PI*0.25))
 
 func temple(parent: Node3D,p: Vector3,w: float,h: float,d: float,light: bool,variant: int) -> void:
 	var tint:=IVORY if light else DARK
@@ -229,10 +336,23 @@ func temple(parent: Node3D,p: Vector3,w: float,h: float,d: float,light: bool,var
 		add_piece(parent,p+Vector3(0,-1.0+float(i)*0.76,0),Vector3(w-float(i)*0.7,0.8,d-float(i)*0.6),tint)
 	for side in [-1.0,1.0]:
 		for j in range(3):
-			pillar(parent,p+Vector3(w*side*0.36,0.7,(float(j)-1.0)*d*0.33),h,1.15 if light else 1.55,light)
+			var column_pos:=p+Vector3(w*side*0.36,0.7,(float(j)-1.0)*d*0.33)
+			if light:
+				pillar(parent,column_pos,h,1.15,true)
+			else:
+				var ruined:=((j+variant+(1 if side>0 else 0))%4==0)
+				pillar(parent,column_pos,h*0.46 if ruined else h,1.55,false)
+				if ruined:
+					debris(parent,column_pos+Vector3(0,h*0.8,0.35),Vector3(1.7,h*0.35,1.8),Vector3(0.18,0.2,side*0.41))
 	for i in range(3):
-		add_piece(parent,p+Vector3(0,h+0.9+float(i)*0.62,0),Vector3(w-float(i)*0.54,0.64,d-float(i)*0.44),trim)
-	gold(parent,p+Vector3(0,h+1.1,d*0.50),Vector3(w*0.86,0.11,0.13))
+		if light:
+			add_piece(parent,p+Vector3(0,h+0.9+float(i)*0.62,0),Vector3(w-float(i)*0.54,0.64,d-float(i)*0.44),trim)
+		else:
+			for side in [-1.0,1.0]:
+				if (i+variant)%3==1 and side>0: continue
+				debris(parent,p+Vector3(side*w*0.27,h+0.9+float(i)*0.69,0),Vector3(w*0.49,0.8,d-float(i)*0.44),Vector3(0.04*side,0.03,0.08*side),trim)
+	if light:
+		gold(parent,p+Vector3(0,h+1.1,d*0.50),Vector3(w*0.86,0.11,0.13))
 	if light:
 		# Slender stepped crown, open courtyards, and gardens rather than houses.
 		var tower:=Vector3(w*0.22,1.0,d*0.28)
@@ -256,18 +376,28 @@ func build_lower() -> void:
 	path_segment(lower,-46.0,-56.0,8.0,false)
 	lower_colliders.append(collision(Vector3(0,1,3.0),Vector3(5.2,4,0.30),2))
 	lower_colliders.append(collision(Vector3(0,1,-56.0),Vector3(8.3,4,0.30),2))
-	# Shadowed crevice: carved walls and partial roof, with a central sky slit.
+	# The fractured abyss: ancient masonry with missing roof bays, exposed sky and suspended debris.
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=48271
 	for i in range(7):
 		var z:=2.0-float(i)*6.5
 		for side in [-1.0,1.0]:
 			var p:=Vector3(side*7.2,-1.8,z)
-			add_piece(lower,p+Vector3(side*2.7,5.1,0),Vector3(4.9,13.0,6.0),DARK_BLACK)
-			pillar(lower,p,12.0,2.0,false)
-			add_piece(lower,p+Vector3(side*1.2,11.2,0),Vector3(5.2,0.82,5.0),DARK_EDGE)
-			add_piece(lower,Vector3(side*4.5,10.5,z),Vector3(6.4,0.95,5.9),DARK_BLACK)
-			gold(lower,p+Vector3(0,9.7,1.03),Vector3(0.86,0.09,0.13))
+			var broken:=((i+(1 if side>0 else 0))%3==1)
+			for k in range(4):
+				if broken and k>=2: continue
+				add_piece(lower,p+Vector3(side*2.7,0.4+float(k)*3.15,0),Vector3(4.9,3.10,5.82),DARK_BLACK.lerp(DARK,0.14*float(k)))
+			pillar(lower,p,6.9 if broken else 12.0,2.0,false)
+			if broken:
+				debris(lower,p+Vector3(-side*0.30,9.4,0.45),Vector3(2.2,4.3,2.1),Vector3(0.17,side*0.15,side*0.31))
+				debris(lower,Vector3(side*5.0,10.3,z-0.65),Vector3(4.7,1.2,3.0),Vector3(0.14,0.12,side*0.23),DARK_BLACK)
+			else:
+				add_piece(lower,p+Vector3(side*1.2,11.2,0),Vector3(5.2,0.82,5.0),DARK_EDGE)
+				debris(lower,Vector3(side*5.1,10.5,z),Vector3(5.7,1.25,5.5),Vector3(0.045*side,0.04,0.08),DARK_BLACK)
+			for j in range(3):
+				debris(lower,Vector3(side*rng.randf_range(3.15,5.3),rng.randf_range(-1.2,1.2),z+rng.randf_range(-2.5,2.5)),Vector3(rng.randf_range(0.55,1.45),rng.randf_range(0.6,1.7),rng.randf_range(0.5,1.4)),Vector3(rng.randf_range(-0.8,0.8),rng.randf_range(-PI,PI),rng.randf_range(-0.8,0.8)))
 			if i%2==0:
-				illuminate(lower,Vector3(side*3.8,3.0,z),Color("#52c6fa"),2.0,10.0)
+				illuminate(lower,Vector3(side*3.8,3.0,z),Color("#d6ac79"),1.25,9.0)
 	for i in range(2):
 		var z:=GAP_Z[i]
 		var length:=GAP_LENGTH[i]
@@ -279,45 +409,52 @@ func build_lower() -> void:
 		blocks.append(block)
 		block_starts.append(block.position)
 		block_angles.append(block.rotation)
-		add_piece(block,Vector3.ZERO,Vector3(4.8,0.92,length),DARK_EDGE)
+		add_piece(block,Vector3(0,-0.025,0),Vector3(4.8,0.87,length),DARK_EDGE)
 		add_piece(block,Vector3(0,-0.63,0),Vector3(3.9,0.42,length-0.55),DARK_BLACK)
-		add_piece(block,Vector3(0,0.46,0),Vector3(4.7,0.035,length-0.1),DARK,0.34)
+		add_piece(block,Vector3(0,0.425,0),Vector3(4.7,0.07,length-0.1),DARK,0.34)
 		ring(block,Vector3(0,0.49,0),1.45,0.075,true)
-		ring(block,Vector3(0,0.49,0),1.2,0.038,true,true)
+		dark_rune(block,Vector3(0,0.49,0),1.2,true)
 		for s in [-1.0,1.0]:
 			gold(block,Vector3(s*2.15,0.49,0),Vector3(0.07,0.025,length-0.3))
-			cyan(block,Vector3(s*2.41,-0.11,0),Vector3(0.035,0.11,length-0.7))
+			for j in range(3):
+				gold(block,Vector3(s*2.41,-0.11,(float(j)-1.0)*1.1),Vector3(0.046,0.19,0.19),Basis(Vector3.RIGHT,PI*0.25))
 		var slab:=collision(Vector3(0,-0.46,z),Vector3(4.8,0.92,length),1,true)
 		block_colliders.append(slab)
 		lower_colliders.append(slab)
 		var barrier:=collision(Vector3(0,1.0,z+length*0.5),Vector3(5.1,4,0.24),2)
 		gap_barriers.append(barrier)
 		lower_colliders.append(barrier)
-		ring(lower,Vector3(0,0.025,z+length*0.5+2.25),1.12,0.055,true,true)
+		dark_rune(lower,Vector3(0,0.025,z+length*0.5+2.25),1.12,true)
 	# Ruined city around the open altar, with suspended fragments.
 	for i in range(6):
 		for side in [-1.0,1.0]:
 			var p:=Vector3(side*(11.0+float(i%3)*5.0),-3.8-float(i%2)*2.0,-48.0-float(i)*10.5)
 			temple(lower,p,9.0+float(i%2)*2.0,8.5+float(i%3)*2.0,8.0,false,i)
-	for i in range(11):
+	for i in range(26):
 		var f:=Node3D.new()
 		lower.add_child(f)
 		var side:=-1.0 if i%2==0 else 1.0
-		f.position=Vector3(side*(6.0+float(i%4)*3.1),3.0+float(i%5)*1.5,-38.0-float(i)*3.1)
+		f.position=Vector3(side*(5.3+float(i%5)*2.7),2.5+float(i%7)*1.45,-8.0-float(i)*3.1)
 		f.rotation=Vector3(0.2*float(i%3),0.32*float(i),0.15*side)
 		floating.append(f)
 		floating_origins.append(f.position)
 		floating_rotations.append(f.rotation)
-		add_piece(f,Vector3.ZERO,Vector3(1.0+float(i%3)*0.6,1.4,1.3),DARK_EDGE)
-		gold(f,Vector3(0,0.15,0.67),Vector3(0.7,0.065,0.045))
+		var scale_factor:=0.7+float(i%5)*0.34
+		debris(f,Vector3.ZERO,Vector3(1.5,1.8,1.25)*scale_factor,Vector3.ZERO)
+		if i%4==0:
+			debris(f,Vector3(0.42,-0.62,0.12)*scale_factor,Vector3(1.0,1.1,0.9)*scale_factor,Vector3(0.21,0.55,0.12),DARK_BLACK)
 	altar=Node3D.new()
 	lower.add_child(altar)
 	altar.position=Vector3(0,0,PLAZA_Z)
 	ring(altar,Vector3(0,0.025,0),2.7,0.075,true)
-	ring(altar,Vector3(0,0.025,0),2.43,0.060,true,true)
-	ring(altar,Vector3(0,5.6,-4.2),3.7,0.24,false)
-	ring(altar,Vector3(0,5.6,-4.12),3.37,0.09,false,true)
-	illuminate(lower,Vector3(0,4.4,PLAZA_Z-3.0),Color("#6acfff"),2.0,16.0)
+	dark_rune(altar,Vector3(0,0.025,0),2.43,true)
+	for i in range(31):
+		if i in [4,5,16,24]: continue
+		var a:=TAU*(float(i)+0.5)/31.0
+		var pos:=Vector3(cos(a)*3.7,5.6+sin(a)*3.7,-4.2)
+		debris(altar,pos,Vector3(0.96,0.82,0.82),Vector3(0.04*sin(a),0,a-PI*0.5),DARK_EDGE)
+	dark_rune(altar,Vector3(0,5.6,-3.72),3.37,false)
+	illuminate(lower,Vector3(0,4.4,PLAZA_Z-3.0),Color("#e0b477"),1.65,15.0)
 
 # Water falls toward the foundation in each city's local gravity. The
 # same animated strips therefore appear to run upward before the inversion.
