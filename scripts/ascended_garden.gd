@@ -18,6 +18,14 @@ var solar_inner: Node3D
 var solar_cross: Node3D
 var fountain_center: Vector3
 var garden_time:=0.0
+var tree_rotors: Array[Node3D]=[]
+var tree_lower_trunks: Array[MeshInstance3D]=[]
+var tree_upper_trunks: Array[MeshInstance3D]=[]
+var tree_auras: Array[MeshInstance3D]=[]
+var link_material: ShaderMaterial
+var link_halo_material: ShaderMaterial
+const TREE_GAP:=0.15
+const TREE_TURN_SPEED:=-TAU/60.0
 const ORB_HEIGHT:=2.20
 const FLOOR:=-0.90
 
@@ -116,8 +124,79 @@ static func leaf_cluster(seed_value: int,amount: int=240,detailed: bool=true) ->
 				st.add_vertex(center+span*q.x*len+across*q.y*wide+normal*ridge)
 	return st.commit()
 
+# Horizontal end rings preserve a genuine, parallel 15 cm separation.
+# The foliage and rotating shadow proxy share the exact same pivot.
+func horizontal_trunk(st: SurfaceTool,a: Vector3,b: Vector3,ra: float,rb: float,cap_bottom: bool=false,cap_top: bool=false) -> void:
+	for i in range(12):
+		var angle:=TAU*i/12.0
+		var next:=TAU*(i+1)/12.0
+		var n0:=Vector3(cos(angle),0,sin(angle))
+		var n1:=Vector3(cos(next),0,sin(next))
+		var p0:=a+n0*ra
+		var p1:=a+n1*ra
+		var p2:=b+n1*rb
+		var p3:=b+n0*rb
+		for pair in [[p0,n0],[p2,n1],[p1,n1],[p0,n0],[p3,n0],[p2,n1]]:
+			st.set_normal(pair[1])
+			st.set_color(Color.WHITE)
+			st.add_vertex(pair[0])
+		if cap_bottom: triangle(st,a,p1,p0,Vector3.DOWN,Color.WHITE)
+		if cap_top: triangle(st,b,p3,p2,Vector3.UP,Color.WHITE)
+
+func make_tree_links() -> void:
+	link_material=ShaderMaterial.new()
+	link_material.shader=Shader.new()
+	link_material.shader.code="""shader_type spatial;
+render_mode unshaded,blend_mix,cull_disabled,depth_draw_never,shadows_disabled;
+varying vec3 flow_pos;
+void vertex(){flow_pos=VERTEX;}
+void fragment(){
+	float t=clamp(flow_pos.y/0.15+0.5,0.0,1.0);
+	float angle=atan(flow_pos.z,flow_pos.x);
+	float phase=angle*2.0-t*8.6+TIME*2.0;
+	float strands=pow(0.5+0.5*sin(phase),8.0);
+	float threads=pow(0.5+0.5*sin(angle*3.0+t*10.0-TIME*1.7),10.0);
+	float crown=exp(-pow(abs(t-0.08)*17.0,2.0))+exp(-pow(abs(t-0.92)*17.0,2.0));
+	float fade=smoothstep(0.0,0.055,t)*(1.0-smoothstep(0.945,1.0,t));
+	vec3 life=mix(vec3(0.12,0.72,0.38),vec3(1.0,0.95,0.60),strands);
+	ALBEDO=life;
+	ALPHA=clamp(0.05+0.78*strands+0.35*threads+0.12*crown,0.0,0.88)*fade;
+}"""
+	link_halo_material=ShaderMaterial.new()
+	link_halo_material.shader=Shader.new()
+	link_halo_material.shader.code="""shader_type spatial;
+render_mode unshaded,blend_add,cull_disabled,depth_draw_never,shadows_disabled;
+void vertex(){
+	vec4 center=VIEW_MATRIX*MODEL_MATRIX[3];
+	POSITION=PROJECTION_MATRIX*(center+vec4(VERTEX.xy,0.0,0.0));
+}
+void fragment(){
+	vec2 q=UV*2.0-1.0;
+	float r=length(q);
+	float glow=exp(-q.x*q.x*5.5-q.y*q.y*9.5)*(1.0-smoothstep(0.65,1.0,r));
+	ALBEDO=mix(vec3(0.92,0.96,0.57),vec3(0.16,0.72,0.42),r);
+	ALPHA=glow*(0.32+0.045*sin(TIME*1.8));
+}"""
+
+func tree_link(p: Vector3,radius: float) -> void:
+	var link:=CylinderMesh.new()
+	link.top_radius=radius*1.06
+	link.bottom_radius=radius*1.06
+	link.height=TREE_GAP
+	link.radial_segments=24
+	link.rings=1
+	link.cap_top=false
+	link.cap_bottom=false
+	var aura:=mesh_at("LifeLink",link,link_material,p+Vector3.UP*TREE_GAP*0.5,false)
+	tree_auras.append(aura)
+	var halo:=QuadMesh.new()
+	halo.size=Vector2(0.55,0.37)
+	mesh_at("LifeLinkHalo",halo,link_halo_material,aura.position,false).extra_cull_margin=0.5
+
 func tree(p: Vector3,height: float,seed_value: int) -> void:
 	rng.seed=seed_value
+	var trunk:=SurfaceTool.new()
+	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var branches:=SurfaceTool.new()
 	branches.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var crown:=SurfaceTool.new()
@@ -127,8 +206,11 @@ func tree(p: Vector3,height: float,seed_value: int) -> void:
 	var fork:=Vector3(0.16,height*0.44,-0.08)
 	var middle:=Vector3(-0.02,height*0.61,0.07)
 	var top:=Vector3(-0.12,height*0.79,0.11)
-	tube(branches,root,lower,0.17,0.13,Color.WHITE,12)
-	tube(branches,lower,fork,0.13,0.096,Color.WHITE,12)
+	var cut:=lower.lerp(fork,0.88)
+	var cut_radius:=lerpf(0.13,0.096,0.88)
+	horizontal_trunk(trunk,root,lower,0.17,0.13)
+	horizontal_trunk(trunk,lower,cut,0.13,cut_radius,false,true)
+	horizontal_trunk(branches,cut,fork,cut_radius,0.096,true,false)
 	tube(branches,fork,middle,0.096,0.063,Color.WHITE,10)
 	tube(branches,middle,top,0.063,0.031,Color.WHITE,10)
 	var clusters: Array[Vector3]=[top+Vector3.UP*0.33]
@@ -172,15 +254,26 @@ func tree(p: Vector3,height: float,seed_value: int) -> void:
 	for i in range(5):
 		var angle:=TAU*i/5.0
 		var end:=Vector3(cos(angle)*0.31,0.015,sin(angle)*0.31)
-		tube(branches,Vector3.UP*0.18,end,0.075,0.012,Color.WHITE,6)
-	mesh_at("Branchwork",branches.commit(),bark,p)
-	mesh_at("LivingCrown",crown.commit(),leaves,p,false)
+		tube(trunk,Vector3.UP*0.18,end,0.075,0.012,Color.WHITE,6)
+	var lower_mesh:=mesh_at("RootedTrunk",trunk.commit(),bark,p)
+	tree_lower_trunks.append(lower_mesh)
+	var rotor:=Node3D.new()
+	rotor.name="FloatingTreeCrown"
+	add_child(rotor)
+	rotor.position=p+cut+Vector3.UP*TREE_GAP
+	tree_rotors.append(rotor)
+	var upper_mesh:=mesh_at("FloatingBranchwork",branches.commit(),bark,-cut)
+	upper_mesh.reparent(rotor,false)
+	tree_upper_trunks.append(upper_mesh)
+	var crown_mesh:=mesh_at("LivingCrown",crown.commit(),leaves,-cut,false)
+	crown_mesh.reparent(rotor,false)
 	var proxy:=MultiMeshInstance3D.new()
 	proxy.name="CrownShadow"
 	proxy.multimesh=shadows
-	proxy.position=p
+	proxy.position=-cut
 	proxy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-	add_child(proxy)
+	rotor.add_child(proxy)
+	tree_link(p+cut,cut_radius)
 
 # Curved petals and leaves, in a single mesh per planting bed.
 func petal(st: SurfaceTool,base: Vector3,angle: float,size: float,lift: float,col: Color) -> void:
@@ -353,6 +446,8 @@ void fragment(){
 func advance(delta: float) -> void:
 	if not visible or not is_instance_valid(solar_orb): return
 	garden_time+=delta
+	for rotor in tree_rotors:
+		rotor.rotation.y=fposmod(garden_time*TREE_TURN_SPEED,TAU)
 	solar_orb.position=fountain_center+Vector3.UP*(ORB_HEIGHT+0.055*sin(garden_time*1.3))
 	solar_outer.rotation=Vector3(0.48+sin(garden_time*0.31)*0.15,garden_time*0.38,0.30)
 	solar_inner.rotation=Vector3(1.12,garden_time*-0.52,0.28+garden_time*0.16)
@@ -360,6 +455,7 @@ func advance(delta: float) -> void:
 
 func setup(collider: Callable) -> void:
 	name="SkyGarden"
+	make_tree_links()
 	stone=textured_surface(Vector3(0.43,0.39,0.30))
 	bronze=material(Color("#9c773f"),0.48,0.32)
 	bark=textured_surface(Vector3(0.17,0.105,0.061),true)

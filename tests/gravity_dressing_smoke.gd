@@ -226,6 +226,24 @@ func run() -> void:
 	garden.advance(1.0)
 	if not verify(garden.solar_outer.rotation.distance_to(prev_angle)>0.25 and garden.solar_inner.rotation.length()>0.5 and garden.solar_cross.rotation.length()>0.5,"solar heart rings rotate independently"): return
 	if not verify(garden.solar_outer.get_node("OrbitSegments").multimesh.instance_count==12,"solar ornament is batched for mobile rendering"): return
+	if not verify(garden.tree_rotors.size()==4 and garden.tree_auras.size()==4,"all four garden trees have floating crowns and visible life links"): return
+	var initial_rotations: Array[float]=[]
+	var initial_roots: Array[Vector3]=[]
+	for i in range(4):
+		var rotor: Node3D=garden.tree_rotors[i]
+		var lower_trunk: MeshInstance3D=garden.tree_lower_trunks[i]
+		var upper_trunk: MeshInstance3D=garden.tree_upper_trunks[i]
+		var aura: MeshInstance3D=garden.tree_auras[i]
+		var lower_top:=lower_trunk.position.y+lower_trunk.mesh.get_aabb().end.y
+		var upper_bottom:=rotor.position.y+upper_trunk.position.y+upper_trunk.mesh.get_aabb().position.y
+		if not verify(absf(upper_bottom-lower_top-0.15)<0.004,"actual wood meshes have a 15 cm vertical separation"): return
+		if not verify(absf(aura.position.y-(lower_top+0.075))<0.004 and is_equal_approx(aura.mesh.height,0.15),"the magic link spans the actual trunk gap"): return
+		if not verify(upper_trunk.get_parent()==rotor and rotor.has_node("LivingCrown") and rotor.has_node("CrownShadow"),"branches, leaves and their shadow share one rotor"): return
+		initial_rotations.append(rotor.rotation.y)
+		initial_roots.append(lower_trunk.position)
+	garden.advance(1.0)
+	for i in range(4):
+		if not verify(absf(wrapf(garden.tree_rotors[i].rotation.y-initial_rotations[i],-PI,PI)+TAU/60.0)<0.001 and garden.tree_lower_trunks[i].position==initial_roots[i],"crown turns clockwise at one revolution per minute while its rooted trunk stays still"): return
 	var garden_ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(-10.0,-0.34,-60.0)),sunny.to_global(Vector3(-15.0,-0.34,-60.0)),2)
 	if not verify(not space.intersect_ray(garden_ray).is_empty(),"fountain blocks movement through the basin"): return
 	for x: float in [-9.8,-15.9]:
