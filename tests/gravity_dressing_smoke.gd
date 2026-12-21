@@ -174,10 +174,36 @@ func run() -> void:
 	var preview_music=preview.get_node("BackgroundMusic")
 	preview_music._process(0.01)
 	if not verify(preview_music.light_player.playing and not preview_music.dark_player.playing and not preview_music.playing and not preview.scene_audio.abyss_air.playing and is_equal_approx(preview.scene_audio.foot.volume_db,base_db),"direct daylight launch uses only the correct music and steps"): return
+	# Inspect actual physics, not just visual geometry. Four entrances,
+	# two terrace floors, clear approaches, protective edges and slope heights.
+	if not verify(sunny.light_terraces.visible and not sunny.night_rail_caps.visible and sunny.terrace_colliders.size()>=20,"daylight exposes only the new walkable terraces"): return
+	for mesh in sunny.light_terraces.get_children():
+		if not verify(mesh.material_override==sunny.ascended_stone_mat,"all terrace batches use the new matte daylight stone"): return
+	var space: PhysicsDirectSpaceState3D=preview.get_world_3d().direct_space_state
+	for side: float in [-1.0,1.0]:
+		for i in range(sunny.TERRACE_OPENINGS.size()):
+			var z: float=sunny.TERRACE_OPENINGS[i]
+			var edge: float=4.0 if i==0 else 3.6
+			var ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(side*(edge-0.8),0.7,z)),sunny.to_global(Vector3(side*10.0,0.7,z)),2)
+			if not verify(space.intersect_ray(ray).is_empty(),"side entrance is free of safety barriers"): return
+			for fraction: float in [0.10,0.35,0.65,0.90]:
+				var x: float=side*lerpf(edge,sunny.TERRACE_INNER,fraction)
+				var floor_ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(x,2.0,z)),sunny.to_global(Vector3(x,-3.0,z)),1)
+				var hit:=space.intersect_ray(floor_ray)
+				if not verify(not hit.is_empty() and absf(sunny.to_local(hit.position).y-sunny.TERRACE_Y*fraction)<0.065 and hit.normal.y>0.92,"stairs have a continuous gentle walkable slope"): return
+		var at:=Vector3(side*12.0,2.0,-60.0)
+		var floor_ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(at),sunny.to_global(at-Vector3.UP*5.0),1)
+		var hit:=space.intersect_ray(floor_ray)
+		if not verify(not hit.is_empty() and absf(sunny.to_local(hit.position).y-sunny.TERRACE_Y)<0.025,"terrace has a solid level floor"): return
+		var rail:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(side*16.0,0.1,-60.0)),sunny.to_global(Vector3(side*19.0,0.1,-60.0)),2)
+		if not verify(not space.intersect_ray(rail).is_empty(),"outer terrace guard prevents a fall"): return
+		var inner_rail:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(side*9.0,0.1,-60.0)),sunny.to_global(Vector3(side*7.0,0.1,-60.0)),2)
+		if not verify(not space.intersect_ray(inner_rail).is_empty(),"inner terrace edge is safe away from stairs"): return
 	var preview_seal: Vector3=sunny.to_global(Vector3(0,0.87,sunny.PLAZA_Z))
 	if not verify(sunny.begin(preview_seal),"preview seal teleports to the dark world"): return
 	sunny.advance(sunny.FLIP_TIME+0.05)
 	await process_frame
+	if not verify(not sunny.light_terraces.visible and sunny.night_rail_caps.visible and sunny.terrace_colliders[0].disabled,"night restores the original overhead skyline and disables terrace collisions"): return
 	if not verify(not sunny.flipped and not sunny.block_colliders[0].disabled and not sunny.block_colliders[1].disabled and sunny.gap_barriers[0].disabled and sunny.gap_barriers[1].disabled,"dark world retains both solved bridges"): return
 	if not verify(sunny.begin(preview_seal),"preview seal also teleports back to daylight"): return
 	sunny.advance(sunny.FLIP_TIME+0.05)

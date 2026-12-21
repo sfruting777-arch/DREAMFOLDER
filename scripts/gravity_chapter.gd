@@ -42,6 +42,13 @@ const SIDE_ARCH_BODY := Vector3(0.70,0.61,0.52)
 const SIDE_ARCH_INSET := Vector3(0.17,0.46,0.42)
 const SIDE_ARCH_GOLD := Vector3(0.045,0.10,0.35)
 const PLAZA_Z := -51.0
+const TERRACE_OPENINGS: Array[float]=[-53.0,-66.0]
+const TERRACE_HALF_GATE:=1.65
+const TERRACE_INNER:=8.0
+const TERRACE_OUTER:=17.6
+const TERRACE_FRONT:=-49.4
+const TERRACE_BACK:=-73.6
+const TERRACE_Y:=-0.90
 var world_pivot: Node3D
 var lower: Node3D
 var upper: Node3D
@@ -58,6 +65,12 @@ var floor_mat: ShaderMaterial
 var floor_mesh: ArrayMesh
 var distant_relic_mat: ShaderMaterial
 var upper_preview_mat: ShaderMaterial
+var ascended_stone_mat: ShaderMaterial
+var light_terraces: Node3D
+var night_rail_caps: Node3D
+var moving_temples: Array[Node3D]=[]
+var moving_temple_offsets: Array[float]=[]
+var terrace_colliders: Array[CollisionShape3D]=[]
 var upper_distant_batches: Array[MultiMeshInstance3D]=[]
 var upper_distant_mode:=false
 var shared_rock: ArrayMesh
@@ -333,6 +346,69 @@ void fragment() {
 	ALBEDO=tint.rgb*vec3(0.69,0.79,0.92)*shade*(0.88+grain*0.20)*seam;
 }"""
 	upper_preview_mat.set_shader_parameter("mineral_map",mineral_map)
+	# A separate daylight material: filtered mineral grain, matte ivory
+	# rather than harsh derivative-based relief and reflective-looking walls.
+	ascended_stone_mat=ShaderMaterial.new()
+	ascended_stone_mat.shader=Shader.new()
+	ascended_stone_mat.shader.code="""shader_type spatial;
+render_mode cull_back;
+uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
+varying vec3 metric;
+varying vec3 local_normal;
+varying vec3 local_pos;
+varying vec4 tint;
+varying float finish;
+void vertex(){
+	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
+	local_normal=NORMAL;
+	local_pos=VERTEX;
+	tint=COLOR;
+	finish=INSTANCE_CUSTOM.r;
+}
+void fragment(){
+	vec3 n=abs(normalize(local_normal));
+	vec2 p=n.y>0.65?metric.xz:vec2(n.x>n.z?metric.z:metric.x,metric.y);
+	float broad=texture(mineral_map,p*0.24+0.37).r;
+	float grain=texture(mineral_map,p*2.2).r;
+	float vein=texture(mineral_map,p*0.39+vec2(0.5,0.21)).r;
+	vec3 col=mix(tint.rgb,vec3(0.61,0.63,0.60),0.34)*0.74;
+	col*=0.91+broad*0.14+grain*0.07;
+	col=mix(col,col*0.80,(1.0-smoothstep(0.011,0.045,abs(vein-0.49)))*0.22);
+	float ao=1.0;
+	ROUGHNESS=0.88;
+	METALLIC=0.0;
+	SPECULAR=0.16;
+	if(finish<0.25){
+		vec2 rows=p/vec2(2.45,1.32);
+		rows.x+=mod(floor(rows.y),2.0)*0.5;
+		vec2 ed=min(fract(rows),1.0-fract(rows));
+		vec2 aa=max(fwidth(rows),vec2(0.001));
+		float joint=min(smoothstep(0.008-aa.x,0.032+aa.x,ed.x),smoothstep(0.008-aa.y,0.027+aa.y,ed.y));
+		col*=mix(0.73,1.0,joint);
+		ao=mix(0.77,1.0,joint);
+	}
+	if(finish>=0.41 && finish<0.65 && n.y>0.65){
+		// Recessed double-line perimeter, with occasional quiet diamond inlay.
+		vec2 q=abs(local_pos.xz);
+		float edge=max(q.x,q.y);
+		float aa=clamp(fwidth(edge),0.003,0.045);
+		float line=1.0-smoothstep(0.009,0.009+aa,abs(edge-0.405));
+		if(finish>0.50){
+			float d=abs(q.x+q.y-0.22);
+			line=max(line,1.0-smoothstep(0.009,0.009+aa,d));
+		}
+		col=mix(col,vec3(0.36,0.33,0.25),line*0.63);
+	}
+	if(finish>0.75){
+		col=tint.rgb*(0.78+0.10*broad);
+		ROUGHNESS=0.55;
+		METALLIC=0.42;
+		SPECULAR=0.30;
+	}
+	ALBEDO=col;
+	AO=ao;
+}"""
+	ascended_stone_mat.set_shader_parameter("mineral_map",mineral_map)
 	shared_rock=broken_rock_mesh(0)
 	rock_variants=[shared_rock,broken_rock_mesh(1),broken_rock_mesh(2)]
 	# The remote mechanism needs silhouettes and glyphs, not close-up stone
@@ -419,28 +495,33 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_3=0.52
 
 func set_light(t: float) -> void:
-	env.ambient_light_energy=lerpf(0.30,0.65,t)
+	env.ambient_light_energy=lerpf(0.30,0.59,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
 	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
 	env.fog_density=lerpf(0.010,0.003,t)
 	sky_mat.sky_top_color=Color("#141c2a").lerp(Color("#326ca9"),t)
 	sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),t)
 	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
-	sun.light_color=Color("#a4b4c8").lerp(Color("#ffe0ac"),t)
-	sun.light_energy=lerpf(0.51,1.40,t)
+	sky_mat.ground_bottom_color=Color("#101a2e").lerp(Color("#9cbcd3"),t)
+	sun.light_color=Color("#a4b4c8").lerp(Color("#fff0da"),t)
+	sun.light_energy=lerpf(0.51,1.14,t)
 	# In daylight the existing directional source points from the new heart
 	# toward the middle of the promenade. Stable direction, no moving shadow jitter.
 	var dark_basis:=Basis.from_euler(DARK_LIGHT_ROTATION*PI/180.0)
 	var solar_basis:=Basis.looking_at((SOLAR_TARGET-SOLAR_REST).normalized(),Vector3.UP)
 	sun.basis=dark_basis.slerp(solar_basis,t)
-	sun.shadow_opacity=lerpf(0.83,1.0,t)
-	sun.shadow_blur=lerpf(1.20,1.0,t)
+	sun.shadow_opacity=lerpf(0.83,0.88,t)
+	sun.shadow_blur=lerpf(1.20,1.35,t)
 	night_amount=1.0-t
 	# The lower city only needs nearby detailed shadows. The inverted skyline
 	# uses the lite stone shader until it becomes the active world.
-	sun.directional_shadow_max_distance=lerpf(43.0,125.0,t)
+	sun.directional_shadow_max_distance=lerpf(43.0,85.0,t)
 	# Give the near path a larger share of the two dark-world shadow splits.
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
+	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
+	if is_instance_valid(night_rail_caps): night_rail_caps.visible=t<=0.56
+	for i in range(moving_temples.size()):
+		moving_temples[i].position.x=moving_temple_offsets[i]*smoothstep(0.35,0.95,t)
 	var distant:=t<0.5
 	if is_instance_valid(cosmos_dome):
 		cosmos_mat.set_shader_parameter("daylight",smoothstep(0.08,0.95,t))
@@ -463,7 +544,7 @@ func set_light(t: float) -> void:
 		upper_distant_mode=distant
 		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		for mesh in upper_distant_batches:
-			mesh.material_override=upper_preview_mat if distant else stone_mat
+			mesh.material_override=upper_preview_mat if distant else ascended_stone_mat
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0,fragment: bool=false) -> void:
@@ -474,7 +555,7 @@ func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float
 	var key:=str(parent.get_instance_id())+":"+str(kind)
 	if fragment: key+=":relief"
 	# Smaller spatial batches keep far-off masonry out of the camera/shadow passes.
-	if parent==lower or parent==upper:
+	if parent==lower or parent==upper or parent==light_terraces:
 		key+=":"+str(floori(p.z/22.0))
 	if not batches.has(key):
 		batches[key]=[parent,kind,[],fragment]
@@ -502,7 +583,7 @@ func flush_batches() -> void:
 			mm.mesh=ball
 		elif kind in [5,8,9]:
 			mm.mesh=rock_variants[0 if kind==5 else kind-7]
-		elif kind==7:
+		elif kind in [7,10]:
 			mm.mesh=floor_mesh
 		else:
 			var unit:=BoxMesh.new()
@@ -530,7 +611,7 @@ func flush_batches() -> void:
 		if (data[0]==puzzle or puzzle.is_ancestor_of(data[0]) or data[0]==engine_root or engine_root.is_ancestor_of(data[0])):
 			mesh.material_override=distant_relic_mat
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if kind==0 and (data[0]==upper or upper.is_ancestor_of(data[0])):
+		if kind in [0,10] and (data[0]==upper or upper.is_ancestor_of(data[0])):
 			upper_distant_batches.append(mesh)
 		data[0].add_child(mesh)
 	batches.clear()
@@ -734,7 +815,7 @@ func path_segment(parent: Node3D,a: float,b: float,width: float,light: bool,soli
 		for i in range(int(ceil(length/1.7))):
 			var z: float=a-(float(i)+0.5)*length/ceilf(length/1.7)
 			for k in range(3):
-				add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.035,z),Vector3(width/3.0-0.045,0.07,length/ceil(length/1.7)-0.035),tint,0.30)
+				add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.045,z),Vector3(width/3.0-0.027,0.09,length/ceil(length/1.7)-0.027),tint.lerp(PALE,float((i+2*k)%4)*0.11),0.44 if k==1 else 0.54,Basis.IDENTITY,10)
 	else:
 		# Central processional lane and narrower, staggered ornamental sides.
 		var row:=length/ceilf(length/1.8)
@@ -752,18 +833,41 @@ func path_segment(parent: Node3D,a: float,b: float,width: float,light: bool,soli
 				var pattern:=0.55 if not center_lane else (0.44 if i%4==1 else 0.30)
 				add_piece(parent,Vector3(x,-0.045,(front+back)*0.5),Vector3(w-0.027,0.09,span-0.028),tone,pattern,Basis.IDENTITY,7)
 	for side in [-1.0,1.0]:
-		add_piece(parent,Vector3(side*(width*0.5-0.13),0.11,center),Vector3(0.26,0.22,length),BRONZE if light else DARK_BLACK,0.30)
 		if light:
-			gold(parent,Vector3(side*(width*0.5-0.13),0.23,center),Vector3(0.05,0.02,length))
+			for span in terrace_rail_spans(a,b):
+				var mid:=(span.x+span.y)*0.5
+				var rail_len:=span.x-span.y
+				add_piece(parent,Vector3(side*(width*0.5-0.13),0.11,mid),Vector3(0.26,0.22,rail_len),BRONZE,0.30)
+				gold(parent,Vector3(side*(width*0.5-0.13),0.23,mid),Vector3(0.05,0.02,rail_len))
+				if solid: upper_colliders.append(collision(Vector3(side*width*0.5,1.0,mid),Vector3(0.25,4.0,rail_len),2,true))
+			# Preserve the ceiling's uninterrupted silhouette in the dark world.
+			for z in TERRACE_OPENINGS:
+				if z+TERRACE_HALF_GATE<a and z-TERRACE_HALF_GATE>b:
+					add_piece(night_rail_caps,Vector3(side*(width*0.5-0.13),0.11,z),Vector3(0.26,0.22,2.0*TERRACE_HALF_GATE),BRONZE,0.30)
+					gold(night_rail_caps,Vector3(side*(width*0.5-0.13),0.23,z),Vector3(0.05,0.02,2.0*TERRACE_HALF_GATE))
 		else:
+			add_piece(parent,Vector3(side*(width*0.5-0.13),0.11,center),Vector3(0.26,0.22,length),DARK_BLACK,0.30)
 			for j in range(int(length/1.4)):
 				if j%4!=2:
 					gold(parent,Vector3(side*(width*0.5-0.13),0.23,a-0.65-float(j)*1.4),Vector3(0.07,0.02,1.0))
 	if solid:
 		var list:=upper_colliders if light else lower_colliders
 		list.append(collision(Vector3(0,-0.52,center),Vector3(width,1.04,length),1,light))
-		for side in [-1.0,1.0]:
-			list.append(collision(Vector3(side*width*0.5,1.0,center),Vector3(0.25,4.0,length),2,light))
+		if not light:
+			for side in [-1.0,1.0]:
+				list.append(collision(Vector3(side*width*0.5,1.0,center),Vector3(0.25,4.0,length),2,false))
+
+func terrace_rail_spans(front: float,back: float) -> Array[Vector2]:
+	var spans: Array[Vector2]=[]
+	var cursor:=front
+	for z in TERRACE_OPENINGS:
+		var hi:=z+TERRACE_HALF_GATE
+		var lo:=z-TERRACE_HALF_GATE
+		if hi>=front or lo<=back: continue
+		if cursor-hi>0.04: spans.append(Vector2(cursor,hi))
+		cursor=lo
+	if cursor-back>0.04: spans.append(Vector2(cursor,back))
+	return spans
 
 func illuminate(parent: Node3D,p: Vector3,color: Color,energy: float,reach: float) -> void:
 	var lamp:=OmniLight3D.new()
@@ -1482,7 +1586,98 @@ func water_stream(parent: Node3D,p: Vector3,height: float,width: float,mat: Shad
 		mesh.position=p
 		mesh.rotation.y=a
 
+func terrace_collision(p: Vector3,size: Vector3,layer: int=1,angle: float=0.0) -> CollisionShape3D:
+	var shape:=collision(p,size,layer,true)
+	(shape.get_parent() as StaticBody3D).rotation.z=angle
+	upper_colliders.append(shape)
+	terrace_colliders.append(shape)
+	return shape
+
+func terrace_rail(a: Vector3,b: Vector3) -> void:
+	var mid:=(a+b)*0.5
+	var along:=(b-a)
+	var length:=along.length()
+	var rot:=Basis(Vector3.UP,-atan2(along.z,along.x))
+	add_piece(light_terraces,mid+Vector3.UP*0.13,Vector3(length,0.26,0.20),PALE,0.30,rot)
+	gold(light_terraces,mid+Vector3.UP*0.275,Vector3(length,0.04,0.12),rot)
+	# Carved balustrade posts make the edge readable without blocking the view.
+	for j in range(int(floor(length/1.9))):
+		var p:=a.lerp(b,(float(j)+0.5)/maxf(1.0,floor(length/1.9)))
+		add_piece(light_terraces,p+Vector3.UP*0.45,Vector3(0.19,0.63,0.19),IVORY,0.35)
+		gold(light_terraces,p+Vector3.UP*0.79,Vector3(0.23,0.055,0.23))
+	# Safety rails are deliberately independent of the camera's floor mask.
+	var span:=Vector3(length,4.0,0.20) if absf(along.x)>absf(along.z) else Vector3(0.20,4.0,length)
+	terrace_collision(mid+Vector3.UP*1.0,span,2)
+
+func build_terrace_stairs(side: float,z: float,edge: float) -> void:
+	var run:=TERRACE_INNER-edge
+	var width:=2.0*TERRACE_HALF_GATE
+	var steps:=6
+	var tread:=run/float(steps)
+	var drop:=-TERRACE_Y/float(steps)
+	for i in range(steps):
+		var y:=-drop*(float(i)+0.5)
+		var x:=side*(edge+(float(i)+0.5)*tread)
+		add_piece(light_terraces,Vector3(x,y-0.31,z),Vector3(tread-0.012,0.62,width),IVORY,0.30)
+		add_piece(light_terraces,Vector3(x,y-0.03,z),Vector3(tread-0.018,0.06,width-0.025),PALE,0.30)
+		gold(light_terraces,Vector3(x-side*(tread*0.5-0.025),y+0.008,z),Vector3(0.038,0.016,width*0.84))
+	# The walking surface is a continuous slope beneath the visual treads:
+	# CharacterBody3D walks both ways without step-climbing or jump input.
+	var a:=atan(TERRACE_Y/(side*run))
+	var normal:=Basis(Vector3.BACK,a)*Vector3.UP
+	var mid:=Vector3(side*(edge+TERRACE_INNER)*0.5,TERRACE_Y*0.5,z)-normal*0.15
+	terrace_collision(mid,Vector3(sqrt(run*run+TERRACE_Y*TERRACE_Y),0.30,width),1,a)
+	for border in [-1.0,1.0]:
+		var side_z: float=z+border*(TERRACE_HALF_GATE-0.05)
+		var rail_mid:=Vector3(side*(edge+TERRACE_INNER)*0.5,TERRACE_Y*0.5+0.27,side_z)
+		var rot:=Basis(Vector3.BACK,a)
+		var length:=sqrt(run*run+TERRACE_Y*TERRACE_Y)
+		add_piece(light_terraces,rail_mid,Vector3(length,0.26,0.18),PALE,0.30,rot)
+		gold(light_terraces,rail_mid+Vector3.UP*0.145,Vector3(length,0.045,0.09),rot)
+		terrace_collision(Vector3(rail_mid.x,0.75,side_z),Vector3(run,4.0,0.20),2)
+
+func build_light_terraces() -> void:
+	var width:=TERRACE_OUTER-TERRACE_INNER
+	var length:=TERRACE_FRONT-TERRACE_BACK
+	var zmid:=(TERRACE_FRONT+TERRACE_BACK)*0.5
+	var y:=TERRACE_Y
+	for side in [-1.0,1.0]:
+		var xmid: float=side*(TERRACE_INNER+TERRACE_OUTER)*0.5
+		# Solid floating foundations, layered cornices and actual tiled floors.
+		for tier in range(3):
+			var inset:=float(tier)*0.54
+			add_piece(light_terraces,Vector3(xmid,y-0.43-float(tier)*0.68,zmid),Vector3(width-inset,0.68,length-inset),IVORY,0.0)
+		for i in range(14):
+			for j in range(5):
+				var t:=IVORY.lerp(PALE,float((i*7+j*3)%5)*0.08)
+				var x: float=side*(TERRACE_INNER+(float(j)+0.5)*width/5.0)
+				var z:=TERRACE_FRONT-(float(i)+0.5)*length/14.0
+				add_piece(light_terraces,Vector3(x,y-0.045,z),Vector3(width/5.0-0.03,0.09,length/14.0-0.03),t,0.44 if j in [1,2,3] else 0.54,Basis.IDENTITY,10)
+		terrace_collision(Vector3(xmid,y-0.50,zmid),Vector3(width,1.0,length))
+		var inner: float=side*TERRACE_INNER
+		var outer: float=side*TERRACE_OUTER
+		terrace_rail(Vector3(outer,y,TERRACE_FRONT),Vector3(outer,y,TERRACE_BACK))
+		for z in [TERRACE_FRONT,TERRACE_BACK]:
+			terrace_rail(Vector3(inner,y,z),Vector3(outer,y,z))
+		for span in terrace_rail_spans(TERRACE_FRONT,TERRACE_BACK):
+			terrace_rail(Vector3(inner,y,span.x),Vector3(inner,y,span.y))
+		for i in range(TERRACE_OPENINGS.size()):
+			build_terrace_stairs(side,TERRACE_OPENINGS[i],4.0 if i==0 else 3.6)
+		# Small inlaid central medallion reserves the garden/observatory focus.
+		var focal:=Vector3(xmid,y+0.024,-60.0)
+		ring(light_terraces,focal,2.7,0.065,true)
+		ring(light_terraces,focal,2.42,0.035,true)
+		for j in range(8):
+			var a:=TAU*float(j)/8.0
+			gold(light_terraces,focal+Vector3(cos(a)*2.56,0,sin(a)*2.56),Vector3(0.16,0.025,0.16),Basis(Vector3.UP,a+PI*0.25))
+
 func build_upper() -> void:
+	night_rail_caps=Node3D.new()
+	night_rail_caps.name="NightPromenadeRails"
+	upper.add_child(night_rail_caps)
+	light_terraces=Node3D.new()
+	light_terraces.name="AscendedSideTerraces"
+	upper.add_child(light_terraces)
 	# Upper architecture has distinct, intact proportions, not duplicated ruins.
 	var flow_shader:=Shader.new()
 	flow_shader.code="""shader_type spatial;
@@ -1505,12 +1700,20 @@ void fragment() {
 		for side in [-1.0,1.0]:
 			var x: float=side*(9.5+float(i%3)*5.5)
 			var z:=-24.0-float(i)*10.0
-			temple(upper,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4,true,i)
+			var temple_parent:=upper
+			if i in [3,4,5]:
+				# Keep the old inverted skyline, but clear the accessible
+				# terraces of columns and masonry when the world awakens.
+				temple_parent=Node3D.new()
+				upper.add_child(temple_parent)
+				moving_temples.append(temple_parent)
+				moving_temple_offsets.append(side*(27.0+float(i-3)*1.5)-x)
+			temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4,true,i)
 			if i%2==0:
-				water_stream(upper,Vector3(x-side*3.5,-5.8,z+4.95),8.8,1.08,flow_mat)
+				water_stream(temple_parent,Vector3(x-side*3.5,-5.8,z+4.95),8.8,1.08,flow_mat)
 			# Floating terraced foundations support the gardens.
 			for k in range(3):
-				add_piece(upper,Vector3(x,-4.6-float(k)*1.4,z),Vector3(11.5-float(k)*2.4,1.35,10.4-float(k)*2.0),IVORY)
+				add_piece(temple_parent,Vector3(x,-4.6-float(k)*1.4,z),Vector3(11.5-float(k)*2.4,1.35,10.4-float(k)*2.0),IVORY)
 	for i in range(5):
 		var z:=-62.0-float(i)*7.3
 		for side in [-1.0,1.0]:
@@ -1532,6 +1735,7 @@ void fragment() {
 	# An arrival seal matching the lower one, but with a warm intact inlay.
 	ring(upper,Vector3(0,0.025,PLAZA_Z),2.7,0.075,true)
 	ring(upper,Vector3(0,0.025,PLAZA_Z),2.43,0.055,true)
+	build_light_terraces()
 
 # A single inward-facing panorama, not hundreds of star meshes or lights.
 # The same sky wraps underneath the bridge: no artificial sea horizon.
