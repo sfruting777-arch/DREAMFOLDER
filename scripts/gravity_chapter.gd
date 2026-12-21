@@ -1783,6 +1783,28 @@ func advance(delta: float) -> void:
 			stage=3 if flipped else 2
 			active=-1
 
+# Development-only direct arrival. Exercise the same state machine rather
+# than inventing a fake daylight scene: all puzzle/bridge/teleport state is real.
+func prepare_light_preview() -> bool:
+	if stage!=0 or active!=-1: return false
+	if not begin(to_global(Vector3(0,0.87,GAP_Z[0]+GAP_LENGTH[0]*0.5+2.0))): return false
+	advance(BLOCK_TIME+0.05)
+	var ring_pos:=to_global(Vector3(0,0.87,GAP_Z[1]+GAP_LENGTH[1]*0.5+2.0))
+	for i in range(PUZZLE_TARGETS.size()):
+		if not begin(ring_pos): return false
+		advance(RING_TIME+0.05)
+	if not awakening(): return false
+	advance(AWAKEN_TIME+0.05)
+	if not begin(to_global(Vector3(0,0.87,PLAZA_Z))): return false
+	advance(FLIP_TIME+0.05)
+	# The player arrives after the cinematic; no leftover activation cue.
+	charge_front=PLAZA_Z-5.0
+	wake_age=-1.0
+	wake_energy=0.0
+	wake_serial=0
+	update_wake(0.0)
+	return flipped and stage==3 and not is_busy()
+
 func checkpoint() -> Vector3:
 	if flipped: return to_global(Vector3(0,0.87,PLAZA_Z))
 	var z:=1.0 if stage==0 else (-18.0 if stage==1 else -35.0)

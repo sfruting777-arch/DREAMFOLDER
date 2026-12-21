@@ -13,6 +13,7 @@ func verify(ok: bool, label: String) -> bool:
 
 func run() -> void:
 	var game=load("res://scenes/bridge.tscn").instantiate()
+	game.start_in_light_preview=false
 	root.add_child(game)
 	await physics_frame
 	await physics_frame
@@ -158,6 +159,36 @@ func run() -> void:
 	music._process(0.01)
 	if not verify(music.chapter_mix==1.0 and music.volume_db<=-79.9 and (not music.playing or music.stream_paused),"entering Chapter II from Chapter I cuts the previous cue immediately"): return
 	game.queue_free()
+	await process_frame
+	await process_frame
+	# New default dev entry starts in the actual solved light world.
+	var preview=load("res://scenes/bridge.tscn").instantiate()
+	root.add_child(preview)
+	await physics_frame
+	await physics_frame
+	await process_frame
+	preview.set_physics_process(false)
+	var sunny=preview.gravity
+	if not verify(is_instance_valid(sunny) and sunny.flipped and sunny.stage==3 and sunny.engine_awake and sunny.puzzle_index==3 and sunny.puzzle_steps==sunny.PUZZLE_TARGETS and not sunny.is_busy(),"direct launch solves the real Chapter II state"): return
+	if not verify(sunny.can_act(preview.player.global_position) and sunny.upper_colliders[0].disabled==false and sunny.lower_colliders[0].disabled and sunny.block_colliders[0].disabled and sunny.block_colliders[1].disabled,"spawn stands on the functional daylight seal"): return
+	var preview_music=preview.get_node("BackgroundMusic")
+	preview_music._process(0.01)
+	if not verify(preview_music.light_player.playing and not preview_music.dark_player.playing and not preview_music.playing and not preview.scene_audio.abyss_air.playing and is_equal_approx(preview.scene_audio.foot.volume_db,base_db),"direct daylight launch uses only the correct music and steps"): return
+	var preview_seal: Vector3=sunny.to_global(Vector3(0,0.87,sunny.PLAZA_Z))
+	if not verify(sunny.begin(preview_seal),"preview seal teleports to the dark world"): return
+	sunny.advance(sunny.FLIP_TIME+0.05)
+	await process_frame
+	if not verify(not sunny.flipped and not sunny.block_colliders[0].disabled and not sunny.block_colliders[1].disabled and sunny.gap_barriers[0].disabled and sunny.gap_barriers[1].disabled,"dark world retains both solved bridges"): return
+	if not verify(sunny.begin(preview_seal),"preview seal also teleports back to daylight"): return
+	sunny.advance(sunny.FLIP_TIME+0.05)
+	await process_frame
+	if not verify(sunny.flipped and sunny.stage==3 and sunny.engine_awake,"preview round trip works"): return
+	preview.reset_current_chapter()
+	await process_frame
+	await physics_frame
+	await process_frame
+	if not verify(is_instance_valid(preview.gravity) and preview.gravity.flipped and preview.gravity.can_act(preview.player.global_position),"RESET restores the light preview"): return
+	preview.queue_free()
 	await process_frame
 	await process_frame
 	quit()

@@ -31,6 +31,8 @@ var exit_fade := 0.0
 var gravity: GRAVITY_CHAPTER
 var gravity_loading := false
 @export var start_in_gravity := true
+# Temporary artwork preview. Only the direct developer entry uses this.
+@export var start_in_light_preview := true
 var chapter_one_button: Button
 var original_world: WorldEnvironment
 var original_environment: Environment
@@ -107,7 +109,7 @@ func _ready() -> void:
 	fold_magic = FOLD_MAGIC.new()
 	add_child(fold_magic)
 	fold_magic.setup(hero.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D, magic_deck_materials)
-	if start_in_gravity: start_gravity_test.call_deferred()
+	if start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
 
 func material(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -700,17 +702,17 @@ func reset_player() -> void:
 	move_vector = Vector2.ZERO
 
 # Temporary development entry point; the complete Chapter I is still playable.
-func start_gravity_test() -> void:
+func start_gravity_test(light_preview: bool=false) -> void:
 	if is_instance_valid(gravity): return
 	finished=true
 	exit_fade=1.0
 	portal_fade.color.a=0.95
-	enter_gravity_chapter()
+	enter_gravity_chapter(light_preview)
 
 func reset_current_chapter() -> void:
 	var was_gravity:=is_instance_valid(gravity)
 	reset_level()
-	if was_gravity: start_gravity_test.call_deferred()
+	if was_gravity: start_gravity_test.call_deferred(start_in_light_preview)
 
 func reset_level() -> void:
 	if is_instance_valid(gravity):
@@ -1091,7 +1093,7 @@ func _process(delta: float) -> void:
 
 # Preserve the approved chapter and its music player. Only its visible
 # environment is suspended while the next chapter is active.
-func enter_gravity_chapter() -> void:
+func enter_gravity_chapter(light_preview: bool=false) -> void:
 	if not finished or is_instance_valid(gravity):
 		gravity_loading=false
 		return
@@ -1109,12 +1111,14 @@ func enter_gravity_chapter() -> void:
 	gravity=GRAVITY_CHAPTER.new()
 	gravity.position=Vector3(0,0,-380.0)
 	add_child(gravity)
+	if light_preview and not gravity.prepare_light_preview():
+		push_warning("Light preview could not reach the solved sanctuary.")
 	gate_cast=false
 	fold_magic.reset_spell()
 	chapter_spell_bounds=fold_magic.particles.custom_aabb
 	fold_magic.particles.custom_aabb=AABB(Vector3(-12,-3,-475),Vector3(24,39,102))
 	scene_audio.reset_audio()
-	scene_audio.set_dark_world(true)
+	scene_audio.set_dark_world(not gravity.flipped)
 	player.global_position=gravity.checkpoint()
 	player.velocity=Vector3.ZERO
 	yaw=0.0
@@ -1132,7 +1136,7 @@ func enter_gravity_chapter() -> void:
 	camera.fov=72.0
 	title_label.text="D R E A M F O L D E R   /   I I"
 	chapter_one_button.show()
-	hint.text="CHAPTER II  ·  GRAVITY"
+	hint.text=gravity.hint_text(player.global_position)
 	gravity_loading=false
 
 func leave_gravity_chapter() -> void:
