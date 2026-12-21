@@ -19,7 +19,7 @@ var step_index := 0
 func _ready() -> void:
 	foot = AudioStreamPlayer.new()
 	foot.name = "StoneFootsteps"
-	foot.volume_db = -30.5
+	foot.volume_db = -30.5 + linear_to_db(0.8) # 20% quieter amplitude
 	add_child(foot)
 	magic = AudioStreamPlayer.new()
 	magic.name = "BridgeSpell"
