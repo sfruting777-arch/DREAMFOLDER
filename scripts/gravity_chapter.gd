@@ -19,7 +19,13 @@ const FLIP_TIME := 8.0
 const BLOCK_TIME := 3.6
 const RING_TIME := 0.92
 const AWAKEN_TIME := 9.0
-const PUZZLE_Z := -28.1
+const PUZZLE_Z := -43.0
+const PUZZLE_CENTER := Vector3(0,4.9,PUZZLE_Z)
+const PUZZLE_SCALE := 1.24
+const ENGINE_CENTER := Vector3(0,8.6,-60.0)
+const ENGINE_DEPARTURE := Vector3(1.5,11.2,-78.0)
+const ENGINE_HORIZON := Vector3(8.0,19.0,-158.0)
+const ENGINE_DEPART_TIME := 13.0
 const PUZZLE_TARGETS: Array[int]=[1,3,2]
 const PUZZLE_NAMES: Array[String]=["Outer","Middle","Inner"]
 const WORLD_HEIGHT := 32.0
@@ -33,6 +39,7 @@ var sun: DirectionalLight3D
 var stone_mat: ShaderMaterial
 var cyan_mat: StandardMaterial3D
 var ruin_mat: ShaderMaterial
+var distant_relic_mat: ShaderMaterial
 var upper_distant_batches: Array[MultiMeshInstance3D]=[]
 var upper_distant_mode:=false
 var shared_rock: ArrayMesh
@@ -66,6 +73,7 @@ var engine_gimbals: Array[Node3D]=[]
 var engine_light: OmniLight3D
 var engine_core_mat: StandardMaterial3D
 var engine_awake:=false
+var engine_departed:=0.0
 var elapsed := 0.0
 var stage := 0
 var active := -1
@@ -131,6 +139,23 @@ void fragment() {
 }"""
 	ruin_mat.set_shader_parameter("mineral_map",mineral_map)
 	shared_rock=broken_rock_mesh()
+	# The remote mechanism needs silhouettes and glyphs, not close-up stone
+	# shading, texture samples, dynamic lights or a shadow-map redraw.
+	distant_relic_mat=ShaderMaterial.new()
+	distant_relic_mat.shader=Shader.new()
+	distant_relic_mat.shader.code="""shader_type spatial;
+render_mode unshaded, cull_back, shadows_disabled;
+varying vec4 tint;
+varying float inlay;
+void vertex() {
+	tint=COLOR;
+	inlay=INSTANCE_CUSTOM.r;
+}
+void fragment() {
+	float shade=0.48+0.22*abs(NORMAL.z)+0.12*max(NORMAL.y,0.0);
+	ALBEDO=tint.rgb*shade;
+	if(inlay>0.75) ALBEDO=tint.rgb*0.85;
+}"""
 	ember_mat=StandardMaterial3D.new()
 	ember_mat.albedo_color=Color("#ad8959")
 	ember_mat.roughness=0.85
@@ -250,6 +275,9 @@ func flush_batches() -> void:
 		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind==3 or kind==5 or kind==6 else stone_mat)))
 		if kind==1 or kind==4 or kind==6 or floating.has(data[0]):
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if (data[0]==puzzle or puzzle.is_ancestor_of(data[0]) or data[0]==engine_root or engine_root.is_ancestor_of(data[0])):
+			mesh.material_override=distant_relic_mat
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if kind==0 and (data[0]==upper or upper.is_ancestor_of(data[0])):
 			upper_distant_batches.append(mesh)
 		data[0].add_child(mesh)
@@ -308,6 +336,30 @@ func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
 			add_piece(parent,pos,Vector3(0.28,0.15,0.13)*scale_factor,DARK_EDGE,0.30,rot)
 			gold(parent,pos+Vector3(0,0,0.08)*scale_factor,Vector3(0.25,0.042,0.045)*scale_factor,rot)
 		gold(parent,Vector3(-0.09,0.1,z/scale_factor+0.17)*scale_factor,Vector3(0.24,0.24,0.08)*scale_factor,Basis(Vector3.BACK,PI*0.25))
+
+func carved_rubble(p: Vector3,size: Vector3,side: float,variant: int,tilt: float) -> void:
+	# A fragment of a wall panel or a stepped cornice rather than a random
+	# boulder. The carved face looks toward the path. All pieces are batched.
+	var basis:=Basis.from_euler(Vector3(0.22, -side*PI*0.5,tilt))
+	var w:=size.x
+	var h:=size.y
+	var d:=size.z
+	if variant%2==0:
+		add_piece(lower,p,size,DARK,0.30,basis)
+		add_piece(lower,p+basis*Vector3(0,0,d*0.51),Vector3(w*0.78,h*0.76,0.12),DARK_BLACK,0.30,basis)
+		for edge in [-1.0,1.0]:
+			add_piece(lower,p+basis*Vector3(0,edge*h*0.34,d*0.56),Vector3(w*0.83,0.13,0.14),DARK_EDGE,0.30,basis)
+		var mark_size:=minf(w,h)*0.24
+		gold(lower,p+basis*Vector3(0,0,d*0.62),Vector3(mark_size,mark_size,0.045),basis*Basis(Vector3.BACK,PI*0.25))
+		# The break is a coarse, irregular wedge on one edge.
+		add_piece(lower,p+basis*Vector3(w*0.48,-h*0.13,-d*0.04),Vector3(w*0.28,h*0.61,d*0.85),DARK_EDGE,0.33,basis,5)
+	else:
+		add_piece(lower,p,Vector3(w,h*0.72,d),DARK,0.30,basis)
+		for j in range(3):
+			var f:=1.0+float(j)*0.12
+			add_piece(lower,p+basis*Vector3(0,h*(0.32+float(j)*0.09),0),Vector3(w*f,h*0.10,d*f),DARK_EDGE,0.30,basis)
+		for j in range(3):
+			add_piece(lower,p+basis*Vector3(w*(float(j)-1.0)*0.27,0,d*0.50),Vector3(w*0.08,h*0.58,0.08),DARK_EDGE,0.30,basis)
 
 func dark_rune(parent: Node3D,center: Vector3,r: float,flat: bool) -> void:
 	# Stone tablets and interrupted bronze inlays, not a luminous tube.
@@ -479,7 +531,13 @@ func build_lower() -> void:
 				add_piece(lower,p+Vector3(side*1.2,11.2,0),Vector3(5.2,0.82,5.0),DARK_EDGE)
 				debris(lower,Vector3(side*5.1,10.5,z),Vector3(5.7,1.25,5.5),Vector3(0.045*side,0.04,0.08),DARK_BLACK)
 			for j in range(3):
-				debris(lower,Vector3(side*rng.randf_range(3.15,5.3),rng.randf_range(-1.2,1.2),z+rng.randf_range(-2.5,2.5)),Vector3(rng.randf_range(0.55,1.45),rng.randf_range(0.6,1.7),rng.randf_range(0.5,1.4)),Vector3(rng.randf_range(-0.8,0.8),rng.randf_range(-PI,PI),rng.randf_range(-0.8,0.8)))
+				var pos:=Vector3(side*rng.randf_range(3.45,5.3),rng.randf_range(-1.2,1.2),z+rng.randf_range(-2.5,2.5))
+				var size:=Vector3(rng.randf_range(0.55,1.45),rng.randf_range(0.6,1.7),rng.randf_range(0.5,1.4))
+				var rotation:=Vector3(rng.randf_range(-0.8,0.8),rng.randf_range(-PI,PI),rng.randf_range(-0.8,0.8))
+				if j<2:
+					carved_rubble(pos,size,side,j+i,rotation.z)
+				else:
+					debris(lower,pos,size*0.66,rotation)
 			if i%2==0 and side==(-1.0 if i%4==0 else 1.0):
 				illuminate(lower,Vector3(side*3.8,3.0,z),Color("#baa07b"),0.75,6.5)
 	for i in range(2):
@@ -554,6 +612,7 @@ func puzzle_marker(parent: Node3D,p: Vector3,size: Vector3,color: Color,energy: 
 	cube.size=size
 	var mesh:=MeshInstance3D.new()
 	mesh.mesh=cube
+	mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mesh.material_override=mat
 	parent.add_child(mesh)
 	mesh.position=p
@@ -565,14 +624,15 @@ func build_gravity_puzzle() -> void:
 	# amber socket. Outer, middle and inner are engaged one at a time.
 	puzzle=Node3D.new()
 	lower.add_child(puzzle)
-	puzzle.position=Vector3(0,3.05,PUZZLE_Z)
+	puzzle.position=PUZZLE_CENTER
+	puzzle.scale=Vector3.ONE*PUZZLE_SCALE
 	for i in range(3):
 		var r:=2.12-float(i)*0.65
 		var wheel:=Node3D.new()
 		puzzle.add_child(wheel)
 		wheel.position.z=-float(i)*0.12
 		puzzle_rings.append(wheel)
-		var n:=maxi(14,int(TAU*r/0.38))
+		var n:=maxi(12,int(TAU*r/0.55))
 		for j in range(n):
 			var a:=TAU*(float(j)+0.5)/float(n)
 			var pos:=Vector3(cos(a)*r,sin(a)*r,0)
@@ -580,7 +640,7 @@ func build_gravity_puzzle() -> void:
 			if j%3==0:
 				gold(wheel,pos+Vector3(0,0,0.21),Vector3(0.11,0.09,0.035),Basis(Vector3.BACK,a-PI*0.5))
 		# Rotating pearl-gold diamond, fixed hollow gold socket at target.
-		var marker:=puzzle_marker(wheel,Vector3(0,r,0.26),Vector3(0.22,0.22,0.12),Color("#cfa86c"),0.85 if i==0 else 0.08)
+		var marker:=puzzle_marker(wheel,Vector3(0,r,0.26),Vector3(0.29,0.29,0.12),Color("#d4b174"),0.85 if i==0 else 0.08)
 		puzzle_markers.append(marker)
 		var a:=PI*0.5+float(PUZZLE_TARGETS[i])*PI*0.5
 		var socket:=Vector3(cos(a)*r,sin(a)*r,0.40-float(i)*0.12)
@@ -588,14 +648,14 @@ func build_gravity_puzzle() -> void:
 		# Four separate bars make an empty socket, leaving the moving gem visible.
 		for j in range(4):
 			var angle:=PI*0.25+float(j)*PI*0.5
-			var at:=socket+Vector3(cos(angle),sin(angle),0)*0.22
-			gold(puzzle,at,Vector3(0.34,0.065,0.08),Basis(Vector3.BACK,angle+PI*0.5))
-		puzzle_marker(puzzle,socket+radial*0.28,Vector3(0.10,0.10,0.08),Color("#c59254"),0.58)
+			var at:=socket+Vector3(cos(angle),sin(angle),0)*0.28
+			gold(puzzle,at,Vector3(0.42,0.075,0.08),Basis(Vector3.BACK,angle+PI*0.5))
+		puzzle_marker(puzzle,socket+radial*0.36,Vector3(0.10,0.10,0.08),Color("#c59254"),0.58)
 	# The greater engine lies below the city beyond the next gap, with its
 	# individual stone segments displaced. Its finished ring never blocks the walk.
 	engine_root=Node3D.new()
 	lower.add_child(engine_root)
-	engine_root.position=Vector3(0,-8.5,-40.0)
+	engine_root.position=Vector3(ENGINE_CENTER.x,-8.5,ENGINE_CENTER.z)
 	engine_root.hide()
 	for i in range(16):
 		var a:=TAU*(float(i)+0.5)/16.0
@@ -622,10 +682,10 @@ func build_gravity_puzzle() -> void:
 		engine_gimbals.append(g)
 		g.rotation=Vector3(0.25+float(i)*0.8,float(i)*0.6,0)
 		var radius:=2.9-float(i)*0.80
-		for j in range(28):
-			var a:=TAU*(float(j)+0.5)/28.0
+		for j in range(20):
+			var a:=TAU*(float(j)+0.5)/20.0
 			var pos:=Vector3(cos(a)*radius,sin(a)*radius,0)
-			add_piece(g,pos,Vector3(TAU*radius/28.0*0.98,0.30,0.46),DARK_EDGE,0.30,Basis(Vector3.BACK,a-PI*0.5))
+			add_piece(g,pos,Vector3(TAU*radius/20.0*0.98,0.30,0.46),DARK_EDGE,0.30,Basis(Vector3.BACK,a-PI*0.5))
 			if j%2==0:
 				gold(g,pos+Vector3(0,0,0.26),Vector3(0.25,0.09,0.06),Basis(Vector3.BACK,a-PI*0.5))
 	var core:=MeshInstance3D.new()
@@ -635,6 +695,7 @@ func build_gravity_puzzle() -> void:
 	stone.radial_segments=12
 	stone.rings=6
 	core.mesh=stone
+	core.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	engine_core_mat=StandardMaterial3D.new()
 	engine_core_mat.albedo_color=Color("#5f4d39")
 	engine_core_mat.roughness=0.6
@@ -647,7 +708,7 @@ func build_gravity_puzzle() -> void:
 	engine_root.add_child(engine_light)
 	engine_light.light_color=Color("#f2bb70")
 	engine_light.light_energy=0.0
-	engine_light.omni_range=18.0
+	engine_light.omni_range=8.0
 
 func puzzle_available() -> bool:
 	return stage==1 and puzzle_index<3
@@ -670,7 +731,9 @@ func animate_awakening() -> void:
 	# At the climax the core lights, the gimbals begin orbiting and the bridge seats.
 	engine_root.show()
 	var rise:=smoothstep(0.65,5.0,age)
-	engine_root.position.y=lerpf(-8.5,8.0,rise)
+	var retreat:=smoothstep(6.55,AWAKEN_TIME,age)
+	engine_root.position=Vector3(ENGINE_CENTER.x,lerpf(-8.5,ENGINE_CENTER.y,rise),ENGINE_CENTER.z).lerp(ENGINE_DEPARTURE,retreat)
+	engine_root.rotation.y=0.38*retreat
 	for i in range(engine_parts.size()):
 		var delay:=float(i%4)*0.22
 		var t:=smoothstep(2.0+delay,5.45+delay,age)
@@ -679,8 +742,12 @@ func animate_awakening() -> void:
 		engine_parts[i].rotation=engine_angles[i].lerp(Vector3(0,0,a-PI*0.5),t)
 	var light_up:=smoothstep(5.0,6.5,age)
 	engine_core_mat.emission_energy_multiplier=light_up*1.8
-	engine_light.light_energy=light_up*3.1
-	puzzle.position.y=lerpf(3.05,9.0,smoothstep(0.0,3.0,age))
+	engine_light.light_energy=light_up*1.4*(1.0-retreat*0.65)
+	# The small control seal folds into the distant heart during assembly.
+	var join:=smoothstep(0.0,5.5,age)
+	puzzle.position=PUZZLE_CENTER.lerp(ENGINE_CENTER,join)
+	puzzle.scale=Vector3.ONE*lerpf(PUZZLE_SCALE,0.035,smoothstep(2.6,5.55,age))
+	if age>=5.55: puzzle.hide()
 	for i in range(engine_gimbals.size()):
 		var speed:=maxf(0.0,age-4.5)*0.16
 		engine_gimbals[i].rotation=Vector3(0.25+float(i)*0.8+speed,float(i)*0.6-speed*0.8,speed*0.45)
@@ -788,7 +855,7 @@ func can_act(world_pos: Vector3) -> bool:
 	return Vector2(p.x,p.z-PLAZA_Z).length()<=2.8 and absf(p.y-0.87)<0.8
 
 func action_anchor() -> Vector3:
-	if stage==1: return puzzle.to_global(Vector3(0,0,0.4))
+	if stage==1: return to_global(Vector3(0,2.2,-27.0))
 	if stage==0: return to_global(Vector3(0,1.7,GAP_Z[0]+GAP_LENGTH[0]*0.5-0.2))
 	return to_global(Vector3(0,2.5,PLAZA_Z-2.6))
 
@@ -838,16 +905,24 @@ func advance(delta: float) -> void:
 			var side:=-1.0 if i==0 else 1.0
 			blocks[i].position=Vector3(side*4.25,3.1+0.20*sin(elapsed*0.9+i),GAP_Z[i])
 			blocks[i].rotation=Vector3(0.25,side*0.22,side*0.19+0.025*sin(elapsed*0.63+i))
-	if engine_awake:
+	if engine_awake and engine_departed<ENGINE_DEPART_TIME:
+		engine_departed=minf(engine_departed+delta,ENGINE_DEPART_TIME)
+		var distance_mix:=smoothstep(0.0,ENGINE_DEPART_TIME,engine_departed)
+		engine_root.position=ENGINE_DEPARTURE.lerp(ENGINE_HORIZON,distance_mix)
+		engine_root.rotation.y=0.38+engine_departed*0.14
+		engine_root.rotation.z=0.10*sin(engine_departed*0.33)
+		engine_core_mat.emission_energy_multiplier=(1.55+0.22*sin(elapsed*1.2))*(1.0-distance_mix*0.78)
+		engine_light.light_energy=0.45*(1.0-distance_mix)
+		if engine_departed>=ENGINE_DEPART_TIME:
+			engine_root.hide()
 		for i in range(engine_gimbals.size()):
 			engine_gimbals[i].rotation+=Vector3(0.16,-0.128,0.072)*delta
-		engine_core_mat.emission_energy_multiplier=1.55+0.22*sin(elapsed*1.2)
-		engine_light.light_energy=2.8+0.22*sin(elapsed*1.2)
 	if active<0: return
 	age+=delta
 	if active==3:
 		var wheel:=puzzle_rings[puzzle_index]
 		wheel.rotation.z=lerpf(ring_start,ring_start+PI*0.5,smoothstep(0.04,RING_TIME,age))
+		puzzle_markers[puzzle_index].emission_energy_multiplier=0.85+0.70*sin(PI*clampf(age/RING_TIME,0.0,1.0))
 		if age>=RING_TIME:
 			puzzle_steps[puzzle_index]=(puzzle_steps[puzzle_index]+1)%4
 			wheel.rotation.z=float(puzzle_steps[puzzle_index])*PI*0.5
