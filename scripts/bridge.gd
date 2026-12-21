@@ -16,6 +16,7 @@ const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
 const FOLD_MAGIC = preload("res://scripts/fold_magic.gd")
 const RUNE_STEP = preload("res://scripts/rune_step.gd")
 const TIME_GATE = preload("res://scripts/time_gate.gd")
+const GRAVITY_CHAPTER = preload("res://scripts/gravity_chapter.gd")
 const ANCIENT_CITY = preload("res://scripts/ancient_city.gd")
 const SCENE_AUDIO = preload("res://scripts/scene_audio.gd")
 var scene_audio: Node
@@ -27,6 +28,14 @@ var gate_cast := false
 var gate_camera_blend := 0.0
 var portal_fade: ColorRect
 var exit_fade := 0.0
+var gravity: GRAVITY_CHAPTER
+var gravity_loading := false
+var original_world: WorldEnvironment
+var original_environment: Environment
+var chapter_hidden: Array[Node3D] = []
+var chapter_process_modes: Array[int] = []
+var chapter_spell_bounds := AABB()
+
 
 var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
@@ -688,6 +697,9 @@ func reset_player() -> void:
 	move_vector = Vector2.ZERO
 
 func reset_level() -> void:
+	if is_instance_valid(gravity):
+		leave_gravity_chapter()
+	gravity_loading=false
 	gate_cast = false
 	gate_camera_blend = 0.0
 	exit_fade = 0.0
@@ -712,6 +724,17 @@ func can_open_gate() -> bool:
 	return bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z < -72.0 and player.position.z > -80.0 and absf(player.position.x)<3.5
 
 func request_action() -> void:
+	if is_instance_valid(gravity):
+		if gravity.begin(player.global_position):
+			player.velocity=Vector3.ZERO
+			var target:=gravity.action_anchor()-player.global_position
+			hero_facing=atan2(target.x,target.z)
+			hero_state=""
+			play_hero(CAST_CLIP,1.0)
+			fold_magic.begin_spell(gravity.action_anchor(),false)
+			if gravity.cinematic(): scene_audio.play_gate()
+			else: scene_audio.play_spell()
+		return
 	if can_open_gate():
 		gate_cast = true
 		player.velocity.x = 0.0
@@ -918,7 +941,7 @@ func _notification(what: int) -> void:
 func update_fold_seal(available: bool) -> void:
 	# Project a fixed world-space point above the open gap. The seal faces the
 	# camera and is tappable only while its anchor is in view.
-	var anchor := Vector3(0.0,3.0,-80.4) if can_open_gate() else Vector3(0.0,1.65,-36.0)
+	var anchor := gravity.action_anchor() if is_instance_valid(gravity) else (Vector3(0.0,3.0,-80.4) if can_open_gate() else Vector3(0.0,1.65,-36.0))
 	var in_view := available and not camera.is_position_behind(anchor)
 	if in_view:
 		var center := camera.unproject_position(anchor)
@@ -932,6 +955,8 @@ func update_fold_seal(available: bool) -> void:
 	fold_label.set_available(in_view)
 
 func fold_hit(pos: Vector2) -> bool:
+	if is_instance_valid(gravity):
+		return is_instance_valid(fold_label) and fold_label.available and gravity.can_act(player.global_position) and fold_label.get_global_rect().has_point(pos)
 	return is_instance_valid(fold_label) and fold_label.available and ((can_fold() and not opened and not finished) or can_open_gate()) and fold_label.get_global_rect().has_point(pos)
 
 func _input(event: InputEvent) -> void:
@@ -993,6 +1018,7 @@ func _input(event: InputEvent) -> void:
 			look(event.relative,0.0035)
 
 func look(relative: Vector2, sensitivity: float) -> void:
+	if is_instance_valid(gravity) and gravity.cinematic(): return
 	yaw -= relative.x*sensitivity
 	pitch=clampf(pitch-relative.y*sensitivity,-1.22,1.15)
 
@@ -1002,6 +1028,11 @@ func update_camera_debug() -> void:
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
 
 func _process(delta: float) -> void:
+	if is_instance_valid(gravity):
+		fold_magic.update_spell(delta,minf(gravity.age,FOLD_DURATION),not gravity.is_busy() or gravity.age>FOLD_DURATION)
+		exit_fade=maxf(0.0,exit_fade-delta*0.9)
+		portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)*0.95
+		return
 	if is_instance_valid(fold_magic):
 		if gate_cast:
 			fold_magic.update_spell(delta,minf(time_gate.age,FOLD_DURATION),time_gate.opened)
@@ -1012,8 +1043,136 @@ func _process(delta: float) -> void:
 	if finished and is_instance_valid(portal_fade):
 		exit_fade = minf(1.0,exit_fade+delta*0.8)
 		portal_fade.color.a = smoothstep(0.0,1.0,exit_fade)*0.95
+		if exit_fade>=1.0 and not gravity_loading:
+			gravity_loading=true
+			enter_gravity_chapter.call_deferred()
+
+# Preserve the approved chapter and its music player. Only its visible
+# environment is suspended while the next chapter is active.
+func enter_gravity_chapter() -> void:
+	if not finished or is_instance_valid(gravity):
+		gravity_loading=false
+		return
+	for child in get_children():
+		if child is WorldEnvironment:
+			original_world=child
+			original_environment=child.environment
+			child.environment=null
+		elif child is Node3D and child!=player and child!=fold_magic and child.visible:
+			chapter_hidden.append(child)
+			chapter_process_modes.append(child.process_mode)
+			child.hide()
+			child.process_mode=Node.PROCESS_MODE_DISABLED
+	time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	gravity=GRAVITY_CHAPTER.new()
+	gravity.position=Vector3(0,0,-380.0)
+	add_child(gravity)
+	gate_cast=false
+	fold_magic.reset_spell()
+	chapter_spell_bounds=fold_magic.particles.custom_aabb
+	fold_magic.particles.custom_aabb=AABB(Vector3(-12,-3,-475),Vector3(24,39,102))
+	scene_audio.reset_audio()
+	player.global_position=gravity.checkpoint()
+	player.velocity=Vector3.ZERO
+	yaw=0.0
+	pitch=-0.13
+	player.rotation.y=yaw
+	hero_facing=PI
+	hero.rotation.y=PI
+	hero_state=""
+	play_hero(IDLE_CLIP,1.0)
+	clear_touch_state()
+	gate_camera_blend=0.0
+	camera_pivot.position=Vector3(0,0.43,0)
+	camera_pivot.rotation=Vector3(pitch,0,0)
+	camera.position.z=CAMERA_DISTANCE
+	camera.fov=72.0
+	title_label.text="D R E A M F O L D E R   /   I I"
+	hint.text="CHAPTER II  ·  GRAVITY"
+	gravity_loading=false
+
+func leave_gravity_chapter() -> void:
+	for child in gravity.get_children():
+		if child is WorldEnvironment: child.environment=null
+	gravity.hide()
+	gravity.queue_free()
+	gravity=null
+	for i in range(chapter_hidden.size()):
+		var child:=chapter_hidden[i]
+		if is_instance_valid(child):
+			child.show()
+			child.process_mode=chapter_process_modes[i]
+	chapter_hidden.clear()
+	chapter_process_modes.clear()
+	if is_instance_valid(original_world): original_world.environment=original_environment
+	fold_magic.particles.custom_aabb=chapter_spell_bounds
+	title_label.text="D R E A M F O L D E R   /   I"
+
+func update_gravity_camera(delta: float) -> void:
+	var blend:=gravity.cinematic_blend()
+	var view_size:=get_viewport().get_visible_rect().size
+	var aspect:=view_size.x/maxf(1.0,view_size.y)
+	var wide_distance:=lerpf(24.0,17.5,smoothstep(0.5,1.7,aspect))
+	camera_pivot.position=Vector3(0,lerpf(0.43,2.65,blend),0)
+	camera_pivot.rotation=Vector3(lerpf(pitch,0.025,blend),lerp_angle(0.0,-yaw,blend),0)
+	camera.fov=lerpf(72.0,83.0,blend)
+	var desired:=lerpf(CAMERA_DISTANCE,wide_distance,blend)
+	if blend<0.001:
+		var start:=camera_pivot.global_position
+		var end:=camera_pivot.to_global(Vector3(0,0,desired))
+		var ray:=PhysicsRayQueryParameters3D.create(start,end,1,[player.get_rid()])
+		var hit:=get_world_3d().direct_space_state.intersect_ray(ray)
+		if not hit.is_empty(): desired=maxf(0.25,start.distance_to(hit.position)-0.18)
+	if blend>0.0 or desired<camera.position.z: camera.position.z=desired
+	else: camera.position.z=lerpf(camera.position.z,desired,minf(delta*10.0,1.0))
+
+func gravity_step(delta: float) -> void:
+	var was_cinematic:=gravity.cinematic()
+	gravity.advance(delta)
+	player.rotation.y=yaw
+	if was_cinematic:
+		player.global_position=gravity.player_cinematic_position()
+		player.velocity=Vector3.ZERO
+		if gravity.age>hero_animation.get_animation(CAST_CLIP).length:
+			play_hero(IDLE_CLIP,1.0)
+		hero.rotation.y=hero_facing-yaw
+		scene_audio.update_steps(false,0.0)
+	else:
+		var axis:=move_vector
+		if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): axis.y-=1
+		if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): axis.y+=1
+		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): axis.x-=1
+		if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): axis.x+=1
+		var direction:=player.transform.basis*Vector3(axis.x,0,axis.y).limit_length(1.0)
+		if gravity.is_busy(): direction=Vector3.ZERO
+		player.velocity.x=move_toward(player.velocity.x,direction.x*WALK_SPEED,16.0*delta)
+		player.velocity.z=move_toward(player.velocity.z,direction.z*WALK_SPEED,16.0*delta)
+		if not player.is_on_floor(): player.velocity.y-=18.0*delta
+		else: player.velocity.y=-0.1
+		player.move_and_slide()
+		if gravity.is_busy():
+			if gravity.age>hero_animation.get_animation(CAST_CLIP).length: play_hero(IDLE_CLIP,1.0)
+			hero.rotation.y=hero_facing-yaw
+		else: update_hero(direction,delta)
+		var real_velocity:=player.get_real_velocity()
+		var walking:=hero_state==WALK_CLIP and player.is_on_floor() and Vector2(real_velocity.x,real_velocity.z).length()>0.12 and not gravity.is_busy()
+		scene_audio.update_steps(walking,hero_animation.current_animation_position)
+	if player.position.y< -18.0:
+		player.global_position=gravity.checkpoint()
+		player.velocity=Vector3.ZERO
+		clear_touch_state()
+	update_gravity_camera(delta)
+	update_fold_seal(gravity.can_act(player.global_position))
+	hint.text=gravity.hint_text(player.global_position)
+	debug_timer+=delta
+	if debug_timer>=0.2:
+		debug_timer=0.0
+		update_camera_debug()
 
 func _physics_process(delta: float) -> void:
+	if is_instance_valid(gravity):
+		gravity_step(delta)
+		return
 	elapsed += delta
 	if is_instance_valid(cloud_bank):
 		cloud_bank.position.x = sin(elapsed * 0.018) * 3.5
