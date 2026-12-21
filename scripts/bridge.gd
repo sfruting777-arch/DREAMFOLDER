@@ -244,6 +244,11 @@ func build_bridge() -> void:
 	# Deck surface at y = 0. Eight metre gap from z=-32 to z=-40.
 	deck(4.0,-32.0)
 	deck(-40.0,-86.0)
+	# Cap the rear edge between the two existing side copings. Rotate the
+	# same rim mesh/material so its gold inset follows the transverse edge.
+	var rear_rim := box(self,Vector3(0,0.12,3.83),Vector3(0.34,0.24,8.32),bridge_material(0.0,false,true),true)
+	rear_rim.name = "StartStoneRim"
+	rear_rim.rotation.y = PI*0.5
 	build_safety_rails()
 	hinge = AnimatableBody3D.new()
 	hinge.name = "FoldableBridge"
@@ -285,7 +290,7 @@ func build_safety_rails() -> void:
 	# The deck spans x +/-4.5, z +4 to -86. Include the movable span.
 	for side in [-1, 1]:
 		safety_rail("BridgeSideRail", Vector3(side*4.65,1.0,-41.0), Vector3(0.3,4.0,90.6))
-	safety_rail("StartRail", Vector3(0,1.0,4.15), Vector3(9.6,4.0,0.3))
+	safety_rail("StartRail", Vector3(0,1.0,3.83), Vector3(9.6,4.0,0.34))
 	safety_rail("EndRail", Vector3(0,1.0,-86.15), Vector3(9.6,4.0,0.3))
 	# Both lips of the gap stay protected until the slab is fully settled.
 	gap_rails.append(safety_rail("NearGapRail", Vector3(0,1.0,-32.15), Vector3(9.6,4.0,0.3)))
