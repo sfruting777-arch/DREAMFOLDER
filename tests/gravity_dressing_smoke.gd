@@ -207,9 +207,14 @@ func run() -> void:
 	if not verify(is_instance_valid(library) and library.is_visible_in_tree() and library.arch_count==4 and library.shelf_count==2 and library.shelf_book_count>40 and library.shelf_book_count<66,"right terrace keeps only two open-backed end bookcases"): return
 	if not verify(library.page_roots.size()==2 and library.has_node("StoneChronicle/ChapterOneRelief") and library.has_node("StoneChronicle/ChapterTwoRelief"),"stone chronicle visibly represents both chapters on separate pages"): return
 	if not verify(library.floating_books.size()==4 and library.mechanisms.size()==2 and library.folding_frames.size()==3,"sanctuary has four floating folios, a gyroscope and a three-frame fold engine"): return
-	if not verify(library.monument_count==2 and library.folio_wings.size()==4 and library.drifting_volumes.size()==2,"two central ancient monuments and two animated shelf volumes replace the crowded bookcases"): return
-	if not verify(library.turning_leaves.size()==4 and library.halo_nodes.size()==2 and library.chronicle_gems.size()==7 and library.rune_materials.size()==7,"archive has separate turning manuscript leaves, two levitation seals and animated Chronicle runes"): return
+	if not verify(library.monument_count==2 and library.folio_wings.size()==4 and not library.rounded_spines.is_empty(),"two central monuments and rounded inset shelf spines keep the panorama open"): return
+	if not verify(library.turning_leaves.size()==4 and library.halo_nodes.size()==2 and library.chronicle_art.size()==2 and library.rune_materials.size()==7,"archive has separate turning manuscript leaves, two levitation seals and two illustrated Chronicle plates"): return
 	if not verify(library.glyph_motes.multimesh.instance_count==18,"archive levitation particles use one shared multimesh"): return
+	if not verify(library.chronicle_art[0].material_override.albedo_texture!=null and library.chronicle_art[1].material_override.albedo_texture!=null,"both illustrated world textures load"): return
+	if not verify(not library.has_node("LivingShelfVolume0") and not library.has_node("LivingShelfVolume3"),"no protruding floating shelf volumes"): return
+	var before_breath: float=library.folio_gold.emission_energy_multiplier
+	library.advance(0.016)
+	if not verify(absf(library.folio_gold.emission_energy_multiplier-before_breath)<0.04,"folio gilding fades smoothly frame to frame without flashing"): return
 	var old_phase: float=library.rune_materials[0].get_shader_parameter("time_phase")
 	var old_wing: float=library.folio_wings[1][0].rotation.z
 	var old_book_pos: Vector3=library.floating_books[0].position

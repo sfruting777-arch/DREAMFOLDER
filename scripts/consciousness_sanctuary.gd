@@ -21,12 +21,12 @@ var monument_count:=0
 var shelf_positions: Array[Vector3]=[]
 var monument_positions: Array[Vector3]=[]
 var folio_wings: Array[Array]=[]
-var drifting_volumes: Array[Node3D]=[]
-var volume_homes: Array[Vector3]=[]
+var rounded_spines: Dictionary={}
+var folio_gold: StandardMaterial3D
+var chronicle_art: Array[MeshInstance3D]=[]
 var turning_leaves: Array[Node3D]=[]
 var rune_materials: Array[ShaderMaterial]=[]
 var halo_nodes: Array[Node3D]=[]
-var chronicle_gems: Array[Node3D]=[]
 var glyph_motes: MultiMeshInstance3D
 var mote_centers: Array[Vector3]=[]
 
@@ -61,6 +61,30 @@ func build_materials() -> void:
 	materials["cover_dark"]=mat(Color("#233e43"),0.65)
 	materials["rune_gold"]=mat(Color("#ffcb65"),0.4,0.1,2.3)
 	materials["rune_blue"]=mat(Color("#73e7f5"),0.4,0.1,1.7)
+	folio_gold=mat(Color("#e0ad51"),0.36,0.22,0.12)
+	folio_gold.emission=Color("#ffbf54")
+	materials["folio_gold"]=folio_gold
+	for key: String in ["wine","green","blue","ink"]:
+		var leather:=ShaderMaterial.new()
+		leather.shader=Shader.new()
+		leather.shader.code="""shader_type spatial;
+uniform vec3 leather_color: source_color;
+void fragment(){
+	vec2 q=UV*vec2(136.,190.);
+	float grain=fract(sin(dot(floor(q),vec2(79.1,29.7)))*43758.5453);
+	float fine=sin(q.x*5.4)*sin(q.y*4.7);
+	ALBEDO=leather_color*(.80+.14*grain+.06*fine);
+	ROUGHNESS=.86;
+	SPECULAR=.22;
+}"""
+		leather.set_shader_parameter("leather_color",(materials[key] as StandardMaterial3D).albedo_color)
+		materials["leather_"+key]=leather
+	for i in range(2):
+		var art:=StandardMaterial3D.new()
+		art.albedo_texture=load("res://assets/archive/bridge_memory.jpg" if i==0 else "res://assets/archive/inverted_memory.jpg")
+		art.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		art.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		materials["chronicle_art_"+str(i)]=art
 
 func page_material() -> ShaderMaterial:
 	var m:=ShaderMaterial.new()
@@ -140,8 +164,8 @@ func piece(parts: Dictionary,key: String,p: Vector3,size: Vector3,basis:=Basis.I
 	if not parts.has(key): parts[key]=[]
 	parts[key].append(Transform3D(basis.scaled_local(size),p))
 
-func flush(parent: Node3D,parts: Dictionary) -> void:
-	var box:=BoxMesh.new()
+func flush(parent: Node3D,parts: Dictionary,model: Mesh=null) -> void:
+	var box: Mesh=BoxMesh.new() if model==null else model
 	for key in parts:
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
@@ -228,6 +252,13 @@ func library(collider: Callable) -> void:
 			ancient_monument(z,i,collider)
 			float_book(Vector3(16.35,FLOOR+1.57,z),i)
 	flush(self,static_parts)
+	var spine_mesh:=CylinderMesh.new()
+	spine_mesh.height=1.0
+	spine_mesh.top_radius=0.5
+	spine_mesh.bottom_radius=0.5
+	spine_mesh.radial_segments=12
+	spine_mesh.rings=1
+	flush(self,rounded_spines,spine_mesh)
 
 func open_bookcase(z: float,index: int,collider: Callable) -> void:
 	# Two narrow bookcases at the very ends. Open backs keep the skyline
@@ -250,32 +281,30 @@ func open_bookcase(z: float,index: int,collider: Callable) -> void:
 		piece(p,"gold",Vector3(16.31,yy+0.025,z),Vector3(0.035,0.04,2.75))
 		for j in range(11):
 			if (j+level*2+index)%7==0 or (j==5 and level==1): continue
-			var h:=0.21+float((j*7+index*3+level)%6)*0.032
-			var w:=0.114+float((j+index+level)%4)*0.027
-			var pos:=Vector3(16.51,yy+0.045+h*0.5,z-1.17+float(j)*0.234)
-			var key: String=["wine","green","blue","ink"][(j+index+level)%4]
-			var lean:=Basis(Vector3.RIGHT,0.10 if j%5==2 else 0.0)
-			piece(p,key,pos,Vector3(0.31,h,w),lean)
-			piece(p,"paper",pos+lean*Vector3(0.131,0,0),Vector3(0.047,h*0.88,w*0.78),lean)
+			var h:=0.24+float((j*7+index*3+level)%6)*0.032
+			var w:=0.092+float((j+index+level)%4)*0.024
+			var depth:=0.245+float((j*3+level)%4)*0.017
+			var pos:=Vector3(16.53,yy+0.045+h*0.5,z-1.17+float(j)*0.234)
+			var key: String="leather_"+["wine","green","blue","ink"][(j+index+level)%4]
+			var lean:=Basis(Vector3.RIGHT,0.055 if j%5==2 else 0.0)
+			# Paper block, two individual hardcover boards and a rounded leather spine.
+			piece(p,"paper",pos,Vector3(depth,h-0.016,w*0.77),lean)
 			for side: float in [-1.0,1.0]:
-				piece(p,key,pos+lean*Vector3(0.025,0,side*w*0.49),Vector3(0.33,h+0.015,0.018),lean)
-			piece(p,"gold",pos+lean*Vector3(-0.162,0.0,0),Vector3(0.012,0.035,0.035),lean*Basis(Vector3.RIGHT,PI*0.25))
-			for stripe: float in [-1.0,1.0]:
-				piece(p,"gold",pos+lean*Vector3(-0.161,stripe*h*0.28,0),Vector3(0.016,0.023,w*0.84),lean)
+				piece(p,key,pos+lean*Vector3(-0.009,0,side*w*0.45),Vector3(depth+0.033,h,0.015),lean)
+			var spine_x: float=-depth*0.5-0.010
+			piece(rounded_spines,key,pos+lean*Vector3(spine_x,0,0),Vector3(0.055,h,w+0.006),lean)
+			for band: float in [-0.40,-0.23,0.26,0.42]:
+				piece(rounded_spines,"gold",pos+lean*Vector3(spine_x,band*h,0),Vector3(0.057,0.009,w+0.009),lean)
+			# Two narrow gilt title lines plus a tiny filigree stamp, not a big box label.
+			for band: float in [0.075,0.005]:
+				piece(p,"gold",pos+lean*Vector3(spine_x-0.029,band*h,0),Vector3(0.003,0.005,w*0.55),lean)
+			piece(p,"gold",pos+lean*Vector3(spine_x-0.030,-h*0.12,0),Vector3(0.004,0.021,0.021),lean*Basis(Vector3.RIGHT,PI*0.25))
+			# Thin layered folio edges visible from the top and back.
+			for k in range(3):
+				var zz: float=(float(k)-1.0)*w*0.19
+				piece(p,"page_edge",pos+lean*Vector3(0,h*0.5-0.006,zz),Vector3(depth*0.93,0.002,0.0018),lean)
+				piece(p,"page_edge",pos+lean*Vector3(depth*0.5+0.001,0,zz),Vector3(0.003,h-0.025,0.002),lean)
 			shelf_book_count+=1
-	# One small volume gently drifts out of the empty middle shelf slot.
-	var volume:=Node3D.new()
-	volume.name="LivingShelfVolume"+str(index)
-	add_child(volume)
-	var book_parts: Dictionary={}
-	piece(book_parts,"wine" if index==0 else "blue",Vector3.ZERO,Vector3(0.31,0.29,0.17))
-	piece(book_parts,"paper",Vector3(0.147,0,0),Vector3(0.023,0.26,0.14))
-	for h: float in [-0.09,0.09]:
-		piece(book_parts,"gold",Vector3(-0.16,h,0),Vector3(0.02,0.025,0.15))
-	flush(volume,book_parts)
-	volume.position=Vector3(16.12,FLOOR+0.91,z)
-	drifting_volumes.append(volume)
-	volume_homes.append(volume.position)
 	collider.call(Vector3(16.61,FLOOR+0.90,z),Vector3(0.81,1.80,2.90),2)
 
 func ancient_monument(z: float,index: int,collider: Callable) -> void:
@@ -340,7 +369,7 @@ func small_book(parent: Node3D) -> Array:
 	var spine: Dictionary={}
 	piece(spine,"cover_dark",Vector3.ZERO,Vector3(0.075,0.10,0.64))
 	for z: float in [-0.22,0.0,0.22]:
-		piece(spine,"gold",Vector3(0,-0.025,z),Vector3(0.084,0.10,0.025))
+		piece(spine,"folio_gold",Vector3(0,-0.025,z),Vector3(0.084,0.10,0.025))
 	flush(parent,spine)
 	var wings: Array=[]
 	for side: float in [-1.0,1.0]:
@@ -356,8 +385,8 @@ func small_book(parent: Node3D) -> Array:
 		for j in range(4):
 			piece(parts,"page_edge",pos+Vector3(side*0.222,0.029+float(j)*0.014,0),Vector3(0.003,0.0025,0.58))
 		for z: float in [-0.31,0.31]:
-			piece(parts,"gold",pos+Vector3(0,0.0,z),Vector3(0.48,0.021,0.018))
-		piece(parts,"gold",pos+Vector3(side*0.237,0.0,0),Vector3(0.016,0.021,0.61))
+			piece(parts,"folio_gold",pos+Vector3(0,0.0,z),Vector3(0.48,0.025,0.021))
+		piece(parts,"folio_gold",pos+Vector3(side*0.237,0.0,0),Vector3(0.021,0.025,0.61))
 		flush(wing,parts)
 		paper_plane(wing,pos+Vector3(0,0.083,0),Vector2(0.437,0.577))
 		wings.append(wing)
@@ -430,21 +459,6 @@ func invention(p: Vector3,collider: Callable,index: int) -> void:
 					piece(parts,"light",Vector3(side*r,other*r,0.052),Vector3(0.04,0.04,0.028),Basis(Vector3.BACK,PI*0.25))
 			flush(frame,parts)
 
-func line(parts: Dictionary,key: String,a: Vector2,b: Vector2,width: float,z: float) -> void:
-	var d:=b-a
-	piece(parts,key,Vector3((a.x+b.x)*0.5,(a.y+b.y)*0.5,z),Vector3(d.length(),width,0.018),Basis(Vector3.BACK,atan2(d.y,d.x)))
-
-func relief_city(parts: Dictionary,y: float,inverted: bool,key: String) -> void:
-	var sign_y: float=-1.0 if inverted else 1.0
-	for i in range(3):
-		var x: float=(float(i)-1.0)*0.275
-		var h:=0.14+float(i%2)*0.065
-		piece(parts,key,Vector3(x,y+sign_y*0.04,0.143),Vector3(0.235,0.045,0.025))
-		for j in [-1.0,1.0]:
-			piece(parts,key,Vector3(x+float(j)*0.072,y+sign_y*(0.065+h*0.5),0.144),Vector3(0.036,h,0.025))
-		piece(parts,key,Vector3(x,y+sign_y*(0.075+h),0.143),Vector3(0.235,0.052,0.025))
-		piece(parts,"gold",Vector3(x,y+sign_y*(0.112+h),0.15),Vector3(0.055,0.055,0.025),Basis(Vector3.BACK,PI*0.25))
-
 func world_page(parent: Node3D,index: int) -> void:
 	var p: Dictionary={}
 	piece(p,"gold",Vector3.ZERO,Vector3(1.13,1.59,0.14))
@@ -463,54 +477,12 @@ func world_page(parent: Node3D,index: int) -> void:
 			piece(p,"gold",Vector3(x,y,0.153),Vector3(0.059,0.059,0.018),Basis(Vector3.BACK,PI*0.25))
 		for j in range(6):
 			piece(p,"teal",Vector3(x,0.40-float(j)*0.155,0.152),Vector3(0.012,0.053,0.014))
-	# Constellation points anchor the two diagrammatic worlds to a dream map.
-	for j in range(15):
-		var x:=sin(float(j)*12.93+index)*0.36
-		var y:=cos(float(j)*7.11+index)*0.49
-		if absf(x)<0.21: continue
-		piece(p,"gold",Vector3(x,y,0.151),Vector3(0.013,0.013,0.008),Basis(Vector3.BACK,PI*0.25))
-	if index==0:
-		# Chapter I: an illuminated bridge emerging from the dark abyss,
-		# its staggered platforms leading toward the Gates of Time.
-		for i in range(6):
-			var y:=-0.43+float(i)*0.115
-			var width:=0.69-float(i)*0.074
-			piece(p,"stone",Vector3(0,y,0.152),Vector3(width,0.085,0.028))
-			piece(p,"gold",Vector3(0,y+0.026,0.173),Vector3(width*0.88,0.012,0.012))
-			var gem:=Node3D.new()
-			gem.name="MemoryRune"+str(i)
-			parent.add_child(gem)
-			gem.position=Vector3(0,y,0.178)
-			var gp: Dictionary={}
-			piece(gp,"rune_gold",Vector3.ZERO,Vector3(0.044,0.044,0.012),Basis(Vector3.BACK,PI*0.25))
-			flush(gem,gp)
-			chronicle_gems.append(gem)
-		for side: float in [-1.0,1.0]:
-			line(p,"gold",Vector2(side*0.35,-0.5),Vector2(side*0.115,0.27),0.019,0.18)
-			piece(p,"ivory",Vector3(side*0.19,0.29,0.17),Vector3(0.060,0.44,0.06))
-		for j in range(12):
-			var a:=PI*(float(j)+0.5)/12.0
-			var at:=Vector3(cos(a)*0.20,0.46+sin(a)*0.10,0.17)
-			piece(p,"gold",at,Vector3(0.062,0.026,0.047),Basis(Vector3.BACK,a+PI*0.5))
-		piece(p,"light",Vector3(0,0.35,0.164),Vector3(0.10,0.14,0.012))
-	else:
-		# Chapter II: two opposed civilizations, visibly inverted above
-		# the central sun, with a golden seam joining the two worlds.
-		relief_city(p,-0.44,false,"ivory")
-		relief_city(p,0.47,true,"silver")
-		for i in range(12):
-			var a:=TAU*float(i)/12.0
-			piece(p,"gold",Vector3(cos(a)*0.14,sin(a)*0.14,0.17),Vector3(0.046,0.018,0.025),Basis(Vector3.BACK,a+PI*0.5))
-		var gem:=Node3D.new()
-		gem.name="InvertedWorldHeart"
-		parent.add_child(gem)
-		gem.position=Vector3(0,0,0.18)
-		var gp: Dictionary={}
-		piece(gp,"rune_blue",Vector3.ZERO,Vector3(0.12,0.12,0.025),Basis(Vector3.BACK,PI*0.25))
-		flush(gem,gp)
-		chronicle_gems.append(gem)
-		for x: float in [-0.40,0.40]:
-			line(p,"teal",Vector2(x,-0.18),Vector2(x,0.18),0.018,0.17)
+	# The two original-world illustrations use the actual guardian geometry
+	# projected into Chapter I's plate and a mirrored city composition for II.
+	var quad:=QuadMesh.new()
+	quad.size=Vector2(0.88,1.105)
+	var art:=mesh(parent,"WorldMemoryIllustration",quad,"chronicle_art_"+str(index),Vector3(0,0.01,0.154))
+	chronicle_art.append(art)
 	flush(parent,p)
 	title(parent,"I" if index==0 else "II",Vector3(0,0.69,0.152),0.0035)
 	title(parent,"BRIDGE OF DREAMS" if index==0 else "ASCENDED CITY",Vector3(0,-0.68,0.152),0.0018)
@@ -587,9 +559,9 @@ func advance(delta: float) -> void:
 		rune_materials[i].set_shader_parameter("time_phase",clock*1.65+float(i)*0.68)
 	for i in range(halo_nodes.size()):
 		halo_nodes[i].rotation=Vector3(0.18*sin(clock*0.65+i),clock*0.75,0.12*cos(clock*0.55+i))
-	for i in range(chronicle_gems.size()):
-		var pulse:=pow(maxf(0.0,cos(clock*2.2-float(i)*0.75)),4.0)
-		chronicle_gems[i].scale=Vector3.ONE*(0.82+pulse*0.37)
+	# Smooth whole-book breathing light, bright but never a hard strobe.
+	var breath:=0.5-0.5*cos(clock*TAU/5.2)
+	folio_gold.emission_energy_multiplier=0.16+2.65*breath
 	if is_instance_valid(glyph_motes):
 		for i in range(mote_centers.size()):
 			for j in range(9):
@@ -598,10 +570,6 @@ func advance(delta: float) -> void:
 				var offset:=Vector3(cos(a)*0.29*(1.0-t*0.55),0.05+t*0.46,sin(a)*0.29*(1.0-t*0.55))
 				var scale_value:=sin(t*PI)
 				glyph_motes.multimesh.set_instance_transform(i*9+j,Transform3D(Basis(Vector3.UP,a).scaled(Vector3.ONE*scale_value),mote_centers[i]+offset))
-	for i in range(drifting_volumes.size()):
-		var t:=clock*0.77+float(i)*PI
-		drifting_volumes[i].position=volume_homes[i]+Vector3(-0.12-0.10*sin(t),0.06*sin(t+0.7),0.0)
-		drifting_volumes[i].rotation=Vector3(0.0,0.10*sin(t),0.10*sin(t*0.75))
 	for i in range(mechanisms.size()):
 		mechanisms[i].rotation=Vector3(0.45+clock*(0.18+float(i)*0.13),clock*(0.38-float(i)*0.72),0.25)
 	for i in range(folding_frames.size()):
