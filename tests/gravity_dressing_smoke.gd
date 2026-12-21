@@ -236,8 +236,8 @@ func run() -> void:
 		var aura: MeshInstance3D=garden.tree_auras[i]
 		var lower_top:=lower_trunk.position.y+lower_trunk.mesh.get_aabb().end.y
 		var upper_bottom:=rotor.position.y+upper_trunk.position.y+upper_trunk.mesh.get_aabb().position.y
-		if not verify(absf(upper_bottom-lower_top-0.15)<0.004,"actual wood meshes have a 15 cm vertical separation"): return
-		if not verify(absf(aura.position.y-(lower_top+0.075))<0.004 and is_equal_approx(aura.mesh.height,0.15),"the magic link spans the actual trunk gap"): return
+		if not verify(absf(upper_bottom-lower_top-0.20)<0.004,"actual wood meshes have a 20 cm vertical separation"): return
+		if not verify(absf(aura.position.y-(lower_top+0.10))<0.004 and aura.mesh is ArrayMesh and absf(aura.mesh.get_aabb().size.y-0.20)<0.004,"open energy filaments span the actual trunk gap without a cylindrical shell"): return
 		if not verify(upper_trunk.get_parent()==rotor and rotor.has_node("LivingCrown") and rotor.has_node("CrownShadow"),"branches, leaves and their shadow share one rotor"): return
 		initial_rotations.append(rotor.rotation.y)
 		initial_roots.append(lower_trunk.position)

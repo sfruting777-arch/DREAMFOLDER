@@ -24,7 +24,7 @@ var tree_upper_trunks: Array[MeshInstance3D]=[]
 var tree_auras: Array[MeshInstance3D]=[]
 var link_material: ShaderMaterial
 var link_halo_material: ShaderMaterial
-const TREE_GAP:=0.15
+const TREE_GAP:=0.20
 const TREE_TURN_SPEED:=-TAU/60.0
 const ORB_HEIGHT:=2.20
 const FLOOR:=-0.90
@@ -124,7 +124,7 @@ static func leaf_cluster(seed_value: int,amount: int=240,detailed: bool=true) ->
 				st.add_vertex(center+span*q.x*len+across*q.y*wide+normal*ridge)
 	return st.commit()
 
-# Horizontal end rings preserve a genuine, parallel 15 cm separation.
+# Horizontal end rings preserve a genuine, parallel 20 cm separation.
 # The foliage and rotating shadow proxy share the exact same pivot.
 func horizontal_trunk(st: SurfaceTool,a: Vector3,b: Vector3,ra: float,rb: float,cap_bottom: bool=false,cap_top: bool=false) -> void:
 	for i in range(12):
@@ -148,19 +148,19 @@ func make_tree_links() -> void:
 	link_material.shader=Shader.new()
 	link_material.shader.code="""shader_type spatial;
 render_mode unshaded,blend_mix,cull_disabled,depth_draw_never,shadows_disabled;
-varying vec3 flow_pos;
-void vertex(){flow_pos=VERTEX;}
+void vertex(){
+	float t=UV.y;
+	float angle=TIME*0.91+sin(t*8.0+TIME*1.7)*0.13;
+	float c=cos(angle),s=sin(angle);
+	VERTEX.xz=mat2(vec2(c,s),vec2(-s,c))*VERTEX.xz;
+}
 void fragment(){
-	float t=clamp(flow_pos.y/0.15+0.5,0.0,1.0);
-	float angle=atan(flow_pos.z,flow_pos.x);
-	float phase=angle*2.0-t*8.6+TIME*2.0;
-	float strands=pow(0.5+0.5*sin(phase),8.0);
-	float threads=pow(0.5+0.5*sin(angle*3.0+t*10.0-TIME*1.7),10.0);
-	float crown=exp(-pow(abs(t-0.08)*17.0,2.0))+exp(-pow(abs(t-0.92)*17.0,2.0));
-	float fade=smoothstep(0.0,0.055,t)*(1.0-smoothstep(0.945,1.0,t));
-	vec3 life=mix(vec3(0.12,0.72,0.38),vec3(1.0,0.95,0.60),strands);
-	ALBEDO=life;
-	ALPHA=clamp(0.05+0.78*strands+0.35*threads+0.12*crown,0.0,0.88)*fade;
+	float t=UV.y;
+	float edge=pow(max(0.0,1.0-abs(UV.x*2.0-1.0)),1.7);
+	float fade=smoothstep(0.0,0.07,t)*(1.0-smoothstep(0.93,1.0,t));
+	float pulse=0.58+0.42*sin(t*13.0-TIME*2.7);
+	ALBEDO=mix(vec3(0.34,0.80,0.57),vec3(0.99,0.94,0.69),pulse);
+	ALPHA=edge*fade*(0.26+0.33*pulse);
 }"""
 	link_halo_material=ShaderMaterial.new()
 	link_halo_material.shader=Shader.new()
@@ -173,24 +173,44 @@ void vertex(){
 void fragment(){
 	vec2 q=UV*2.0-1.0;
 	float r=length(q);
-	float glow=exp(-q.x*q.x*5.5-q.y*q.y*9.5)*(1.0-smoothstep(0.65,1.0,r));
-	ALBEDO=mix(vec3(0.92,0.96,0.57),vec3(0.16,0.72,0.42),r);
-	ALPHA=glow*(0.32+0.045*sin(TIME*1.8));
+	float glow=exp(-q.x*q.x*8.5-q.y*q.y*8.5)*(1.0-smoothstep(0.65,1.0,r));
+	float motes=0.0;
+	for(int i=0;i<6;i++){
+		float k=float(i);
+		float t=fract(TIME*(0.22+k*0.013)+k*0.173);
+		vec2 p=vec2(sin(k*2.3+t*5.1)*0.34,(t-0.5)*1.15);
+		float spark=exp(-dot(q-p,q-p)*1700.0);
+		motes+=spark*sin(t*3.14159)*0.62;
+	}
+	ALBEDO=mix(vec3(0.93,0.98,0.75),vec3(0.33,0.78,0.54),r);
+	ALPHA=glow*(0.10+0.018*sin(TIME*1.8))+motes;
 }"""
 
+func thread_point(t: float,strand: int,blade: int,side: float,radius: float) -> Vector3:
+	var phase:=float(strand)*TAU/3.0+t*TAU*0.78+sin(t*11.0+float(strand))*0.29
+	var orbit:=radius*(0.12+0.60*pow(maxf(0.0,sin(t*PI)),0.65))
+	var center:=Vector3(cos(phase)*orbit,(t-0.5)*TREE_GAP,sin(phase)*orbit)
+	var across:=Vector3(cos(phase+PI*0.5*blade),0,sin(phase+PI*0.5*blade))
+	var width:=0.0035+0.0025*sin(t*PI)
+	return center+across*side*width
+
 func tree_link(p: Vector3,radius: float) -> void:
-	var link:=CylinderMesh.new()
-	link.top_radius=radius*1.06
-	link.bottom_radius=radius*1.06
-	link.height=TREE_GAP
-	link.radial_segments=24
-	link.rings=1
-	link.cap_top=false
-	link.cap_bottom=false
-	var aura:=mesh_at("LifeLink",link,link_material,p+Vector3.UP*TREE_GAP*0.5,false)
+	# No shell or solid cylinder at all: three free-standing gossamer
+	# filaments, with almost all of the space between the trunks empty.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for strand in range(3):
+		for blade in range(2):
+			for j in range(20):
+				var a:=float(j)/20.0
+				var b:=float(j+1)/20.0
+				for sample: Vector2 in [Vector2(-1,a),Vector2(1,a),Vector2(1,b),Vector2(-1,a),Vector2(1,b),Vector2(-1,b)]:
+					st.set_uv(Vector2(sample.x*0.5+0.5,sample.y))
+					st.add_vertex(thread_point(sample.y,strand,blade,sample.x,radius))
+	var aura:=mesh_at("LifeLink",st.commit(),link_material,p+Vector3.UP*TREE_GAP*0.5,false)
 	tree_auras.append(aura)
 	var halo:=QuadMesh.new()
-	halo.size=Vector2(0.55,0.37)
+	halo.size=Vector2(0.44,0.38)
 	mesh_at("LifeLinkHalo",halo,link_halo_material,aura.position,false).extra_cull_margin=0.5
 
 func tree(p: Vector3,height: float,seed_value: int) -> void:

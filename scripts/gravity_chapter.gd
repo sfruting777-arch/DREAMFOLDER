@@ -426,11 +426,13 @@ void fragment(){
 		float fine=texture(mineral_map,m*1.72+vec2(0.73,0.09)).r;
 		float trace=abs(fract(m.x*0.17+m.y*0.30+(marble-0.5)*0.73+fine*0.06)-0.5);
 		float vein_line=1.0-smoothstep(0.008,0.026+fwidth(trace),trace);
-		vec3 white_marble=mix(tint.rgb,vec3(0.88,0.86,0.78),0.45)*0.76;
-		col=white_marble*(0.93+marble*0.12+fine*0.035);
-		col=mix(col,vec3(0.46,0.48,0.46),vein_line*0.25);
-		ROUGHNESS=0.70;
-		SPECULAR=0.22;
+		// Match the already approved promenade exposure. The old
+		// direct 0.76 ivory override clipped completely in mobile sunlight.
+		col*=0.64*(0.94+marble*0.12+fine*0.045);
+		float mineral_vein=1.0-smoothstep(0.006,0.028+fwidth(marble),abs(marble-0.48));
+		col*=1.0-max(vein_line*0.26,mineral_vein*0.17);
+		ROUGHNESS=0.86;
+		SPECULAR=0.13;
 		if(n.y>0.65){
 			float x=local_pos.x;
 			float z=abs(local_pos.z);
@@ -438,8 +440,8 @@ void fragment(){
 			float line=1.0-smoothstep(0.021,0.021+aa,abs(x-0.434));
 			float inner=1.0-smoothstep(0.007,0.007+aa,abs(x-0.369));
 			float inlay=max(line,inner*0.80)*(1.0-smoothstep(0.455,0.482,z));
-			col=mix(col,vec3(0.57,0.36,0.13),inlay);
-			ROUGHNESS=mix(0.70,0.48,inlay);
+			col=mix(col,vec3(0.36,0.25,0.12),inlay);
+			ROUGHNESS=mix(0.86,0.60,inlay);
 			METALLIC=inlay*0.35;
 		}else{
 			// Contrasting risers keep each individual step readable.
@@ -1675,7 +1677,7 @@ func build_terrace_stairs(side: float,z: float,edge: float) -> void:
 		# same Y plane, producing z-fighting across all four staircases.
 		# Rotate the left stones so the shader-engraved nosing faces downhill.
 		var facing:=Basis.IDENTITY if side>0.0 else Basis(Vector3.UP,PI)
-		add_piece(light_terraces,Vector3(x,y-0.31,z),Vector3(tread-0.012,0.62,width),PALE,0.68,facing)
+		add_piece(light_terraces,Vector3(x,y-0.31,z),Vector3(tread-0.012,0.62,width),IVORY.lerp(PALE,0.22+float(i%3)*0.07),0.68,facing)
 	# The walking surface is a continuous slope beneath the visual treads:
 	# CharacterBody3D walks both ways without step-climbing or jump input.
 	var a:=atan(TERRACE_Y/(side*run))
