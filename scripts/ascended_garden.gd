@@ -217,7 +217,7 @@ func tree_link(p: Vector3,radius: float) -> void:
 	halo.size=Vector2(0.44,0.38)
 	mesh_at("LifeLinkHalo",halo,link_halo_material,aura.position,false).extra_cull_margin=0.5
 
-func tree(p: Vector3,height: float,seed_value: int) -> void:
+func tree(p: Vector3,height: float,seed_value: int,leaf_count: int=255,detailed: bool=true,shadow_proxy: bool=true) -> void:
 	rng.seed=seed_value
 	var trunk:=SurfaceTool.new()
 	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -260,7 +260,7 @@ func tree(p: Vector3,height: float,seed_value: int) -> void:
 	shadows.mesh=shadow_mesh
 	shadows.instance_count=clusters.size()
 	for i in range(clusters.size()):
-		var cluster:=leaf_cluster(seed_value+31*i,255)
+		var cluster:=leaf_cluster(seed_value+31*i,leaf_count,detailed)
 		var arrays:=cluster.surface_get_arrays(0)
 		var vertices: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 		var normals: PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
@@ -291,12 +291,13 @@ func tree(p: Vector3,height: float,seed_value: int) -> void:
 	tree_upper_trunks.append(upper_mesh)
 	var crown_mesh:=mesh_at("LivingCrown",crown.commit(),leaves,-cut,false)
 	crown_mesh.reparent(rotor,false)
-	var proxy:=MultiMeshInstance3D.new()
-	proxy.name="CrownShadow"
-	proxy.multimesh=shadows
-	proxy.position=-cut
-	proxy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-	rotor.add_child(proxy)
+	if shadow_proxy:
+		var proxy:=MultiMeshInstance3D.new()
+		proxy.name="CrownShadow"
+		proxy.multimesh=shadows
+		proxy.position=-cut
+		proxy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		rotor.add_child(proxy)
 	tree_link(p+cut,cut_radius)
 
 # Curved petals and leaves, in a single mesh per planting bed.

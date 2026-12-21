@@ -251,10 +251,20 @@ func run() -> void:
 		if not verify(space.intersect_ray(bypass).is_empty(),"two walkable passages bypass the fountain"): return
 	var preview_seal: Vector3=sunny.to_global(Vector3(0,0.87,sunny.PLAZA_Z))
 	if not verify(sunny.light_seal.visible and not sunny.night_seal.visible and sunny.light_seal.has_node("SolarMosaic"),"daylight has its own decorated solar portal"): return
-	if not verify(sunny.day_detail_roots.size()==8,"six neighboring temples and both terraces have daylight-only details"): return
+	if not verify(sunny.day_detail_roots.size()==20,"all sixteen temples and both terrace sides have daylight-only cascades"): return
 	for detail in sunny.day_detail_roots:
 		var cascade: MeshInstance3D=detail.get_node("EdgeCascade")
 		if not verify(detail.visible and cascade.mesh is ArrayMesh and cascade.material_override==sunny.cascade_material and cascade.mesh.get_aabb().size.y>=6.3-0.01,"each lower edge has a shared animated water curtain"): return
+	var groves=sunny.island_groves
+	if not verify(groves.tree_count==32 and groves.groups.size()==16,"32 old island trees are replaced by shared living trees across 16 temples"): return
+	for group in groves.groups:
+		if not verify(group.root.visible and group.branches.multimesh.instance_count==2 and group.crowns.multimesh.instance_count==2 and group.root.get_child_count()==5,"each island uses only five batched shared tree surfaces"): return
+	for legacy in sunny.legacy_island_trees:
+		if not verify(not legacy.visible,"old decorative island trees are hidden in daylight"): return
+	if not verify(absf(groves.pivot_offset.y+groves.branch_offset.y-0.20)<0.004,"island tree uses the same 20 cm split"): return
+	var grove_time: float=groves.clock
+	groves.advance(1.0)
+	if not verify(is_equal_approx(groves.clock-grove_time,1.0),"surrounding tree crowns use the shared animation clock"): return
 	if not verify("solar" in garden.get_node("BenchSeat").material_override.shader.code,"bench seat contains the engraved solar emblem"): return
 	sunny.update_light_seal(preview_seal,1.0)
 	if not verify(sunny.light_seal.charge==1.0 and sunny.light_seal.rotor.visible and sunny.can_act(preview_seal) and sunny.flipped,"standing on the portal awakens it without teleporting"): return
@@ -267,6 +277,10 @@ func run() -> void:
 	if not verify(not sunny.light_seal.visible and sunny.night_seal.visible,"night restores the original portal ornament"): return
 	for detail in sunny.day_detail_roots:
 		if not verify(not detail.visible,"new architecture and waterfalls remain exclusive to the Light world"): return
+	for group in groves.groups:
+		if not verify(not group.root.visible,"floating island tree crowns hide when returning to darkness"): return
+	for legacy in sunny.legacy_island_trees:
+		if not verify(legacy.visible,"original inverted city tree silhouette returns"): return
 	if not verify(not sunny.sky_garden.visible and not sunny.cloud_sea.visible and not sunny.distant_day_city.visible and not sunny.sky_garden.water_audio.playing and not sunny.sky_garden.bird_audio.playing,"returning to darkness hides the entire new day vista and silences garden sounds"): return
 	if not verify(not sunny.flipped and not sunny.block_colliders[0].disabled and not sunny.block_colliders[1].disabled and sunny.gap_barriers[0].disabled and sunny.gap_barriers[1].disabled,"dark world retains both solved bridges"): return
 	if not verify(sunny.begin(preview_seal),"preview seal also teleports back to daylight"): return

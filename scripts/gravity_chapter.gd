@@ -6,6 +6,7 @@ const CITY_SHADER = preload("res://shaders/ancient_city.gdshader")
 const CLOUD_SHADER = preload("res://shaders/cumulus.gdshader")
 const CLOUD_TEXTURES = preload("res://scripts/cloud_sprites.gd")
 const SOLAR_SEAL = preload("res://scripts/ascended_seal.gd")
+const ISLAND_GROVES = preload("res://scripts/ascended_groves.gd")
 const GARDEN = preload("res://scripts/ascended_garden.gd")
 const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
@@ -74,6 +75,9 @@ var light_seal: Node3D
 var night_seal: Node3D
 var day_detail_roots: Array[Node3D]=[]
 var legacy_near_water: Array[Node3D]=[]
+var legacy_island_trees: Array[Node3D]=[]
+var island_tree_sites: Array[Dictionary]=[]
+var island_groves: Node3D
 var cascade_material: ShaderMaterial
 var cloud_sea: Node3D
 var distant_day_city: Node3D
@@ -515,6 +519,9 @@ void fragment() {
 	sky_garden=GARDEN.new()
 	upper.add_child(sky_garden)
 	sky_garden.setup(terrace_collision)
+	island_groves=ISLAND_GROVES.new()
+	upper.add_child(island_groves)
+	island_groves.setup(sky_garden,island_tree_sites)
 	build_day_vista(mineral_map)
 	build_clouds()
 	build_cosmos()
@@ -585,6 +592,8 @@ func set_light(t: float) -> void:
 	if is_instance_valid(night_seal): night_seal.visible=t<=0.56
 	for detail in day_detail_roots: detail.visible=t>0.56
 	for old in legacy_near_water: old.visible=t<=0.56
+	for old in legacy_island_trees: old.visible=t<=0.56
+	if is_instance_valid(island_groves): island_groves.set_day(t)
 	if is_instance_valid(cloud_sea): cloud_sea.visible=t>0.65
 	if is_instance_valid(distant_day_city): distant_day_city.visible=t>0.65
 	if is_instance_valid(night_rail_caps): night_rail_caps.visible=t<=0.56
@@ -1012,14 +1021,21 @@ func temple(parent: Node3D,p: Vector3,w: float,h: float,d: float,light: bool,var
 			var f:=1.0-float(i)*0.13
 			add_piece(parent,p+Vector3(0,h+3.0+float(i)*1.45,0),Vector3(tower.x*f,1.55,tower.z*f),tint,0.35)
 			gold(parent,p+Vector3(0,h+3.7+float(i)*1.45,tower.z*f*0.51),Vector3(tower.x*f,0.09,0.12))
+		var legacy:=Node3D.new()
+		legacy.name="InvertedIslandTrees"
+		parent.add_child(legacy)
+		legacy_island_trees.append(legacy)
+		var sites: Array[Vector3]=[]
 		for side in [-1.0,1.0]:
 			var garden:=p+Vector3(w*0.34*side,0.9,d*0.57)
 			add_piece(parent,garden,Vector3(2.4,0.55,2.2),trim)
-			add_piece(parent,garden+Vector3(0,0.95,0),Vector3(0.25,1.6,0.25),BRONZE,0.4)
-			# An irregular crown rather than a single bright geometric ball.
-			add_piece(parent,garden+Vector3(0,2.12,0),Vector3(1.58,2.0,1.5),GREEN,0.0,Basis.IDENTITY,2)
-			add_piece(parent,garden+Vector3(-0.56,1.85,0.12),Vector3(1.23,1.45,1.28),GREEN,0.0,Basis(Vector3.BACK,0.28),2)
-			add_piece(parent,garden+Vector3(0.48,1.96,-0.19),Vector3(1.44,1.65,1.38),GREEN,0.0,Basis(Vector3.BACK,-0.22),2)
+			# Keep the former silhouette during the inverted/dark sequence.
+			add_piece(legacy,garden+Vector3(0,0.95,0),Vector3(0.25,1.6,0.25),BRONZE,0.4)
+			add_piece(legacy,garden+Vector3(0,2.12,0),Vector3(1.58,2.0,1.5),GREEN,0.0,Basis.IDENTITY,2)
+			add_piece(legacy,garden+Vector3(-0.56,1.85,0.12),Vector3(1.23,1.45,1.28),GREEN,0.0,Basis(Vector3.BACK,0.28),2)
+			add_piece(legacy,garden+Vector3(0.48,1.96,-0.19),Vector3(1.44,1.65,1.38),GREEN,0.0,Basis(Vector3.BACK,-0.22),2)
+			sites.append(garden+Vector3.UP*0.275)
+		island_tree_sites.append({"parent":parent,"positions":sites})
 	elif variant%2==0:
 		# Ruined lintels and displaced roof sections.
 		add_piece(parent,p+Vector3(w*0.25,h+2.7,0),Vector3(w*0.38,0.8,d*0.7),DARK_EDGE,0.0,Basis(Vector3.FORWARD,0.19))
@@ -1764,9 +1780,7 @@ func day_detail(parent: Node3D,label: String) -> Node3D:
 	day_detail_roots.append(detail)
 	return detail
 
-func water_curtain(parent: Node3D,corners: Array[Vector3],height: float,closed: bool) -> void:
-	var st:=SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+func append_curtain(st: SurfaceTool,corners: Array[Vector3],height: float,closed: bool) -> void:
 	var u:=0.0
 	for i in range(corners.size() if closed else corners.size()-1):
 		var a:=corners[i]
@@ -1780,6 +1794,8 @@ func water_curtain(parent: Node3D,corners: Array[Vector3],height: float,closed: 
 			st.set_uv(uv[j])
 			st.add_vertex(verts[j])
 		u=next_u
+
+func finish_curtain(parent: Node3D,st: SurfaceTool) -> void:
 	st.generate_normals()
 	var sheet:=MeshInstance3D.new()
 	sheet.name="EdgeCascade"
@@ -1787,6 +1803,12 @@ func water_curtain(parent: Node3D,corners: Array[Vector3],height: float,closed: 
 	sheet.material_override=cascade_material
 	sheet.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(sheet)
+
+func water_curtain(parent: Node3D,corners: Array[Vector3],height: float,closed: bool) -> void:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	append_curtain(st,corners,height,closed)
+	finish_curtain(parent,st)
 
 func trim_rectangle(parent: Node3D,p: Vector3,w: float,d: float,h: float,tint: Color,finish: float) -> void:
 	for side: float in [-1.0,1.0]:
@@ -1828,6 +1850,9 @@ func enrich_sun_temple(parent: Node3D,p: Vector3,w: float,h: float,d: float) -> 
 	var tip:=p+Vector3.UP*(h+9.55)
 	add_piece(detail,tip,Vector3(0.52,0.52,0.52),enamel,0.54,Basis(Vector3.BACK,PI*0.25))
 	gold(detail,tip+Vector3.UP*0.43,Vector3(0.17,0.50,0.17))
+	temple_cascade(detail,p)
+
+func temple_cascade(detail: Node3D,p: Vector3) -> void:
 	# Water starts immediately beneath the outermost foundation lip.
 	var y:=-5.24
 	var corners: Array[Vector3]=[Vector3(p.x-5.80,y,p.z-5.25),Vector3(p.x+5.80,y,p.z-5.25),Vector3(p.x+5.80,y,p.z+5.25),Vector3(p.x-5.80,y,p.z+5.25)]
@@ -1838,7 +1863,29 @@ func build_terrace_cascades() -> void:
 		var detail:=day_detail(upper,"TerraceWaterCurtains")
 		var y:=TERRACE_Y-0.76
 		var corners: Array[Vector3]=[Vector3(side*TERRACE_INNER,y,TERRACE_FRONT+0.035),Vector3(side*(TERRACE_OUTER+0.04),y,TERRACE_FRONT+0.035),Vector3(side*(TERRACE_OUTER+0.04),y,TERRACE_BACK-0.035),Vector3(side*TERRACE_INNER,y,TERRACE_BACK-0.035)]
+		# Preserve the three approved outer edges; add the missing inside
+		# edge in the gaps between stair openings, plus both stair flanks.
 		water_curtain(detail,corners,6.3,false)
+		var inner:=day_detail(upper,"InnerTerraceCascades")
+		var st:=SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for span in terrace_rail_spans(TERRACE_FRONT,TERRACE_BACK):
+			var edge: Array[Vector3]=[Vector3(side*(TERRACE_INNER-0.04),y,span.x),Vector3(side*(TERRACE_INNER-0.04),y,span.y)]
+			append_curtain(st,edge,6.3,false)
+		for i in range(TERRACE_OPENINGS.size()):
+			var entrance:=TERRACE_OPENINGS[i]
+			var edge:=4.0 if i==0 else 3.6
+			for flank: float in [-1.0,1.0]:
+				var z:=entrance+flank*(TERRACE_HALF_GATE+0.035)
+				var stair: Array[Vector3]=[Vector3(side*edge,-0.62,z),Vector3(side*TERRACE_INNER,TERRACE_Y-0.62,z)]
+				append_curtain(st,stair,6.3,false)
+		# The central promenade itself also overhangs the void. Keep the
+		# stair passages clear by splitting the curtains at each opening.
+		for piece in [Vector3(-46.0,-56.0,4.0),Vector3(-56.0,-86.0,3.6)]:
+			for span in terrace_rail_spans(piece.x,piece.y):
+				var edge: Array[Vector3]=[Vector3(side*(piece.z+0.035),-1.04,span.x),Vector3(side*(piece.z+0.035),-1.04,span.y)]
+				append_curtain(st,edge,6.3,false)
+		finish_curtain(inner,st)
 
 func update_light_seal(world_pos: Vector3,delta: float) -> void:
 	if is_instance_valid(light_seal):
@@ -1885,12 +1932,14 @@ void fragment() {
 			temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4,true,i)
 			if i in [3,4,5]:
 				enrich_sun_temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4)
+			else:
+				temple_cascade(day_detail(temple_parent,"IslandFoundationCascade"),Vector3(x,0,z))
 			if i%2==0:
-				var water_parent:=temple_parent
-				if i in [3,4,5]:
-					water_parent=Node3D.new()
-					temple_parent.add_child(water_parent)
-					legacy_near_water.append(water_parent)
+				# Replace isolated daytime streams with full perimeter water;
+				# keep the original narrow jets in the inverted silhouette.
+				var water_parent:=Node3D.new()
+				temple_parent.add_child(water_parent)
+				legacy_near_water.append(water_parent)
 				water_stream(water_parent,Vector3(x-side*3.5,-5.8,z+4.95),8.8,1.08,flow_mat)
 			# Floating terraced foundations support the gardens.
 			for k in range(3):
@@ -2168,6 +2217,7 @@ func player_cinematic_position() -> Vector3:
 func advance(delta: float) -> void:
 	elapsed+=delta
 	if is_instance_valid(sky_garden): sky_garden.advance(delta)
+	if is_instance_valid(island_groves): island_groves.advance(delta)
 	update_wake(delta)
 	for i in range(floating.size()):
 		var relief:=entrance_floaters.has(floating[i])
