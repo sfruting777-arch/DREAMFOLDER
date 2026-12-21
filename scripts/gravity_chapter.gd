@@ -23,9 +23,7 @@ const PUZZLE_Z := -43.0
 const PUZZLE_CENTER := Vector3(0,4.9,PUZZLE_Z)
 const PUZZLE_SCALE := 1.24
 const ENGINE_CENTER := Vector3(0,8.6,-60.0)
-const ENGINE_DEPARTURE := Vector3(1.5,11.2,-78.0)
-const ENGINE_HORIZON := Vector3(8.0,19.0,-158.0)
-const ENGINE_DEPART_TIME := 13.0
+const ENGINE_REST := Vector3(1.5,9.5,-76.0)
 const PUZZLE_TARGETS: Array[int]=[1,3,2]
 const PUZZLE_NAMES: Array[String]=["Outer","Middle","Inner"]
 const WORLD_HEIGHT := 32.0
@@ -40,6 +38,7 @@ var stone_mat: ShaderMaterial
 var cyan_mat: StandardMaterial3D
 var ruin_mat: ShaderMaterial
 var distant_relic_mat: ShaderMaterial
+var upper_preview_mat: ShaderMaterial
 var upper_distant_batches: Array[MultiMeshInstance3D]=[]
 var upper_distant_mode:=false
 var shared_rock: ArrayMesh
@@ -73,7 +72,7 @@ var engine_gimbals: Array[Node3D]=[]
 var engine_light: OmniLight3D
 var engine_core_mat: StandardMaterial3D
 var engine_awake:=false
-var engine_departed:=0.0
+var engine_elapsed:=0.0
 var elapsed := 0.0
 var stage := 0
 var active := -1
@@ -120,8 +119,8 @@ void fragment() {
 	vec3 col=stone_tint.rgb*(0.68+0.37*broad+0.19*grain);
 	float ao=1.0;
 	if(finish<0.75) {
-		float vein=abs(fract(p.x*0.27+p.y*0.19+broad*1.4+grain*0.12)-0.5);
-		float crack=(1.0-smoothstep(0.008,0.019+fwidth(vein),vein))*smoothstep(0.44,0.66,broad);
+		float vein=abs(fract(p.x*0.21+p.y*0.34+(broad-0.5)*0.58+grain*0.055)-0.5);
+		float crack=(1.0-smoothstep(0.006,0.013+fwidth(vein),vein))*smoothstep(0.49,0.73,grain);
 		if(finish<0.25) {
 			vec2 rows=p/vec2(2.1,1.35)+(broad-0.5)*0.08;
 			rows.x+=mod(floor(rows.y),2.0)*0.5;
@@ -133,11 +132,46 @@ void fragment() {
 		ao*=1.0-crack*0.53;
 		col*=ao;
 	}
-	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:0.95;
+	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:mix(0.84,0.97,grain);
 	METALLIC=finish>0.75?0.16:0.0;
 	EMISSION=col*0.018;
 }"""
 	ruin_mat.set_shader_parameter("mineral_map",mineral_map)
+	# Lightweight inactive city: one filtered sample, stable masonry seams,
+	# no dynamic lighting or shadow work when viewed from the other world.
+	upper_preview_mat=ShaderMaterial.new()
+	upper_preview_mat.shader=Shader.new()
+	upper_preview_mat.shader.code="""shader_type spatial;
+render_mode unshaded, cull_back, shadows_disabled;
+uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
+varying vec3 metric;
+varying vec3 local_normal;
+varying vec3 world_normal;
+varying vec4 tint;
+varying float finish;
+void vertex() {
+	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
+	local_normal=NORMAL;
+	world_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
+	tint=COLOR;
+	finish=INSTANCE_CUSTOM.r;
+}
+void fragment() {
+	vec3 n=abs(local_normal);
+	vec2 p=n.y>0.65?metric.xz:vec2(n.x>n.z?metric.z:metric.x,metric.y);
+	float grain=texture(mineral_map,p*0.21).r;
+	float shade=0.44+0.18*abs(world_normal.y)+0.18*max(0.0,dot(world_normal,vec3(-0.45,0.7,0.55)));
+	float seam=1.0;
+	if(finish<0.25) {
+		vec2 q=p/vec2(2.15,1.38);
+		q.x+=mod(floor(q.y),2.0)*0.5;
+		vec2 e=min(fract(q),1.0-fract(q));
+		vec2 aa=max(fwidth(q),vec2(0.002));
+		seam=mix(0.8,1.0,min(smoothstep(0.006,0.035+aa.x,e.x),smoothstep(0.006,0.035+aa.y,e.y)));
+	}
+	ALBEDO=tint.rgb*shade*(0.88+grain*0.20)*seam;
+}"""
+	upper_preview_mat.set_shader_parameter("mineral_map",mineral_map)
 	shared_rock=broken_rock_mesh()
 	# The remote mechanism needs silhouettes and glyphs, not close-up stone
 	# shading, texture samples, dynamic lights or a shadow-map redraw.
@@ -229,7 +263,7 @@ func set_light(t: float) -> void:
 		upper_distant_mode=distant
 		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		for mesh in upper_distant_batches:
-			mesh.material_override=ruin_mat if distant else stone_mat
+			mesh.material_override=upper_preview_mat if distant else stone_mat
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0) -> void:
@@ -409,11 +443,10 @@ func path_segment(parent: Node3D,a: float,b: float,width: float,light: bool,soli
 	var center:=(a+b)*0.5
 	var length:=a-b
 	var tint:=IVORY if light else DARK
-	# Tile tops sit at y=0; the dark foundation is recessed, never coplanar.
-	if light:
-		add_piece(parent,Vector3(0,-0.52,center),Vector3(width,1.04,length),tint)
-	else:
-		add_piece(parent,Vector3(0,-0.5525,center),Vector3(width,0.975,length),DARK_BLACK)
+	# Both cities share the same tile height and collision surface. Recess the
+	# base under the tiles in BOTH worlds: when inverted their coplanar top
+	# surfaces were seen from below as a flickering ceiling.
+	add_piece(parent,Vector3(0,-0.5525,center),Vector3(width,0.975,length),tint if light else DARK_BLACK)
 	for i in range(int(ceil(length/1.7))):
 		var z: float=a-(float(i)+0.5)*length/ceilf(length/1.7)
 		for k in range(3):
@@ -456,6 +489,24 @@ func pillar(parent: Node3D,p: Vector3,h: float,w: float,light: bool) -> void:
 			var relief_pos:=p+Vector3(0,y,w*0.54)
 			add_piece(parent,relief_pos,Vector3(w*0.44,w*0.44,0.16),DARK_BLACK,0.30,Basis(Vector3.BACK,PI*0.25))
 			gold(parent,relief_pos+Vector3(0,0,0.09),Vector3(w*0.20,w*0.20,0.05),Basis(Vector3.BACK,PI*0.25))
+
+func inward_relief(p: Vector3,side: float,h: float,variant: int) -> void:
+	var basis:=Basis(Vector3.UP,-side*PI*0.5)
+	var center:=p+Vector3(-side*1.045,h*0.56,0)
+	add_piece(lower,center,Vector3(1.02,1.78,0.10),DARK_BLACK,0.30,basis)
+	add_piece(lower,center+basis*Vector3(0,0,0.075),Vector3(0.78,1.52,0.11),DARK,0.30,basis)
+	for side_edge in [-1.0,1.0]:
+		add_piece(lower,center+basis*Vector3(side_edge*0.46,0,0.12),Vector3(0.09,1.66,0.11),DARK_EDGE,0.30,basis)
+		add_piece(lower,center+basis*Vector3(0,side_edge*0.80,0.12),Vector3(0.98,0.11,0.11),DARK_EDGE,0.30,basis)
+	if variant%2==0:
+		for i in range(8):
+			var a:=TAU*(float(i)+0.5)/8.0
+			var pos:=center+basis*Vector3(cos(a)*0.29,sin(a)*0.43,0.17)
+			gold(lower,pos,Vector3(0.23,0.051,0.035),basis*Basis(Vector3.BACK,a-PI*0.5))
+		gold(lower,center+basis*Vector3(0,0,0.17),Vector3(0.18,0.18,0.055),basis*Basis(Vector3.BACK,PI*0.25))
+	else:
+		for i in range(3):
+			gold(lower,center+basis*Vector3(0,(float(i)-1.0)*0.44,0.17),Vector3(0.23,0.23,0.05),basis*Basis(Vector3.BACK,PI*0.25))
 
 func temple(parent: Node3D,p: Vector3,w: float,h: float,d: float,light: bool,variant: int) -> void:
 	var tint:=IVORY if light else DARK
@@ -516,16 +567,17 @@ func build_lower() -> void:
 				if broken and k>=2: continue
 				add_piece(lower,p+Vector3(side*2.7,0.4+float(k)*3.15,0),Vector3(4.9,3.10,5.82),DARK_BLACK.lerp(DARK,0.14*float(k)))
 			pillar(lower,p,6.9 if broken else 12.0,2.0,false)
+			inward_relief(p,side,6.9 if broken else 12.0,i)
 			if broken:
 				# The torn-off upper shaft remains suspended over its broken capital.
 				var shaft:=Node3D.new()
 				lower.add_child(shaft)
-				shaft.position=p+Vector3(-side*0.30,9.4,0.45)
+				shaft.position=Vector3(side*4.05,6.65,z+0.45)
 				shaft.rotation=Vector3(0.17,-side*PI*0.5,side*0.31)
 				floating.append(shaft)
 				floating_origins.append(shaft.position)
 				floating_rotations.append(shaft.rotation)
-				relic_fragment(shaft,1.48,0)
+				relic_fragment(shaft,0.95,0)
 				debris(lower,Vector3(side*5.0,10.3,z-0.65),Vector3(4.7,1.2,3.0),Vector3(0.14,0.12,side*0.23),DARK_BLACK)
 			else:
 				add_piece(lower,p+Vector3(side*1.2,11.2,0),Vector3(5.2,0.82,5.0),DARK_EDGE)
@@ -576,12 +628,20 @@ func build_lower() -> void:
 		var f:=Node3D.new()
 		lower.add_child(f)
 		var side:=-1.0 if i%2==0 else 1.0
-		f.position=Vector3(side*(5.3+float(i%4)*2.7),2.5+float(i%5)*1.45,-4.5-float(i)*4.3)
+		var z:=-4.5-float(i)*4.3
+		# Keep the whole animated silhouette in free air, not inside the
+		# column rows at x=+/-7.2 or the outer buildings near the sanctuary.
+		if z>-42.0:
+			f.position=Vector3(side*4.15,2.4+float(i%3)*1.65,z)
+		elif z>-59.0:
+			f.position=Vector3(side*4.55,8.7+float(i%2)*0.65,z)
+		else:
+			f.position=Vector3(side*(9.5+float(i%2)*2.1),16.7+float(i%2)*1.2,z)
 		f.rotation=Vector3(0.12*float(i%3),-side*PI*0.5+0.22*float(i%3),0.18*side)
 		floating.append(f)
 		floating_origins.append(f.position)
 		floating_rotations.append(f.rotation)
-		var scale_factor:=0.7+float(i%5)*0.34
+		var scale_factor:=0.72+float(i%3)*0.10 if z>-59.0 else 1.0+float(i%3)*0.18
 		if i%4!=3:
 			relic_fragment(f,scale_factor,i)
 		else:
@@ -690,8 +750,8 @@ func build_gravity_puzzle() -> void:
 				gold(g,pos+Vector3(0,0,0.26),Vector3(0.25,0.09,0.06),Basis(Vector3.BACK,a-PI*0.5))
 	var core:=MeshInstance3D.new()
 	var stone:=SphereMesh.new()
-	stone.radius=0.78
-	stone.height=1.56
+	stone.radius=1.02
+	stone.height=2.04
 	stone.radial_segments=12
 	stone.rings=6
 	core.mesh=stone
@@ -732,7 +792,7 @@ func animate_awakening() -> void:
 	engine_root.show()
 	var rise:=smoothstep(0.65,5.0,age)
 	var retreat:=smoothstep(6.55,AWAKEN_TIME,age)
-	engine_root.position=Vector3(ENGINE_CENTER.x,lerpf(-8.5,ENGINE_CENTER.y,rise),ENGINE_CENTER.z).lerp(ENGINE_DEPARTURE,retreat)
+	engine_root.position=Vector3(ENGINE_CENTER.x,lerpf(-8.5,ENGINE_CENTER.y,rise),ENGINE_CENTER.z).lerp(ENGINE_REST,retreat)
 	engine_root.rotation.y=0.38*retreat
 	for i in range(engine_parts.size()):
 		var delay:=float(i%4)*0.22
@@ -896,8 +956,8 @@ func player_cinematic_position() -> Vector3:
 func advance(delta: float) -> void:
 	elapsed+=delta
 	for i in range(floating.size()):
-		floating[i].position=floating_origins[i]+Vector3(0.15*sin(elapsed*0.48+i),0.55*sin(elapsed*0.57+i),0.18*cos(elapsed*0.35+i))
-		floating[i].rotation=floating_rotations[i]+Vector3(0.14*sin(elapsed*0.21+i),0.27*sin(elapsed*0.19+i),0.10*sin(elapsed*0.31+i))
+		floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),0.32*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
+		floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),0.07*sin(elapsed*0.31+i))
 	for i in range(living_rings.size()):
 		living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
 	for i in range(blocks.size()):
@@ -905,16 +965,14 @@ func advance(delta: float) -> void:
 			var side:=-1.0 if i==0 else 1.0
 			blocks[i].position=Vector3(side*4.25,3.1+0.20*sin(elapsed*0.9+i),GAP_Z[i])
 			blocks[i].rotation=Vector3(0.25,side*0.22,side*0.19+0.025*sin(elapsed*0.63+i))
-	if engine_awake and engine_departed<ENGINE_DEPART_TIME:
-		engine_departed=minf(engine_departed+delta,ENGINE_DEPART_TIME)
-		var distance_mix:=smoothstep(0.0,ENGINE_DEPART_TIME,engine_departed)
-		engine_root.position=ENGINE_DEPARTURE.lerp(ENGINE_HORIZON,distance_mix)
-		engine_root.rotation.y=0.38+engine_departed*0.14
-		engine_root.rotation.z=0.10*sin(engine_departed*0.33)
-		engine_core_mat.emission_energy_multiplier=(1.55+0.22*sin(elapsed*1.2))*(1.0-distance_mix*0.78)
-		engine_light.light_energy=0.45*(1.0-distance_mix)
-		if engine_departed>=ENGINE_DEPART_TIME:
-			engine_root.hide()
+	# The heart remains a permanent landmark. Keep its silhouette front-facing
+	# with a gentle yaw, while the two internal gimbals rotate continuously.
+	if engine_awake:
+		engine_elapsed+=delta
+		engine_root.position=ENGINE_REST+Vector3(0.12*sin(engine_elapsed*0.22),0.28*sin(engine_elapsed*0.32),0)
+		engine_root.rotation=Vector3(0.08*sin(engine_elapsed*0.30),0.38+0.24*sin(engine_elapsed*0.22),engine_elapsed*0.045)
+		engine_core_mat.emission_energy_multiplier=1.85+0.22*sin(elapsed*1.2)
+		engine_light.light_energy=0.0
 		for i in range(engine_gimbals.size()):
 			engine_gimbals[i].rotation+=Vector3(0.16,-0.128,0.072)*delta
 	if active<0: return
