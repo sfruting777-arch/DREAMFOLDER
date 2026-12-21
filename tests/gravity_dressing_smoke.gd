@@ -204,13 +204,19 @@ func run() -> void:
 	if not verify(sunny.sky_garden.water_audio.playing and sunny.sky_garden.bird_audio.playing and sunny.sky_garden.water_audio.max_distance<12.0,"garden ambience plays only locally"): return
 	if not verify(sunny.sky_garden.get_node("Water").mesh!=null and sunny.sky_garden.get_node("FlowingJets").mesh!=null,"fountain has water and ten modeled jets"): return
 	var library=sunny.consciousness_sanctuary
-	if not verify(is_instance_valid(library) and library.is_visible_in_tree() and library.arch_count==4 and library.shelf_book_count==168,"right terrace contains four open library arches and 168 shelved books"): return
+	if not verify(is_instance_valid(library) and library.is_visible_in_tree() and library.arch_count==4 and library.shelf_count==2 and library.shelf_book_count>40 and library.shelf_book_count<66,"right terrace keeps only two open-backed end bookcases"): return
 	if not verify(library.page_roots.size()==2 and library.has_node("StoneChronicle/ChapterOneRelief") and library.has_node("StoneChronicle/ChapterTwoRelief"),"stone chronicle visibly represents both chapters on separate pages"): return
-	if not verify(library.floating_books.size()==6 and library.mechanisms.size()==2 and library.folding_frames.size()==3,"sanctuary has six floating folios, a gyroscope and a three-frame fold engine"): return
+	if not verify(library.floating_books.size()==4 and library.mechanisms.size()==2 and library.folding_frames.size()==3,"sanctuary has four floating folios, a gyroscope and a three-frame fold engine"): return
+	if not verify(library.monument_count==2 and library.folio_wings.size()==4 and library.drifting_volumes.size()==2,"two central ancient monuments and two animated shelf volumes replace the crowded bookcases"): return
+	var old_wing: float=library.folio_wings[1][0].rotation.z
 	var old_book_pos: Vector3=library.floating_books[0].position
 	var old_engine: Vector3=library.mechanisms[1].rotation
 	library.advance(1.0)
 	if not verify(old_book_pos.distance_to(library.floating_books[0].position)>0.005 and old_engine.distance_to(library.mechanisms[1].rotation)>0.1,"folios levitate and mechanisms rotate on the shared clock"): return
+	if not verify(absf(library.folio_wings[1][0].rotation.z-old_wing)>0.01,"levitating folio pages gently flutter on their own hinges"): return
+	for monument in library.monument_positions:
+		var sight:=PhysicsRayQueryParameters3D.create(sunny.to_global(monument+Vector3(-1.4,1.38,0)),sunny.to_global(monument+Vector3(0.95,1.38,0)),2)
+		if not verify(space.intersect_ray(sight).is_empty(),"central alcove is physically open above the low monument"): return
 	var right_aisle:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(9.55,-0.10,-51.0)),sunny.to_global(Vector3(9.55,-0.10,-72.0)),2)
 	if not verify(space.intersect_ray(right_aisle).is_empty(),"right library retains an uninterrupted promenade between stair entrances"): return
 	var exhibit_ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(10.0,-0.10,-60.0)),sunny.to_global(Vector3(14.4,-0.10,-60.0)),2)

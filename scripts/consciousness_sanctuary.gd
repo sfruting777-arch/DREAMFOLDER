@@ -16,6 +16,13 @@ var clock:=0.0
 var exhibit_positions: Array[Vector3]=[]
 var arch_count:=0
 var shelf_book_count:=0
+var shelf_count:=0
+var monument_count:=0
+var shelf_positions: Array[Vector3]=[]
+var monument_positions: Array[Vector3]=[]
+var folio_wings: Array[Array]=[]
+var drifting_volumes: Array[Node3D]=[]
+var volume_homes: Array[Vector3]=[]
 
 func mat(color: Color,roughness: float=0.7,metal: float=0.0,glow: float=0.0) -> StandardMaterial3D:
 	var m:=StandardMaterial3D.new()
@@ -131,41 +138,114 @@ func library(collider: Callable) -> void:
 			piece(p,"ivory",Vector3(16.47,y,zz),Vector3(1.56,0.36,0.48),b)
 			piece(p,"teal",Vector3(15.66,y,zz),Vector3(0.05,0.24,0.46),b)
 			piece(p,"gold",Vector3(15.62,FLOOR+3.22+sin(a)*(radius-0.16),z+cos(a)*(radius-0.16)),Vector3(0.055,0.085,0.45),b)
-		# Open top above actual low shelves; the sky and adjoining temples
-		# remain visible through each alcove.
-		piece(p,"stone",Vector3(16.83,FLOOR+0.94,z),Vector3(0.82,1.8,3.56))
-		piece(p,"navy",Vector3(16.39,FLOOR+1.00,z),Vector3(0.09,1.62,3.30))
-		for level in range(3):
-			var yy:=FLOOR+0.27+float(level)*0.54
-			piece(p,"ivory",Vector3(16.45,yy,z),Vector3(0.76,0.08,3.47))
-			piece(p,"gold",Vector3(16.055,yy+0.025,z),Vector3(0.035,0.04,3.42))
-			for j in range(14):
-				var h:=0.24+float((j*7+i*3+level)%6)*0.032
-				var pos:=Vector3(16.27,yy+0.045+h*0.5,z-1.48+float(j)*0.228)
-				var key: String=["wine","green","blue","ink"][(j+i+level)%4]
-				piece(p,key,pos,Vector3(0.29,h,0.16))
-				piece(p,"gold",pos+Vector3(-0.151,h*0.24,0),Vector3(0.012,0.023,0.14))
-				piece(p,"gold",pos+Vector3(-0.151,-h*0.24,0),Vector3(0.012,0.023,0.14))
-				shelf_book_count+=1
-		piece(p,"ivory",Vector3(16.43,FLOOR+1.93,z),Vector3(0.94,0.14,3.73))
-		piece(p,"gold",Vector3(15.94,FLOOR+1.92,z),Vector3(0.04,0.07,3.74))
-		collider.call(Vector3(16.52,FLOOR+0.98,z),Vector3(1.0,1.96,3.75),2)
-		# An open levitating folio under every arch.
-		float_book(Vector3(15.02,FLOOR+2.35,z),i)
+		if i==0 or i==3:
+			open_bookcase(z,i,collider)
+			float_book(Vector3(16.18,FLOOR+2.04,z),i)
+		else:
+			ancient_monument(z,i,collider)
+			float_book(Vector3(16.35,FLOOR+1.57,z),i)
 	flush(self,static_parts)
 
-func small_book(parent: Node3D) -> void:
-	var parts: Dictionary={}
-	# Open folio with separate angled page blocks and central gilded spine.
-	piece(parts,"gold",Vector3.ZERO,Vector3(0.065,0.09,0.60))
+func open_bookcase(z: float,index: int,collider: Callable) -> void:
+	# Two narrow bookcases at the very ends. Open backs keep the skyline
+	# readable even behind the volumes. Unequal books and deliberate gaps.
+	shelf_count+=1
+	shelf_positions.append(Vector3(16.55,FLOOR,z))
+	var p:=static_parts
 	for side: float in [-1.0,1.0]:
-		var b:=Basis(Vector3.BACK,side*0.16)
+		piece(p,"stone",Vector3(16.63,FLOOR+0.84,z+side*1.37),Vector3(0.55,1.68,0.12))
+		piece(p,"gold",Vector3(16.34,FLOOR+0.84,z+side*1.37),Vector3(0.035,1.61,0.085))
+	piece(p,"stone",Vector3(16.62,FLOOR+0.10,z),Vector3(0.75,0.20,2.86))
+	piece(p,"ivory",Vector3(16.62,FLOOR+1.73,z),Vector3(0.78,0.14,2.90))
+	piece(p,"gold",Vector3(16.22,FLOOR+1.75,z),Vector3(0.035,0.055,2.87))
+	for level in range(3):
+		var yy:=FLOOR+0.24+float(level)*0.49
+		piece(p,"ivory",Vector3(16.62,yy,z),Vector3(0.59,0.08,2.78))
+		piece(p,"gold",Vector3(16.31,yy+0.025,z),Vector3(0.035,0.04,2.75))
+		for j in range(11):
+			if (j+level*2+index)%7==0 or (j==5 and level==1): continue
+			var h:=0.21+float((j*7+index*3+level)%6)*0.032
+			var w:=0.114+float((j+index+level)%4)*0.027
+			var pos:=Vector3(16.51,yy+0.045+h*0.5,z-1.17+float(j)*0.234)
+			var key: String=["wine","green","blue","ink"][(j+index+level)%4]
+			var lean:=Basis(Vector3.RIGHT,0.10 if j%5==2 else 0.0)
+			piece(p,key,pos,Vector3(0.31,h,w),lean)
+			piece(p,"paper",pos+Vector3(0.144,0,0),Vector3(0.029,h*0.88,w*0.78),lean)
+			for stripe: float in [-1.0,1.0]:
+				piece(p,"gold",pos+lean*Vector3(-0.161,stripe*h*0.28,0),Vector3(0.016,0.023,w*0.84),lean)
+			shelf_book_count+=1
+	# One small volume gently drifts out of the empty middle shelf slot.
+	var volume:=Node3D.new()
+	volume.name="LivingShelfVolume"+str(index)
+	add_child(volume)
+	var book_parts: Dictionary={}
+	piece(book_parts,"wine" if index==0 else "blue",Vector3.ZERO,Vector3(0.31,0.29,0.17))
+	piece(book_parts,"paper",Vector3(0.147,0,0),Vector3(0.023,0.26,0.14))
+	for h: float in [-0.09,0.09]:
+		piece(book_parts,"gold",Vector3(-0.16,h,0),Vector3(0.02,0.025,0.15))
+	flush(volume,book_parts)
+	volume.position=Vector3(16.12,FLOOR+0.91,z)
+	drifting_volumes.append(volume)
+	volume_homes.append(volume.position)
+	collider.call(Vector3(16.61,FLOOR+0.90,z),Vector3(0.81,1.80,2.90),2)
+
+func ancient_monument(z: float,index: int,collider: Callable) -> void:
+	# A low ancient stone lectern in each middle arch, rather than a wall.
+	# The upper portion of the opening remains completely unobstructed.
+	monument_count+=1
+	var center:=Vector3(16.35,FLOOR,z)
+	monument_positions.append(center)
+	var p:=static_parts
+	piece(p,"stone",center+Vector3.UP*0.10,Vector3(1.36,0.20,1.40))
+	piece(p,"gold",center+Vector3.UP*0.225,Vector3(1.16,0.05,1.20))
+	piece(p,"ivory",center+Vector3.UP*0.32,Vector3(1.04,0.15,1.08))
+	var pillar:=CylinderMesh.new()
+	pillar.radial_segments=4
+	pillar.bottom_radius=0.63
+	pillar.top_radius=0.47
+	pillar.height=0.57
+	var body:=mesh(self,"AncientStoneMonument",pillar,"ivory",center+Vector3.UP*0.665)
+	body.rotation.y=PI*0.25
+	piece(p,"stone",center+Vector3.UP*0.98,Vector3(0.95,0.13,1.00))
+	piece(p,"gold",center+Vector3.UP*1.056,Vector3(1.01,0.035,1.05))
+	# Recessed impression of an ancient tablet with a gilded glyph.
+	var face:=center+Vector3(-0.399,0.65,0)
+	piece(p,"gold",face,Vector3(0.035,0.43,0.39))
+	piece(p,"teal",face+Vector3(-0.025,0,0),Vector3(0.028,0.37,0.33))
+	var glyph:=face+Vector3(-0.049,0,0)
+	if index==1:
+		piece(p,"light",glyph,Vector3(0.021,0.13,0.13),Basis(Vector3.RIGHT,PI*0.25))
+		for side: float in [-1.0,1.0]:
+			piece(p,"gold",glyph+Vector3(0,0,side*0.10),Vector3(0.018,0.22,0.019))
+	else:
+		for side: float in [-1.0,1.0]:
+			piece(p,"gold",glyph+Vector3(0,0,side*0.066),Vector3(0.018,0.18,0.09),Basis(Vector3.RIGHT,side*0.22))
+		piece(p,"light",glyph+Vector3(-0.012,0,0),Vector3(0.016,0.19,0.018))
+	# Golden light traces the top of the stone below the levitating book.
+	ring(self,"MonumentSolarSeal",center+Vector3.UP*1.083,0.35,0.027,"light")
+	collider.call(center+Vector3.UP*0.54,Vector3(1.36,1.08,1.40),2)
+
+func small_book(parent: Node3D) -> Array:
+	var spine: Dictionary={}
+	piece(spine,"gold",Vector3.ZERO,Vector3(0.065,0.09,0.60))
+	flush(parent,spine)
+	var wings: Array=[]
+	# Both covers/pages now have genuine hinges at the spine. They flex
+	# gently as the whole folio hovers, rather than remaining one rigid slab.
+	for side: float in [-1.0,1.0]:
+		var wing:=Node3D.new()
+		wing.name="LeftPages" if side<0.0 else "RightPages"
+		parent.add_child(wing)
+		wing.rotation.z=side*0.16
+		var parts: Dictionary={}
 		var pos:=Vector3(side*0.235,0.075,0)
-		piece(parts,"teal",pos,Vector3(0.49,0.05,0.65),b)
-		piece(parts,"paper",pos+b*Vector3(0,0.052,0),Vector3(0.455,0.065,0.60),b)
+		piece(parts,"teal",pos,Vector3(0.49,0.05,0.65))
+		piece(parts,"paper",pos+Vector3(0,0.052,0),Vector3(0.455,0.065,0.60))
 		for j in range(7):
-			piece(parts,"ink",pos+b*Vector3(0,0.087,-0.225+float(j)*0.07),Vector3(0.31-float(j%3)*0.045,0.005,0.012),b)
-	flush(parent,parts)
+			piece(parts,"ink",pos+Vector3(0,0.087,-0.225+float(j)*0.07),Vector3(0.31-float(j%3)*0.045,0.005,0.012))
+		flush(wing,parts)
+		wings.append(wing)
+	return wings
 
 func float_book(p: Vector3,index: int) -> void:
 	var node:=Node3D.new()
@@ -173,7 +253,7 @@ func float_book(p: Vector3,index: int) -> void:
 	add_child(node)
 	node.position=p
 	node.rotation=Vector3(0.32,-PI*0.5,0)
-	small_book(node)
+	folio_wings.append(small_book(node))
 	floating_books.append(node)
 	book_homes.append(p)
 
@@ -305,8 +385,6 @@ func setup(collider: Callable) -> void:
 	stone_chronicle(collider)
 	invention(Vector3(12.6,FLOOR,-55.4),collider,0)
 	invention(Vector3(12.6,FLOOR,-68.5),collider,1)
-	float_book(Vector3(13.05,FLOOR+2.20,-63.8),4)
-	float_book(Vector3(11.70,FLOOR+2.25,-71.1),5)
 	advance(0.0)
 
 func set_day(t: float) -> void:
@@ -317,8 +395,16 @@ func advance(delta: float) -> void:
 	clock+=delta
 	for i in range(floating_books.size()):
 		var node:=floating_books[i]
-		node.position=book_homes[i]+Vector3.UP*(0.10*sin(clock*1.05+float(i)*1.3))
-		node.rotation=Vector3(0.32+sin(clock*0.48+i)*0.08,-PI*0.5+0.25*sin(clock*0.35+i),0.05*sin(clock*0.7+i))
+		var phase:=clock*0.90+float(i)*1.3
+		node.position=book_homes[i]+Vector3(0.055*sin(phase*0.71),0.10*sin(phase),0.065*cos(phase*0.65))
+		node.rotation=Vector3(0.32+sin(clock*0.48+i)*0.08,-PI*0.5+0.22*sin(clock*0.35+i),0.07*sin(clock*0.7+i))
+		for j in range(2):
+			var side: float=-1.0 if j==0 else 1.0
+			folio_wings[i][j].rotation.z=side*(0.20+0.16*sin(clock*1.65+float(i)*1.2+float(j)*0.13))
+	for i in range(drifting_volumes.size()):
+		var t:=clock*0.77+float(i)*PI
+		drifting_volumes[i].position=volume_homes[i]+Vector3(-0.12-0.10*sin(t),0.06*sin(t+0.7),0.0)
+		drifting_volumes[i].rotation=Vector3(0.0,0.10*sin(t),0.10*sin(t*0.75))
 	for i in range(mechanisms.size()):
 		mechanisms[i].rotation=Vector3(0.45+clock*(0.18+float(i)*0.13),clock*(0.38-float(i)*0.72),0.25)
 	for i in range(folding_frames.size()):
