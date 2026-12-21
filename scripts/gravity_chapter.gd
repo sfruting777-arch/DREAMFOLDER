@@ -31,6 +31,12 @@ const PUZZLE_TARGETS: Array[int]=[1,3,2]
 const PUZZLE_TURNS: Array[int]=[1,-1,2]
 const PUZZLE_NAMES: Array[String]=["Outer","Middle","Inner"]
 const WORLD_HEIGHT := 32.0
+# The columns' inward face sits at x = +/-6.2. Keep the decorated
+# arch faces visibly in front of it, not coplanar with that masonry.
+const SIDE_ARCH_X := 6.08
+const SIDE_ARCH_BODY := Vector3(0.70,0.61,0.52)
+const SIDE_ARCH_INSET := Vector3(0.17,0.46,0.42)
+const SIDE_ARCH_GOLD := Vector3(0.045,0.10,0.35)
 const PLAZA_Z := -51.0
 var world_pivot: Node3D
 var lower: Node3D
@@ -791,25 +797,32 @@ func temple(parent: Node3D,p: Vector3,w: float,h: float,d: float,light: bool,var
 		# Ruined lintels and displaced roof sections.
 		add_piece(parent,p+Vector3(w*0.25,h+2.7,0),Vector3(w*0.38,0.8,d*0.7),DARK_EDGE,0.0,Basis(Vector3.FORWARD,0.19))
 
-func shattered_side_arch(z: float,side: float,variation: int) -> void:
-	# Remains of a gallery arch in the recessed wall plane. The near edge
-	# stays behind the free-air band occupied by the moving fragments.
+func side_arch_layers(z: float,side: float,variation: int) -> Array[Array]:
+	# Place the ruined gallery on the inner face of the columns. At x=6.65
+	# the old trim plane coincided exactly with the column face at x=6.2.
+	# Stagger depth for all three layers and leave gaps between voussoirs.
+	var layers: Array[Array]=[]
 	var radius:=2.55
 	for i in range(13):
 		if (variation%2==0 and i in [5,6,7]) or (variation%2==1 and i in [2,3,10]): continue
 		var a:=PI*(float(i)+0.5)/13.0
-		var pos:=Vector3(side*6.65,3.35+sin(a)*radius,z+cos(a)*radius)
+		var pos:=Vector3(side*SIDE_ARCH_X,3.35+sin(a)*radius,z+cos(a)*radius)
 		var basis:=Basis(Vector3.RIGHT,-PI*0.5-a)
-		add_piece(lower,pos,Vector3(0.70,0.61,0.61),DARK_EDGE,0.0,basis)
-		add_piece(lower,pos-Vector3(side*0.37,0,0),Vector3(0.16,0.46,0.52),DARK_BLACK,0.30,basis)
+		layers.append([pos,SIDE_ARCH_BODY,DARK_EDGE,0.30,basis])
+		layers.append([pos-Vector3(side*0.40,0,0),SIDE_ARCH_INSET,DARK_BLACK,0.30,basis])
 		if i%2==0:
-			gold(lower,pos-Vector3(side*0.47,0,0),Vector3(0.045,0.10,0.42),basis)
-	# The carved stone at the base retains its ancient geometric seal.
+			layers.append([pos-Vector3(side*0.49,0,0),SIDE_ARCH_GOLD,GOLD,1.0,basis])
+	# The base blocks and diamonds use the same shadow-stable material.
 	for edge in [-1.0,1.0]:
-		var p:=Vector3(side*6.65,2.95,z+edge*radius)
-		add_piece(lower,p,Vector3(0.95,0.55,0.94),DARK_EDGE,0.30)
-		var face:=p-Vector3(side*0.50,0,0)
-		gold(lower,face,Vector3(0.05,0.25,0.25),Basis(Vector3.RIGHT,PI*0.25))
+		var p:=Vector3(side*SIDE_ARCH_X,2.95,z+edge*radius)
+		layers.append([p,Vector3(0.95,0.55,0.94),DARK_EDGE,0.30,Basis.IDENTITY])
+		var face:=p-Vector3(side*0.49,0,0)
+		layers.append([face,Vector3(0.05,0.25,0.25),GOLD,1.0,Basis(Vector3.RIGHT,PI*0.25)])
+	return layers
+
+func shattered_side_arch(z: float,side: float,variation: int) -> void:
+	for layer in side_arch_layers(z,side,variation):
+		fragment_piece(lower,layer[0],layer[1],layer[2],layer[3],layer[4])
 
 func build_lower() -> void:
 	path_segment(lower,3.0,-10.0,4.8,false)

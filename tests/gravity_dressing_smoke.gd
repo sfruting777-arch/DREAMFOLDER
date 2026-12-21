@@ -27,6 +27,24 @@ func run() -> void:
 	if not verify(chapter.fragment_batches.size()>12 and "shadows_disabled" in chapter.fragment_mat.shader.code,"detached stone uses stable shading"): return
 	for batch in chapter.fragment_batches:
 		if not verify(batch.material_override==chapter.fragment_mat and batch.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"fragment avoids moving shadow maps"): return
+	# Check all four recurring arches, not just the first screenshot.
+	var arch_blocks:=0
+	var arch_insets:=0
+	var arch_gold:=0
+	for i in range(4):
+		for layer in chapter.side_arch_layers(-1.25-float(i)*9.5,-1.0 if i%2==0 else 1.0,i):
+			var size: Vector3=layer[1]
+			var x:=absf(layer[0].x)
+			if size.is_equal_approx(chapter.SIDE_ARCH_BODY):
+				arch_blocks+=1
+				if not verify(is_equal_approx(x,chapter.SIDE_ARCH_X) and size.z<0.54,"arch voussoir has non-overlapping width and new depth"): return
+			elif size.is_equal_approx(chapter.SIDE_ARCH_INSET):
+				arch_insets+=1
+				if not verify(is_equal_approx(x,chapter.SIDE_ARCH_X-0.40) and x+size.x*0.5<6.2,"arch inset no longer intersects the column face"): return
+			elif size.is_equal_approx(chapter.SIDE_ARCH_GOLD):
+				arch_gold+=1
+				if not verify(is_equal_approx(x,chapter.SIDE_ARCH_X-0.49) and x+size.x*0.5<6.2,"gold strip lies in front of the column"): return
+	if not verify(arch_blocks==40 and arch_insets==40 and arch_gold==22,"all four shattered gallery arches use the corrected mesh layers"): return
 	var art: Node3D=chapter.abyss_dressing
 	var dust_count:=0
 	var skyline_count:=0
