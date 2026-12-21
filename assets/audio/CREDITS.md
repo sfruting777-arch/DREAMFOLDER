@@ -15,3 +15,10 @@ https://www.scottbuckley.com.au/
 https://creativecommons.org/licenses/by/4.0/
 
 Source MP3 provided for the game, transcoded to stereo Ogg Vorbis for mobile delivery. Game playback applies gain, looping and crossfades; composition is unchanged.
+
+'Wayfarer' by Scott Buckley — released under CC BY 4.0.
+https://www.scottbuckley.com.au/library/wayfarer/
+https://www.scottbuckley.com.au/
+https://creativecommons.org/licenses/by/4.0/
+
+Source MP3 provided for the game, transcoded to stereo Ogg Vorbis for mobile delivery. Game playback applies gain, looping and crossfades; composition is unchanged.

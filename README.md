@@ -14,3 +14,5 @@ Current version: original procedural placeholder sculptures, stylized procedural
 [And Then We Rest](https://www.scottbuckley.com.au/library/and-then-we-rest/) by Scott Buckley — released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). www.scottbuckley.com.au. Playback fades in and loops; source MP3 is unchanged.
 
 [Shadows and Dust](https://www.scottbuckley.com.au/library/shadows-and-dust/) by Scott Buckley — released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). www.scottbuckley.com.au. Transcoded to Ogg Vorbis; playback uses looping and crossfades. Full attribution: [assets/audio/CREDITS.md](assets/audio/CREDITS.md).
+
+[Wayfarer](https://www.scottbuckley.com.au/library/wayfarer/) by Scott Buckley — released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). www.scottbuckley.com.au. Transcoded to Ogg Vorbis; playback uses looping and crossfades.

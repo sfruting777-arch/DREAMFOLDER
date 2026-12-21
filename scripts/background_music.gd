@@ -6,11 +6,16 @@ const OUTRO_FADE := 2.0
 const MUSIC_GAIN := 0.4
 const DARK_GAIN := 0.40
 const DARK_MUSIC := preload("res://assets/audio/ShadowsAndDust.ogg")
+const LIGHT_GAIN := 0.40
+const LIGHT_MUSIC := preload("res://assets/audio/Wayfarer.ogg")
 var dark_player: AudioStreamPlayer
+var light_player: AudioStreamPlayer
+var chapter_mix:=0.0
+var chapter_was_active:=false
 var dark_mix:=0.0
 var credit_label: Label
 var credit_remaining:=0.0
-var dark_was_active:=false
+var credited_track:=-1
 
 func _ready() -> void:
 	var music := stream as AudioStreamMP3
@@ -28,6 +33,13 @@ func _ready() -> void:
 	dark_stream.loop=true
 	dark_player.volume_db=-80.0
 	add_child(dark_player)
+	light_player=AudioStreamPlayer.new()
+	light_player.name="LightWorldSoundtrack"
+	light_player.stream=LIGHT_MUSIC
+	var light_stream:=light_player.stream as AudioStreamOggVorbis
+	light_stream.loop=true
+	light_player.volume_db=-80.0
+	add_child(light_player)
 	# In-game attribution in addition to the full licence in CREDITS.md.
 	var credit_layer:=CanvasLayer.new()
 	credit_layer.layer=5
@@ -58,33 +70,53 @@ func target_dark_mix() -> float:
 		return light_mix if chapter.flipped else 1.0-light_mix
 	return 0.0 if chapter.flipped else 1.0
 
+func update_world_player(player: AudioStreamPlayer,weight: float,gain: float) -> void:
+	if weight>0.0001:
+		if not player.playing: player.play()
+		player.stream_paused=false
+	elif player.playing:
+		player.stream_paused=true
+	var pos:=player.get_playback_position()
+	var fade:=clampf(minf(pos/0.8,(player.stream.get_length()-pos)/3.0),0.0,1.0)
+	player.volume_db=linear_to_db(maxf(gain*fade*weight,0.0001))
+
 func _process(delta: float) -> void:
-	if not is_instance_valid(dark_player): return
+	if not is_instance_valid(dark_player) or not is_instance_valid(light_player): return
+	var chapter=get_parent().get("gravity")
+	var in_chapter:=is_instance_valid(chapter)
 	var target:=target_dark_mix()
-	var dark_active:=target>0.01
-	if dark_active and not dark_was_active:
-		if not dark_player.playing: dark_player.play()
-		dark_player.stream_paused=false
-		credit_remaining=6.0
-	dark_was_active=dark_active
-	dark_mix=move_toward(dark_mix,target,delta*0.65)
-	if dark_mix>0.001:
-		if not dark_player.playing: dark_player.play()
-		dark_player.stream_paused=false
-	if dark_mix<0.001 and target<0.001 and dark_player.playing:
-		dark_player.stream_paused=true
-	if dark_mix>0.999 and target>0.999:
+	if in_chapter and not chapter_was_active:
+		# Enter chapter II in its actual world, not through an unintended light cue.
+		dark_mix=target
+	chapter_was_active=in_chapter
+	chapter_mix=move_toward(chapter_mix,1.0 if in_chapter else 0.0,delta*0.65)
+	if in_chapter:
+		dark_mix=move_toward(dark_mix,target,delta*0.65)
+	# Two independent equal-power fades: I <-> II and dark <-> light.
+	var chapter_weight:=sin(chapter_mix*PI*0.5)
+	var dark_weight:=chapter_weight*sin(dark_mix*PI*0.5)
+	var light_weight:=chapter_weight*cos(dark_mix*PI*0.5)
+	var original_weight:=cos(chapter_mix*PI*0.5)
+	if original_weight<0.0001:
 		stream_paused=true
 	elif stream_paused:
 		stream_paused=false
 	var position_seconds := get_playback_position()
 	var remaining_seconds := stream.get_length() - position_seconds
 	var fade := clampf(minf((position_seconds - MUSIC_START) / INTRO_FADE, remaining_seconds / OUTRO_FADE), 0.0, 1.0)
-	# Smooth equal-power crossfade, preserving the chapter I soundtrack.
-	volume_db = linear_to_db(maxf(MUSIC_GAIN * fade * cos(dark_mix*PI*0.5), 0.0001))
-	var dark_pos:=dark_player.get_playback_position()
-	var dark_fade:=clampf(minf(dark_pos/0.8,(dark_player.stream.get_length()-dark_pos)/3.0),0.0,1.0)
-	dark_player.volume_db=linear_to_db(maxf(DARK_GAIN*dark_fade*sin(dark_mix*PI*0.5),0.0001))
+	volume_db=linear_to_db(maxf(MUSIC_GAIN*fade*original_weight,0.0001))
+	update_world_player(dark_player,dark_weight,DARK_GAIN)
+	update_world_player(light_player,light_weight,LIGHT_GAIN)
+	# Show attribution when a track becomes dominant. Both world tracks
+	# retain their playback position when the player returns to that world.
+	var dominant:=0 if not in_chapter else (1 if dark_mix>=0.5 else 2)
+	if dominant!=credited_track:
+		credited_track=dominant
+		if dominant>0:
+			credit_label.text=("Shadows and Dust" if dominant==1 else "Wayfarer")+" — Scott Buckley\nCC BY 4.0 · scottbuckley.com.au"
+			credit_remaining=6.0
+		else:
+			credit_remaining=0.0
 	credit_remaining=maxf(0.0,credit_remaining-delta)
 	credit_label.visible=credit_remaining>0.0
 	credit_label.modulate.a=clampf(minf(6.0-credit_remaining,credit_remaining)*1.5,0.0,1.0)
