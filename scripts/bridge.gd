@@ -1278,5 +1278,5 @@ func _physics_process(delta: float) -> void:
 	elif can_open_gate(): hint.text="Awaken the Gates of Time"
 	elif fold_available: hint.text="Fold the bridge to continue"
 	elif opened and not bridge_ready: hint.text="Space is unfolding..."
-	elif elapsed<7.0: hint.text="CHAPTER I  ·  BRIDGE OF DREAMS"
+	elif elapsed<7.0: hint.text="CHAPTER I  ·  BRIDGE OF MEMORIES"
 	else: hint.text=""

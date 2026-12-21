@@ -2403,7 +2403,7 @@ func hint_text(world_pos: Vector3) -> String:
 	if can_act(world_pos):
 		return "Bind the floating stone" if stage<2 else ("Return to the Fallen world" if flipped else "Ascend to the world of Light")
 	if flipped:
-		return "CHAPTER II  ·  ASCENDED CITY" if to_local(world_pos).z>-82.0 else "The city awaits..."
+		return "CHAPTER II  ·  THE INVERTED REALM" if to_local(world_pos).z>-82.0 else "The city awaits..."
 	return "Follow the ancient passage" if stage<2 else "Reach the gravity sanctuary"
 
 

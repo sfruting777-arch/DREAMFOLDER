@@ -1,4 +1,4 @@
-# DREAMFOLDER — Chapter I: Bridge of Dreams
+# DREAMFOLDER — Chapter I: Bridge of Memories
 
 Playable Godot 4 prototype for Xogot Jam 5 (FOLDABLE).
 Open project.godot in Godot/Xogot, then run the main scene.
