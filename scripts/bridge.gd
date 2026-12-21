@@ -1114,6 +1114,7 @@ func enter_gravity_chapter() -> void:
 	chapter_spell_bounds=fold_magic.particles.custom_aabb
 	fold_magic.particles.custom_aabb=AABB(Vector3(-12,-3,-475),Vector3(24,39,102))
 	scene_audio.reset_audio()
+	scene_audio.set_dark_world(true)
 	player.global_position=gravity.checkpoint()
 	player.velocity=Vector3.ZERO
 	yaw=0.0
@@ -1140,6 +1141,8 @@ func leave_gravity_chapter() -> void:
 	gravity.hide()
 	gravity.queue_free()
 	gravity=null
+	scene_audio.reset_audio()
+	scene_audio.set_dark_world(false)
 	for i in range(chapter_hidden.size()):
 		var child:=chapter_hidden[i]
 		if is_instance_valid(child):
@@ -1176,6 +1179,7 @@ func gravity_step(delta: float) -> void:
 	var was_cinematic:=gravity.cinematic()
 	var was_awakening:=gravity.awakening()
 	gravity.advance(delta)
+	scene_audio.set_dark_world(not gravity.flipped)
 	if not was_awakening and gravity.awakening(): scene_audio.play_gate()
 	player.rotation.y=yaw
 	if was_cinematic:

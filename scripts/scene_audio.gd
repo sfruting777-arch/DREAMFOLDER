@@ -10,6 +10,8 @@ const SPELL := preload("res://assets/audio/sfx/bridge_spell.wav")
 const GATE_ASSEMBLY := preload("res://assets/audio/sfx/gate_assembly.ogg")
 # Heel contacts measured on the existing 1.1667-second walk cycle.
 const CONTACTS := [0.015, 0.633333]
+const FOOTSTEP_BASE_DB := -30.5
+const DARK_FOOTSTEP_GAIN := 0.8
 var foot: AudioStreamPlayer
 var magic: AudioStreamPlayer
 var gate_sound: AudioStreamPlayer
@@ -19,7 +21,7 @@ var step_index := 0
 func _ready() -> void:
 	foot = AudioStreamPlayer.new()
 	foot.name = "StoneFootsteps"
-	foot.volume_db = -30.5 + linear_to_db(0.8) # 20% quieter amplitude
+	foot.volume_db = FOOTSTEP_BASE_DB
 	add_child(foot)
 	magic = AudioStreamPlayer.new()
 	magic.name = "BridgeSpell"
@@ -31,6 +33,13 @@ func _ready() -> void:
 	gate_sound.stream = GATE_ASSEMBLY
 	gate_sound.volume_db = -14.0
 	add_child(gate_sound)
+
+func set_dark_world(dark: bool) -> void:
+	# Same stone recordings and pitch in all worlds. Only the dark
+	# world's gain changes; the first chapter and sunny world stay at base.
+	var target_db:=FOOTSTEP_BASE_DB + (linear_to_db(DARK_FOOTSTEP_GAIN) if dark else 0.0)
+	if not is_equal_approx(foot.volume_db,target_db):
+		foot.volume_db=target_db
 
 func update_steps(walking: bool, animation_position: float) -> void:
 	if not walking:
@@ -64,6 +73,7 @@ func play_gate() -> void:
 
 func reset_audio() -> void:
 	last_position = -1.0
+	step_index = 0
 	foot.stop()
 	magic.stop()
 	gate_sound.stop()

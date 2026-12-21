@@ -21,6 +21,17 @@ func run() -> void:
 	# Make the existing chapter clock deterministic; explicit calls below
 	# exercise the same fold state machine used by the player's actions.
 	game.set_physics_process(false)
+	var audio=game.scene_audio
+	var base_db: float=audio.FOOTSTEP_BASE_DB
+	var dark_db: float=base_db+linear_to_db(0.8)
+	if not verify(is_equal_approx(audio.foot.volume_db,dark_db),"dark world alone starts 20 percent quieter"): return
+	audio.reset_audio()
+	audio.update_steps(true,0.0)
+	audio.update_steps(true,0.05)
+	var dark_sample: AudioStream=audio.foot.stream
+	var dark_pitch: float=audio.foot.pitch_scale
+	if not verify(dark_sample==audio.STEPS[0],"dark world uses original stone footstep recording"): return
+	audio.reset_audio()
 	var music=game.get_node("BackgroundMusic")
 	music._process(0.01)
 	if not verify(music.chapter_mix==1.0 and music.dark_mix==1.0 and music.volume_db<=-79.9 and (not music.playing or music.stream_paused) and music.dark_player.playing,"Chapter II starts exclusively with its own soundtrack"): return
@@ -94,6 +105,8 @@ func run() -> void:
 	chapter.advance(4.1)
 	await process_frame
 	if not verify(chapter.flipped and not art.visible and not chapter.cosmos_dome.visible and chapter.chapter_clouds[0].visible and chapter.lower_colliders[0].disabled and not chapter.upper_colliders[0].disabled,"light world has no new decor and correct floor"): return
+	game.gravity_step(0.0)
+	if not verify(is_equal_approx(audio.foot.volume_db,base_db),"sunny world restores normal footsteps"): return
 	music._process(2.0)
 	if not verify(music.dark_mix==0.0 and music.light_player.playing and music.volume_db<=-79.9,"light soundtrack preserved; chapter I stays silent"): return
 	if not verify(chapter.begin(seal),"seal permits returning to dark world"): return
@@ -102,7 +115,13 @@ func run() -> void:
 	if not verify(not chapter.flipped and art.visible and chapter.cosmos_dome.visible and not chapter.chapter_clouds[0].visible and not chapter.block_colliders[1].disabled and chapter.upper_colliders[0].disabled,"dark world returns with solved gaps preserved"): return
 	# A cold launch has not played Chapter I at all. Returning to I must
 	# nevertheless start its track, and re-entering II must cut it immediately.
+	game.gravity_step(0.0)
+	if not verify(is_equal_approx(audio.foot.volume_db,dark_db),"returning to night restores lower gain"): return
 	game.leave_gravity_chapter()
+	if not verify(is_equal_approx(audio.foot.volume_db,base_db),"Chapter I original gain restored"): return
+	audio.update_steps(true,0.0)
+	audio.update_steps(true,0.05)
+	if not verify(audio.foot.stream==dark_sample and is_equal_approx(audio.foot.pitch_scale,dark_pitch),"both chapters use identical stone sample and pitch"): return
 	music._process(2.0)
 	if not verify(music.chapter_mix==0.0 and music.playing and not music.stream_paused,"return to Chapter I restores its soundtrack"): return
 	await process_frame
