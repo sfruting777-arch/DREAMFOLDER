@@ -79,6 +79,10 @@ func run() -> void:
 	var dust_count:=0
 	var skyline_count:=0
 	var vista: Node3D=art.get_node("AncientAbyssCity")
+	if not verify(vista.vista_mat!=chapter.ruin_mat and "shadows_disabled" in vista.vista_mat.shader.code and "vec2 aa=footprint;" in vista.vista_mat.shader.code and "length(fwidth(p))" in vista.vista_mat.shader.code,"distant island masonry filters fine seams, cracks and moving shadows independently"): return
+	for thickness in [1.2,2.1,2.3,2.8,3.3,5.0]:
+		var h: Vector3=vista.slab_heights(6.5,thickness)
+		if not verify(is_equal_approx(h.z-h.y,0.16) and is_equal_approx(h.z,maxf(6.5+thickness*0.5,6.5+thickness*0.43+0.16)) and h.y>h.x,"vista slab cap buries its foundation top without changing silhouette"): return
 	var groups:=vista.get_children()
 	for group in art.get_children():
 		if group!=vista: groups.append(group)

@@ -1516,7 +1516,11 @@ func build_abyss_dressing() -> void:
 	# Reuse Chapter I's actual monumental city generator and mesh library.
 	var vista:=DarkVista.new()
 	vista.name="AncientAbyssCity"
-	vista.vista_mat=ruin_mat
+	# Distant masonry must not sample moving shadows or subpixel seams.
+	vista.vista_mat=ShaderMaterial.new()
+	vista.vista_mat.shader=Shader.new()
+	vista.vista_mat.shader.code=ruin_mat.shader.code.replace("cull_back, diffuse_burley;", "cull_back, diffuse_burley, shadows_disabled;").replace("rows.x+=mod(floor(rows.y),2.0)*0.5;", "vec2 footprint=max(fwidth(rows),vec2(0.001));\n\t\t\trows.x+=mod(floor(rows.y),2.0)*0.5;").replace("vec2 aa=max(fwidth(rows),vec2(0.001));", "vec2 aa=footprint;").replace("smoothstep(0.12,0.32,max(aa.x,aa.y))", "smoothstep(0.035,0.14,max(aa.x,aa.y))").replace("ao*=1.0-crack*0.53;", "ao*=1.0-crack*0.53*(1.0-smoothstep(0.018,0.075,length(fwidth(p))));")
+	vista.vista_mat.set_shader_parameter("mineral_map",ruin_mat.get_shader_parameter("mineral_map"))
 	abyss_dressing.add_child(vista)
 
 	var mote:=ArrayMesh.new()
@@ -2449,6 +2453,20 @@ class DarkVista extends "res://scripts/ancient_city.gd":
 		site(Vector3(61,-32,-160),10,0.92,3,2)
 		flush_batches()
 		set_process(false)
+
+	# Keep the original upper silhouette, but bury the foundation's top
+	# halfway into the wider cornice. The 2.3 m archive slabs previously
+	# had just 1 mm of separation before site scaling.
+	func slab_heights(y: float, thickness: float) -> Vector3:
+		var top:=maxf(y+thickness*0.5,y+thickness*0.43+0.16)
+		return Vector3(y-thickness*0.5,top-0.16,top)
+
+	func slab(y: float, width: float, depth: float, thickness: float) -> void:
+		var h:=slab_heights(y,thickness)
+		box(Vector3(0,(h.x+h.y)*0.5,0),Vector3(width,h.y-h.x,depth),STONE)
+		box(Vector3(0,h.z-0.16,0),Vector3(width+0.65,0.32,depth+0.65),IVORY)
+		for side in [-1.0,1.0]:
+			gold(Vector3(0,y+thickness*0.28,side*(depth*0.5+0.1)),Vector3(width*0.95,0.17,0.14))
 
 	func island(pos: Vector3, size: Vector3, heading: float) -> void:
 		group=Transform3D(Basis(Vector3.UP,deg_to_rad(heading)),pos)
