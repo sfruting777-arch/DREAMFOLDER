@@ -29,6 +29,10 @@ var rune_materials: Array[ShaderMaterial]=[]
 var halo_nodes: Array[Node3D]=[]
 var glyph_motes: MultiMeshInstance3D
 var mote_centers: Array[Vector3]=[]
+var vault_bands: Array[MeshInstance3D]=[]
+var orbital_gimbals: Array[Node3D]=[]
+var energy_cores: Array[MeshInstance3D]=[]
+var energy_materials: Array[ShaderMaterial]=[]
 
 func mat(color: Color,roughness: float=0.7,metal: float=0.0,glow: float=0.0) -> StandardMaterial3D:
 	var m:=StandardMaterial3D.new()
@@ -48,6 +52,16 @@ func build_materials() -> void:
 	helper.free()
 	materials["gold"]=mat(Color("#c79949"),0.30,0.50)
 	materials["teal"]=mat(Color("#286778"),0.46,0.22)
+	# Stable satin materials on the arch; avoid harsh moving specular glints.
+	materials["arch_gold"]=mat(Color("#c59b54"),0.65,0.20)
+	materials["arch_teal"]=mat(Color("#367e91"),0.72,0.06)
+	materials["engine_brass"]=mat(Color("#b98c46"),0.40,0.50)
+	materials["engine_dark"]=mat(Color("#364b53"),0.48,0.40)
+	materials["engine_enamel"]=mat(Color("#245e73"),0.46,0.22)
+	materials["engine_silver"]=mat(Color("#b9c6b9"),0.42,0.35)
+	materials["engine_trace"]=mat(Color("#83dce6"),0.42,0.08,0.65)
+	materials["engine_trace_gold"]=mat(Color("#eec36a"),0.42,0.08,0.55)
+	material_orbital_traces()
 	materials["navy"]=mat(Color("#273e50"),0.86)
 	materials["paper"]=mat(Color("#cbb58c"),0.92)
 	materials["ink"]=mat(Color("#826847"),0.8)
@@ -141,7 +155,7 @@ void fragment(){
 	n.material_override=m
 	return n
 
-func arc_band(center: Vector3,r: float,thickness: float,depth: float,key: String,label: String) -> void:
+func arc_band(center: Vector3,r: float,thickness: float,depth: float,key: String,label: String,half_span: float) -> void:
 	# Each voussoir is a true curved wedge; no teeth protrude into the opening.
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -152,13 +166,19 @@ func arc_band(center: Vector3,r: float,thickness: float,depth: float,key: String
 		for x: float in [-depth*0.5,depth*0.5]:
 			for rr: float in [r-thickness*0.5,r+thickness*0.5]:
 				for angle: float in [a,b]:
-					pts.append(Vector3(x,sin(angle)*rr,cos(angle)*rr))
+					# Shared springers: adjacent arches must never cross the centre plane.
+					pts.append(Vector3(x,sin(angle)*rr,clampf(cos(angle)*rr,-half_span,half_span)))
 		for face: Array in [[0,2,3,1],[4,5,7,6],[0,1,5,4],[2,6,7,3],[0,4,6,2],[1,3,7,5]]:
-			for j: int in [0,2,1,0,3,2]:
-				st.add_vertex(pts[face[j]])
+			for tri: Array in [[0,2,1],[0,3,2]]:
+				var va: Vector3=pts[face[tri[0]]]
+				var vb: Vector3=pts[face[tri[1]]]
+				var vc: Vector3=pts[face[tri[2]]]
+				if (vb-va).cross(vc-va).length_squared()<0.0000000001: continue
+				for v: Vector3 in [va,vb,vc]: st.add_vertex(v)
 	st.generate_normals()
 	var n:=mesh(self,label,st.commit(),key,center)
 	n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if key=="ivory" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vault_bands.append(n)
 
 func piece(parts: Dictionary,key: String,p: Vector3,size: Vector3,basis:=Basis.IDENTITY) -> void:
 	if not parts.has(key): parts[key]=[]
@@ -234,17 +254,22 @@ func library(collider: Callable) -> void:
 			piece(p,"ivory",Vector3(row,FLOOR+3.09,z),Vector3(0.78,0.22,0.78))
 			piece(p,"gold",Vector3(row,FLOOR+3.22,z),Vector3(0.70,0.065,0.70))
 			collider.call(Vector3(row,FLOOR+1.50,z),Vector3(0.75,3.0,0.75),2)
+		if i>0 and i<4:
+			# One solid seam shared by both arcs, rather than two overlapping
+			# arcs and their coplanar turquoise/gilt faces at this junction.
+			piece(p,"ivory",Vector3(16.47,FLOOR+3.70,z),Vector3(1.49,0.96,0.048))
+			piece(p,"arch_gold",Vector3(15.52,FLOOR+3.69,z),Vector3(0.045,0.93,0.050))
 	for i in range(4):
 		var z:=front-(float(i)+0.5)*bay
 		arch_count+=1
 		# Vaults: warm pale voussoirs, slim turquoise inset and gilt intrados.
-		arc_band(Vector3(16.47,FLOOR+3.22,z),bay*0.5,0.38,1.56,"ivory","StoneVault")
-		arc_band(Vector3(15.66,FLOOR+3.22,z),bay*0.5,0.25,0.07,"teal","EnamelArchivolt")
+		arc_band(Vector3(16.47,FLOOR+3.22,z),bay*0.5,0.38,1.56,"ivory","StoneVault",bay*0.5-0.026)
+		arc_band(Vector3(15.66,FLOOR+3.22,z),bay*0.5,0.25,0.07,"arch_teal","EnamelArchivolt",bay*0.5-0.026)
 		for offset: float in [-0.155,0.155]:
-			arc_band(Vector3(15.60,FLOOR+3.22,z),bay*0.5+offset,0.042,0.065,"gold","GildedArchivolt")
+			arc_band(Vector3(15.60,FLOOR+3.22,z),bay*0.5+offset,0.042,0.065,"arch_gold","GildedArchivolt",bay*0.5-0.026)
 		for j in range(9):
 			var a:=PI*(float(j)+0.5)/9.0
-			piece(p,"gold",Vector3(15.55,FLOOR+3.22+sin(a)*bay*0.5,z+cos(a)*bay*0.5),Vector3(0.045,0.12,0.12),Basis(Vector3.RIGHT,PI*0.25))
+			piece(p,"arch_gold",Vector3(15.54,FLOOR+3.22+sin(a)*bay*0.5,z+cos(a)*bay*0.5),Vector3(0.045,0.12,0.12),Basis(Vector3.RIGHT,PI*0.25))
 		if i==0 or i==3:
 			open_bookcase(z,i,collider)
 			float_book(Vector3(16.18,FLOOR+2.04,z),i)
@@ -423,41 +448,144 @@ func base_exhibit(p: Vector3,collider: Callable,r: float=0.78) -> void:
 	exhibit_positions.append(p)
 	collider.call(p+Vector3.UP*0.60,Vector3((r+0.09)*2,1.2,(r+0.09)*2),2)
 
+func material_orbital_traces() -> void:
+	for i in range(2):
+		var m:=ShaderMaterial.new()
+		m.shader=Shader.new()
+		m.shader.code="""shader_type spatial;
+uniform vec3 tint: source_color;
+uniform float flow=1.;
+varying vec2 orbit;
+void vertex(){orbit=VERTEX.xz;}
+void fragment(){
+	float a=atan(orbit.y,orbit.x);
+	float phase=a+TIME*flow;
+	float wave=pow(.5+.5*cos(phase*2.),9.);
+	ALBEDO=tint*(.48+.30*wave);
+	EMISSION=tint*(.18+1.65*wave);
+	ROUGHNESS=.50;
+	METALLIC=.20;
+}"""
+		m.set_shader_parameter("tint",Color("#fbc56b") if i==0 else Color("#68d9ee"))
+		m.set_shader_parameter("flow",0.82 if i==0 else -0.75)
+		materials["orbital_trace_"+str(i)]=m
+
+func core_material(index: int) -> ShaderMaterial:
+	var m:=ShaderMaterial.new()
+	m.shader=Shader.new()
+	m.shader.code="""shader_type spatial;
+uniform vec3 deep_color: source_color;
+uniform vec3 bright_color: source_color;
+uniform float age=0.;
+varying vec3 local_pos;
+void vertex(){local_pos=VERTEX;}
+void fragment(){
+	vec3 p=normalize(local_pos);
+	float t=age*.40;
+	float swirl=sin(p.x*9.+sin(p.y*7.+t)*2.4+p.z*4.-t);
+	float weave=sin(p.z*13.-p.y*6.+swirl*1.9+t*.7);
+	float streams=pow(max(0.,.5+.5*swirl),5.);
+	float veins=pow(max(0.,.5+.5*weave),14.);
+	float cloud=.5+.5*sin(p.x*3.8+p.y*5.2+p.z*4.1+swirl*.75+t);
+	float edge=pow(1.-clamp(dot(normalize(NORMAL),normalize(VIEW)),0.,1.),2.4);
+	vec3 base=mix(deep_color,bright_color,cloud*.46+streams*.27);
+	ALBEDO=base;
+	EMISSION=base*(.26+.24*cloud)+bright_color*(veins*.68+edge*.58+streams*.20);
+	ROUGHNESS=.38;
+	METALLIC=.22;
+}"""
+	m.set_shader_parameter("deep_color",Color("#184766") if index==0 else Color("#283d68"))
+	m.set_shader_parameter("bright_color",Color("#91e3ef") if index==0 else Color("#eac076"))
+	energy_materials.append(m)
+	return m
+
+func energy_core(machine: Node3D,index: int) -> void:
+	var core:=SphereMesh.new()
+	core.radius=0.185
+	core.height=0.37
+	core.radial_segments=40
+	core.rings=20
+	var n:=mesh(machine,"ThoughtCore",core,"engine_dark",Vector3.ZERO)
+	n.material_override=core_material(index)
+	energy_cores.append(n)
+	# A slender surrounding armillary ring lends scale without covering the orb.
+	ring(machine,"CoreEquatorialHalo",Vector3.ZERO,0.225,0.013,"engine_trace" if index==0 else "engine_trace_gold",Vector3(0.36,0,0.55))
+
+func orbital_gimbal(machine: Node3D,index: int,r: float,tilt: Vector3) -> void:
+	var gimbal:=Node3D.new()
+	gimbal.name="IndependentGimbal"+str(index)
+	machine.add_child(gimbal)
+	gimbal.rotation=tilt
+	orbital_gimbals.append(gimbal)
+	var key: String="engine_enamel" if index==1 else "engine_brass"
+	# Smooth rings with raised gold rails, enamel and a moving energy channel.
+	ring(gimbal,"StructuralOrbit",Vector3.ZERO,r,0.065,key)
+	for side: float in [-1.0,1.0]:
+		ring(gimbal,"FineGildedRail",Vector3.ZERO,r+side*0.036,0.014,"engine_brass")
+	ring(gimbal,"OrbitEnergyChannel",Vector3(0,0.032,0),r,0.015,"orbital_trace_"+str(index%2))
+	ring(gimbal,"ReverseEnergyChannel",Vector3(0,-0.032,0),r,0.012,"orbital_trace_"+str(index%2))
+	var p: Dictionary={}
+	for j in range(24):
+		var a:=TAU*float(j)/24.0
+		var d:=Vector3(cos(a),0,sin(a))
+		var b:=Basis(Vector3.UP,-a)
+		for side: float in [-1.0,1.0]:
+			piece(p,"engine_brass",d*r+Vector3.UP*side*0.035,Vector3(0.027,0.008,0.012 if j%3!=0 else 0.021),b)
+		if j%6==0:
+			piece(p,"engine_dark",d*r,Vector3(0.085,0.083,0.065),b)
+			piece(p,"engine_trace" if index==1 else "engine_trace_gold",d*r+Vector3.UP*0.046,Vector3(0.029,0.012,0.028),b*Basis(Vector3.UP,PI*0.25))
+	flush(gimbal,p)
+
 func invention(p: Vector3,collider: Callable,index: int) -> void:
 	base_exhibit(p,collider,0.79)
+	# Two distinct ancient instruments with a common core technology.
 	var machine:=Node3D.new()
 	machine.name="MemoryGyroscope" if index==0 else "FoldEngine"
 	add_child(machine)
 	machine.position=p+Vector3.UP*1.60
 	mechanisms.append(machine)
-	var core:=SphereMesh.new()
-	core.radius=0.18
-	core.height=0.36
-	core.radial_segments=24
-	core.rings=12
-	mesh(machine,"ThoughtCore",core,"light",Vector3.ZERO)
+	energy_core(machine,index)
 	if index==0:
-		ring(machine,"Meridian",Vector3.ZERO,0.59,0.08,"gold",Vector3(PI*0.5,0,0))
-		ring(machine,"Equator",Vector3.ZERO,0.49,0.055,"teal")
-		ring(machine,"InnerAxis",Vector3.ZERO,0.40,0.05,"gold",Vector3(0,0,PI*0.5))
+		orbital_gimbal(machine,0,0.59,Vector3(PI*0.5,0,0))
+		orbital_gimbal(machine,1,0.49,Vector3.ZERO)
+		orbital_gimbal(machine,2,0.39,Vector3(0,0,PI*0.5))
 	else:
-		# The Fold Engine is a hinged, impossible-looking cube of three
-		# independent square frames. Its leaves continually unfold inward.
+		# Precision fold-engine frames: lighter gilded struts, sculpted
+		# mechanical hinge collars, engraved gold rails and cyan seams.
 		for i in range(3):
 			var frame:=Node3D.new()
 			frame.name="HingedFrame"+str(i+1)
 			machine.add_child(frame)
 			folding_frames.append(frame)
 			var parts: Dictionary={}
+			var joints: Dictionary={}
 			var r:=0.54-float(i)*0.105
-			var thickness:=0.055
+			var thickness:=0.046
 			for side: float in [-1.0,1.0]:
-				piece(parts,"gold",Vector3(side*r,0,0),Vector3(thickness,2*r,thickness))
-				piece(parts,"ivory",Vector3(0,side*r,0),Vector3(2*r,thickness,thickness))
+				piece(parts,"engine_brass",Vector3(side*r,0,0),Vector3(thickness,2*r,thickness))
+				piece(parts,"engine_silver",Vector3(0,side*r,0),Vector3(2*r,thickness,thickness))
+				for face: float in [-1.0,1.0]:
+					piece(parts,"engine_enamel",Vector3(side*r,0,face*0.026),Vector3(0.019,2*r-0.13,0.012))
+					piece(parts,"engine_enamel",Vector3(0,side*r,face*0.026),Vector3(2*r-0.13,0.019,0.012))
+					piece(parts,"engine_trace",Vector3(side*r,0,face*0.033),Vector3(0.006,2*r-0.16,0.004))
+					piece(parts,"engine_trace_gold",Vector3(0,side*r,face*0.033),Vector3(2*r-0.16,0.006,0.004))
 				for other: float in [-1.0,1.0]:
-					piece(parts,"teal",Vector3(side*r,other*r,0),Vector3(0.115,0.115,0.085))
-					piece(parts,"light",Vector3(side*r,other*r,0.052),Vector3(0.04,0.04,0.028),Basis(Vector3.BACK,PI*0.25))
+					var corner:=Vector3(side*r,other*r,0)
+					piece(joints,"engine_dark",corner,Vector3(0.12,0.12,0.105))
+					piece(joints,"engine_brass",corner,Vector3(0.095,0.095,0.12))
+					for face: float in [-1.0,1.0]:
+						piece(parts,"engine_trace",corner+Vector3(0,0,face*0.064),Vector3(0.041,0.041,0.012),Basis(Vector3.BACK,PI*0.25))
+				for j in range(3):
+					var t: float=(float(j)-1.0)*r*0.52
+					piece(parts,"engine_brass",Vector3(side*r,t,0.036),Vector3(0.027,0.009,0.009))
+					piece(parts,"engine_brass",Vector3(t,side*r,0.036),Vector3(0.009,0.027,0.009))
 			flush(frame,parts)
+			var joint:=SphereMesh.new()
+			joint.radius=0.5
+			joint.height=1.0
+			joint.radial_segments=12
+			joint.rings=6
+			flush(frame,joints,joint)
 
 func world_page(parent: Node3D,index: int) -> void:
 	var p: Dictionary={}
@@ -572,5 +700,12 @@ func advance(delta: float) -> void:
 				glyph_motes.multimesh.set_instance_transform(i*9+j,Transform3D(Basis(Vector3.UP,a).scaled(Vector3.ONE*scale_value),mote_centers[i]+offset))
 	for i in range(mechanisms.size()):
 		mechanisms[i].rotation=Vector3(0.45+clock*(0.18+float(i)*0.13),clock*(0.38-float(i)*0.72),0.25)
+	for i in range(orbital_gimbals.size()):
+		var tilt: float=[PI*0.5,0.0,PI*0.5][i]
+		var phase:=clock*(0.13+float(i)*0.07)
+		orbital_gimbals[i].rotation=Vector3(tilt+0.30*sin(phase+i),phase*(1.0 if i!=1 else -1.0),0.20*sin(phase*0.72) if i!=2 else PI*0.5+0.24*cos(phase))
+	for i in range(energy_cores.size()):
+		energy_cores[i].rotation.y=clock*(0.28 if i==0 else -0.23)
+		energy_materials[i].set_shader_parameter("age",clock+float(i)*2.0)
 	for i in range(folding_frames.size()):
 		folding_frames[i].rotation=Vector3(float(i)*PI/3.0+0.65*sin(clock*0.70+i),float(i)*PI/3.0+clock*0.13,0.16*sin(clock*0.48+i))

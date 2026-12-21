@@ -216,10 +216,17 @@ func run() -> void:
 	library.advance(0.016)
 	if not verify(absf(library.folio_gold.emission_energy_multiplier-before_breath)<0.04,"folio gilding fades smoothly frame to frame without flashing"): return
 	var old_phase: float=library.rune_materials[0].get_shader_parameter("time_phase")
+	if not verify(library.vault_bands.size()==16 and library.energy_cores.size()==2 and library.orbital_gimbals.size()==3,"all four arches and both upgraded relic mechanisms are present"): return
+	for band in library.vault_bands:
+		var bounds: AABB=band.mesh.get_aabb()
+		if not verify(bounds.position.z>=-2.450 and bounds.end.z<=2.450,"arch stone and ornament stop short of the neighbouring arch plane"): return
+	var old_gimbal: Vector3=library.orbital_gimbals[1].rotation
+	var old_core_age: float=library.energy_materials[0].get_shader_parameter("age")
 	var old_wing: float=library.folio_wings[1][0].rotation.z
 	var old_book_pos: Vector3=library.floating_books[0].position
 	var old_engine: Vector3=library.mechanisms[1].rotation
 	library.advance(1.0)
+	if not verify(old_gimbal.distance_to(library.orbital_gimbals[1].rotation)>0.03 and absf(float(library.energy_materials[0].get_shader_parameter("age"))-old_core_age)>0.9,"independent gimbals and core surface energy are animated"): return
 	if not verify(absf(float(library.rune_materials[0].get_shader_parameter("time_phase"))-old_phase)>1.0,"archive golden currents animate independently of camera"): return
 	if not verify(old_book_pos.distance_to(library.floating_books[0].position)>0.005 and old_engine.distance_to(library.mechanisms[1].rotation)>0.1,"folios levitate and mechanisms rotate on the shared clock"): return
 	if not verify(absf(library.folio_wings[1][0].rotation.z-old_wing)>0.01,"levitating folio pages gently flutter on their own hinges"): return
