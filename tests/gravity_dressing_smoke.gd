@@ -203,6 +203,18 @@ func run() -> void:
 	if not verify(sunny.sky_garden.visible and sunny.cloud_sea.visible and sunny.distant_day_city.visible,"sunlit garden and distant cloud city are active"): return
 	if not verify(sunny.sky_garden.water_audio.playing and sunny.sky_garden.bird_audio.playing and sunny.sky_garden.water_audio.max_distance<12.0,"garden ambience plays only locally"): return
 	if not verify(sunny.sky_garden.get_node("Water").mesh!=null and sunny.sky_garden.get_node("FlowingJets").mesh!=null,"fountain has water and ten modeled jets"): return
+	var library=sunny.consciousness_sanctuary
+	if not verify(is_instance_valid(library) and library.is_visible_in_tree() and library.arch_count==4 and library.shelf_book_count==168,"right terrace contains four open library arches and 168 shelved books"): return
+	if not verify(library.page_roots.size()==2 and library.has_node("StoneChronicle/ChapterOneRelief") and library.has_node("StoneChronicle/ChapterTwoRelief"),"stone chronicle visibly represents both chapters on separate pages"): return
+	if not verify(library.floating_books.size()==6 and library.mechanisms.size()==2 and library.folding_frames.size()==3,"sanctuary has six floating folios, a gyroscope and a three-frame fold engine"): return
+	var old_book_pos: Vector3=library.floating_books[0].position
+	var old_engine: Vector3=library.mechanisms[1].rotation
+	library.advance(1.0)
+	if not verify(old_book_pos.distance_to(library.floating_books[0].position)>0.005 and old_engine.distance_to(library.mechanisms[1].rotation)>0.1,"folios levitate and mechanisms rotate on the shared clock"): return
+	var right_aisle:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(9.55,-0.10,-51.0)),sunny.to_global(Vector3(9.55,-0.10,-72.0)),2)
+	if not verify(space.intersect_ray(right_aisle).is_empty(),"right library retains an uninterrupted promenade between stair entrances"): return
+	var exhibit_ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(10.0,-0.10,-60.0)),sunny.to_global(Vector3(14.4,-0.10,-60.0)),2)
+	if not verify(not space.intersect_ray(exhibit_ray).is_empty(),"stone chronicle pedestal has a physical barrier"): return
 	# Every tread has a single top surface. No former cap instances are
 	# allowed at the identical height; the collision slopes remain intact.
 	var tread_count:=0
@@ -307,6 +319,7 @@ func run() -> void:
 	sunny.advance(sunny.FLIP_TIME+0.05)
 	await process_frame
 	if not verify(not sunny.light_terraces.visible and sunny.night_rail_caps.visible and sunny.terrace_colliders[0].disabled,"night restores the original overhead skyline and disables terrace collisions"): return
+	if not verify(not library.is_visible_in_tree(),"the entire consciousness sanctuary hides in the dark world"): return
 	if not verify(not sunny.light_seal.visible and sunny.night_seal.visible,"night restores the original portal ornament"): return
 	for detail in sunny.day_detail_roots:
 		if not verify(not detail.visible,"new architecture and waterfalls remain exclusive to the Light world"): return

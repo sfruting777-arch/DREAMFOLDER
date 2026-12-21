@@ -7,6 +7,7 @@ const CLOUD_SHADER = preload("res://shaders/cumulus.gdshader")
 const CLOUD_TEXTURES = preload("res://scripts/cloud_sprites.gd")
 const SOLAR_SEAL = preload("res://scripts/ascended_seal.gd")
 const ISLAND_GROVES = preload("res://scripts/ascended_groves.gd")
+const SANCTUARY = preload("res://scripts/consciousness_sanctuary.gd")
 const GARDEN = preload("res://scripts/ascended_garden.gd")
 const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
@@ -71,6 +72,7 @@ var upper_preview_mat: ShaderMaterial
 var ascended_stone_mat: ShaderMaterial
 var light_terraces: Node3D
 var sky_garden: Node3D
+var consciousness_sanctuary: Node3D
 var light_seal: Node3D
 var night_seal: Node3D
 var day_detail_roots: Array[Node3D]=[]
@@ -524,6 +526,9 @@ void fragment() {
 	upper.add_child(sky_garden)
 	sky_garden.setup(terrace_collision)
 	sky_garden.make_rail_lanterns(garden_lantern_sites)
+	consciousness_sanctuary=SANCTUARY.new()
+	upper.add_child(consciousness_sanctuary)
+	consciousness_sanctuary.setup(terrace_collision)
 	island_groves=ISLAND_GROVES.new()
 	upper.add_child(island_groves)
 	island_groves.setup(sky_garden,island_tree_sites)
@@ -593,6 +598,7 @@ func set_light(t: float) -> void:
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
 	if is_instance_valid(sky_garden): sky_garden.set_day(t)
+	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.set_day(t)
 	if is_instance_valid(light_seal): light_seal.visible=t>0.56
 	if is_instance_valid(night_seal): night_seal.visible=t<=0.56
 	for detail in day_detail_roots: detail.visible=t>0.56
@@ -2274,6 +2280,7 @@ func player_cinematic_position() -> Vector3:
 func advance(delta: float) -> void:
 	elapsed+=delta
 	if is_instance_valid(sky_garden): sky_garden.advance(delta)
+	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(delta)
 	if is_instance_valid(island_groves): island_groves.advance(delta)
 	update_wake(delta)
 	for i in range(floating.size()):
