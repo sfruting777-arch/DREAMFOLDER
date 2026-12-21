@@ -5,6 +5,7 @@ extends Node3D
 const CITY_SHADER = preload("res://shaders/ancient_city.gdshader")
 const CLOUD_SHADER = preload("res://shaders/cumulus.gdshader")
 const CLOUD_TEXTURES = preload("res://scripts/cloud_sprites.gd")
+const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
 const DARK_EDGE := Color("#57585a")
 const DARK_BLACK := Color("#292a30")
@@ -81,6 +82,7 @@ var wake_direction:=-1.0
 var wake_energy:=0.0
 var core_wave_sent:=false
 var abyss_mist: Node3D
+var abyss_dressing: Node3D
 var elapsed := 0.0
 var stage := 0
 var active := -1
@@ -143,6 +145,15 @@ void fragment() {
 		}
 		ao*=1.0-crack*0.53;
 		col*=ao;
+	}
+	// Only the chipped debris uses the relief, reusing existing texture reads.
+	if(finish>0.40 && finish<0.50) {
+		float height=(broad*0.018+grain*0.012)*ao;
+		vec3 dx=dFdx(VERTEX), dy=dFdy(VERTEX);
+		vec3 u=cross(dy,NORMAL), v=cross(NORMAL,dx);
+		float det=dot(dx,u);
+		vec3 gradient=sign(det)*(u*dFdx(height)+v*dFdy(height));
+		NORMAL=normalize(max(abs(det),0.000001)*NORMAL-gradient);
 	}
 	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:mix(0.84,0.97,grain);
 	METALLIC=finish>0.75?0.16:0.0;
@@ -304,6 +315,7 @@ void fragment() {
 	build_upper()
 	build_clouds()
 	build_abyss_mist(mineral_map)
+	build_abyss_dressing()
 	flush_batches()
 	set_light(0.0)
 
@@ -350,6 +362,7 @@ func set_light(t: float) -> void:
 	sun.directional_shadow_max_distance=lerpf(43.0,125.0,t)
 	var distant:=t<0.5
 	if is_instance_valid(abyss_mist): abyss_mist.visible=t<0.8
+	if is_instance_valid(abyss_dressing): abyss_dressing.visible=t<0.72
 	if distant!=upper_distant_mode:
 		upper_distant_mode=distant
 		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -445,20 +458,23 @@ func broken_rock_mesh() -> ArrayMesh:
 	st.set_smooth_group(-1)
 	var profile: Array[Vector2]=[Vector2(-0.5,-0.22),Vector2(-0.24,-0.5),Vector2(0.36,-0.46),Vector2(0.5,0.06),Vector2(0.18,0.5),Vector2(-0.46,0.35)]
 	var top: Array[Vector3]=[]
+	var shoulder: Array[Vector3]=[]
 	var bottom: Array[Vector3]=[]
 	for i in range(profile.size()):
 		var v:=profile[i]
 		top.append(Vector3(v.x*0.79+0.06,0.36+0.13*sin(float(i)*2.2),v.y*0.85))
-		bottom.append(Vector3(v.x,-0.36+0.12*cos(float(i)*2.1),v.y))
+		var setback:=0.98 if i%3!=1 else 0.76
+		shoulder.append(Vector3(v.x*setback,0.05+0.17*sin(float(i)*1.8),v.y*setback))
+		bottom.append(Vector3(v.x*0.88,-0.36+0.12*cos(float(i)*2.1),v.y*0.91))
 	for i in range(profile.size()):
 		var j:=(i+1)%profile.size()
-		for v in [top[i],top[j],Vector3(0.02,0.5,0),bottom[j],bottom[i],Vector3(-0.04,-0.5,0),bottom[i],bottom[j],top[j],bottom[i],top[j],top[i]]:
+		for v in [top[i],top[j],Vector3(0.02,0.5,0),bottom[j],bottom[i],Vector3(-0.04,-0.5,0),bottom[i],bottom[j],shoulder[j],bottom[i],shoulder[j],shoulder[i],shoulder[i],shoulder[j],top[j],shoulder[i],top[j],top[i]]:
 			st.add_vertex(v)
 	st.generate_normals()
 	return st.commit()
 
 func debris(parent: Node3D,p: Vector3,size: Vector3,rotation: Vector3,tint: Color=DARK_EDGE) -> void:
-	add_piece(parent,p,size,tint,0.33,Basis.from_euler(rotation),5)
+	add_piece(parent,p,size,tint,0.44,Basis.from_euler(rotation),5)
 
 func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
 	# Fragments of an actual destroyed building: column capitals, carved slabs
@@ -505,8 +521,16 @@ func carved_rubble(p: Vector3,size: Vector3,side: float,variant: int,tilt: float
 		add_piece(lower,p+basis*Vector3(0,0,d*0.51),Vector3(w*0.78,h*0.76,0.12),DARK_BLACK,0.30,basis)
 		for edge in [-1.0,1.0]:
 			add_piece(lower,p+basis*Vector3(0,edge*h*0.34,d*0.56),Vector3(w*0.83,0.13,0.14),DARK_EDGE,0.30,basis)
+		# An interrupted diamond and worn bronze relief, distinct from puzzle runes.
 		var mark_size:=minf(w,h)*0.24
-		gold(lower,p+basis*Vector3(0,0,d*0.62),Vector3(mark_size,mark_size,0.045),basis*Basis(Vector3.BACK,PI*0.25))
+		var face_z:=d*0.51+0.071
+		for stroke in range(3):
+			var a:=PI*0.25+float(stroke)*PI*0.5
+			var mark:=Vector3(cos(a)*mark_size*0.52,sin(a)*mark_size*0.52,face_z)
+			add_piece(lower,p+basis*mark,Vector3(mark_size*0.78,0.032,0.032),BRONZE.darkened(0.22),0.30,basis*Basis(Vector3.BACK,a+PI*0.5))
+		for chip in range(2):
+			var mark:=Vector3(-w*0.27+float(chip)*w*0.12,-h*0.17,face_z)
+			add_piece(lower,p+basis*mark,Vector3(w*0.08,0.028,0.026),DARK_EDGE,0.30,basis*Basis(Vector3.BACK,0.7))
 		# The break is a coarse, irregular wedge on one edge.
 		add_piece(lower,p+basis*Vector3(w*0.48,-h*0.13,-d*0.04),Vector3(w*0.28,h*0.61,d*0.85),DARK_EDGE,0.33,basis,5)
 	else:
@@ -966,6 +990,88 @@ void fragment() {
 		abyss_mist.add_child(mist)
 		mist.position=Vector3(side*(7.0+float(i%3)*1.8),-4.6-float(i%2)*1.2,-7.0-float(i)*9.0) if i<6 else Vector3(0,-5.8,-65.0)
 		mist.rotation_degrees=Vector3(-66.0,side*8.0,0.0)
+
+func build_abyss_dressing() -> void:
+	# Decorative only: bounded batches under the lower world, no colliders,
+	# extra lights or shadow passes. Gaps preserve the altar's sightline.
+	abyss_dressing=Node3D.new()
+	abyss_dressing.name="DarkWorldDressing"
+	lower.add_child(abyss_dressing)
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=79107
+	var silhouette:=StandardMaterial3D.new()
+	silhouette.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	silhouette.vertex_color_use_as_albedo=true
+	for row in range(2):
+		var parts: Array[Transform3D]=[]
+		var tints: Array[Color]=[]
+		for side in [-1.0,1.0]:
+			for i in range(7):
+				var x:=float(side)*(16.0+float(row)*19.0+float(i%3)*6.5+rng.randf_range(-2,2))
+				var z:=-21.0-float(i)*12.0-float(row)*16.0+rng.randf_range(-2,2)
+				var base:=Vector3(x,-7.0-float(row)*4.0,z)
+				var w:=rng.randf_range(5.0,9.4)
+				var h:=rng.randf_range(7.0,17.5)
+				var yaw:=Basis(Vector3.UP,side*rng.randf_range(0.24,0.72))
+				var tone:=Color("#171c28").lerp(Color("#394353"),float(row)*0.53+rng.randf_range(0,0.25))
+				for j in range(2):
+					var column_h:=h*(1.0 if j==0 else rng.randf_range(0.42,0.81))
+					var dx:=(float(j)-0.5)*w*0.70
+					parts.append(Transform3D(yaw.scaled_local(Vector3(w*0.32,column_h,3.8)),base+yaw*Vector3(dx,column_h*0.5,0)))
+					tints.append(tone.darkened(float(j)*0.12))
+					# Misaligned cornice caps and fractured wall ends read as old ruins.
+					var lean:=yaw*Basis(Vector3.BACK,rng.randf_range(-0.35,0.35))
+					parts.append(Transform3D(lean.scaled_local(Vector3(w*0.48,0.9,4.4)),base+yaw*Vector3(dx+side*0.28,column_h,0)))
+					tints.append(tone.lightened(0.025))
+				parts.append(Transform3D(yaw.scaled_local(Vector3(w*0.96,1.25,5.6)),base))
+				tints.append(tone)
+				if i%3==0:
+					parts.append(Transform3D((yaw*Basis(Vector3.BACK,side*0.23)).scaled_local(Vector3(w*0.72,1.15,3.7)),base+yaw*Vector3(-w*0.15,h*0.65,0)))
+					tints.append(tone)
+		var unit:=BoxMesh.new()
+		unit.size=Vector3.ONE
+		add_abyss_batch("RuinedSkyline%d" % row,unit,silhouette,parts,tints)
+
+	var mote:=ArrayMesh.new()
+	var vertices:=PackedVector3Array([Vector3(-0.54,-0.31,0),Vector3(0.4,0.12,0),Vector3(-0.12,0.47,0),Vector3(0.02,-0.35,-0.37),Vector3(0.02,0.13,0.33)])
+	var faces:=PackedInt32Array([0,1,2,0,2,3,2,1,3,1,0,3,0,4,1,0,2,4,2,1,4])
+	var arrays: Array=[]
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX]=vertices
+	arrays[Mesh.ARRAY_INDEX]=faces
+	mote.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var dust_mat:=ShaderMaterial.new()
+	dust_mat.shader=DUST_SHADER
+	for zone in range(3):
+		var parts: Array[Transform3D]=[]
+		var tints: Array[Color]=[]
+		for i in range(32):
+			var side:=-1.0 if i%2==0 else 1.0
+			var p:=Vector3(side*rng.randf_range(2.65,5.8),rng.randf_range(-0.25,6.6),-float(zone)*18.0-rng.randf_range(0,18))
+			var size:=rng.randf_range(0.026,0.087)
+			var rot:=Basis.from_euler(Vector3(rng.randf()*TAU,rng.randf()*TAU,rng.randf()*TAU))
+			parts.append(Transform3D(rot.scaled_local(Vector3(size,size*0.75,size)),p))
+			tints.append(Color("#566172").lerp(Color("#8b8c8f"),rng.randf()))
+		add_abyss_batch("StoneDust%d" % zone,mote,dust_mat,parts,tints,true,rng)
+
+func add_abyss_batch(label: String,mesh: Mesh,mat: Material,parts: Array[Transform3D],tints: Array[Color],animated: bool=false,rng: RandomNumberGenerator=null) -> void:
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.use_colors=true
+	mm.use_custom_data=animated
+	mm.mesh=mesh
+	mm.instance_count=parts.size()
+	for i in range(parts.size()):
+		mm.set_instance_transform(i,parts[i])
+		mm.set_instance_color(i,tints[i])
+		if animated: mm.set_instance_custom_data(i,Color(rng.randf(),rng.randf(),0,1))
+	var node:=MultiMeshInstance3D.new()
+	node.name=label
+	node.multimesh=mm
+	node.material_override=mat
+	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if animated: node.extra_cull_margin=0.5
+	abyss_dressing.add_child(node)
 
 func wake_wave(local_z: float,strength: float=1.0,direction: float=-1.0) -> void:
 	wake_origin=global_position.z+local_z
