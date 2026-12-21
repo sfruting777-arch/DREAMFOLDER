@@ -199,11 +199,21 @@ func run() -> void:
 		if not verify(not space.intersect_ray(rail).is_empty(),"outer terrace guard prevents a fall"): return
 		var inner_rail:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(side*9.0,0.1,-60.0)),sunny.to_global(Vector3(side*7.0,0.1,-60.0)),2)
 		if not verify(not space.intersect_ray(inner_rail).is_empty(),"inner terrace edge is safe away from stairs"): return
+	# The garden is in the actual gravity world, not a detached screen.
+	if not verify(sunny.sky_garden.visible and sunny.cloud_sea.visible and sunny.distant_day_city.visible,"sunlit garden and distant cloud city are active"): return
+	if not verify(sunny.sky_garden.water_audio.playing and sunny.sky_garden.bird_audio.playing and sunny.sky_garden.water_audio.max_distance<12.0,"garden ambience plays only locally"): return
+	if not verify(sunny.sky_garden.get_node("Water").mesh!=null and sunny.sky_garden.get_node("FlowingJets").mesh!=null,"fountain has water and ten modeled jets"): return
+	var garden_ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(-10.0,-0.34,-60.0)),sunny.to_global(Vector3(-15.0,-0.34,-60.0)),2)
+	if not verify(not space.intersect_ray(garden_ray).is_empty(),"fountain blocks movement through the basin"): return
+	for x: float in [-9.8,-15.9]:
+		var bypass:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(x,-0.35,-58.5)),sunny.to_global(Vector3(x,-0.35,-62.0)),2)
+		if not verify(space.intersect_ray(bypass).is_empty(),"two walkable passages bypass the fountain"): return
 	var preview_seal: Vector3=sunny.to_global(Vector3(0,0.87,sunny.PLAZA_Z))
 	if not verify(sunny.begin(preview_seal),"preview seal teleports to the dark world"): return
 	sunny.advance(sunny.FLIP_TIME+0.05)
 	await process_frame
 	if not verify(not sunny.light_terraces.visible and sunny.night_rail_caps.visible and sunny.terrace_colliders[0].disabled,"night restores the original overhead skyline and disables terrace collisions"): return
+	if not verify(not sunny.sky_garden.visible and not sunny.cloud_sea.visible and not sunny.distant_day_city.visible and not sunny.sky_garden.water_audio.playing and not sunny.sky_garden.bird_audio.playing,"returning to darkness hides the entire new day vista and silences garden sounds"): return
 	if not verify(not sunny.flipped and not sunny.block_colliders[0].disabled and not sunny.block_colliders[1].disabled and sunny.gap_barriers[0].disabled and sunny.gap_barriers[1].disabled,"dark world retains both solved bridges"): return
 	if not verify(sunny.begin(preview_seal),"preview seal also teleports back to daylight"): return
 	sunny.advance(sunny.FLIP_TIME+0.05)

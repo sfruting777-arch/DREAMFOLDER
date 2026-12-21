@@ -5,6 +5,7 @@ extends Node3D
 const CITY_SHADER = preload("res://shaders/ancient_city.gdshader")
 const CLOUD_SHADER = preload("res://shaders/cumulus.gdshader")
 const CLOUD_TEXTURES = preload("res://scripts/cloud_sprites.gd")
+const GARDEN = preload("res://scripts/ascended_garden.gd")
 const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
 const DARK_EDGE := Color("#57585a")
@@ -67,6 +68,9 @@ var distant_relic_mat: ShaderMaterial
 var upper_preview_mat: ShaderMaterial
 var ascended_stone_mat: ShaderMaterial
 var light_terraces: Node3D
+var sky_garden: Node3D
+var cloud_sea: Node3D
+var distant_day_city: Node3D
 var night_rail_caps: Node3D
 var moving_temples: Array[Node3D]=[]
 var moving_temple_offsets: Array[float]=[]
@@ -358,8 +362,10 @@ varying vec3 local_normal;
 varying vec3 local_pos;
 varying vec4 tint;
 varying float finish;
+varying vec3 dimensions;
 void vertex(){
-	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
+	dimensions=vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
+	metric=VERTEX*dimensions;
 	local_normal=NORMAL;
 	local_pos=VERTEX;
 	tint=COLOR;
@@ -372,8 +378,8 @@ void fragment(){
 	float grain=texture(mineral_map,p*2.2).r;
 	float vein=texture(mineral_map,p*0.39+vec2(0.5,0.21)).r;
 	vec3 col=mix(tint.rgb,vec3(0.61,0.63,0.60),0.34)*0.74;
-	col*=0.91+broad*0.14+grain*0.07;
-	col=mix(col,col*0.80,(1.0-smoothstep(0.011,0.045,abs(vein-0.49)))*0.22);
+	col*=0.88+broad*0.19+grain*0.09;
+	col=mix(col,col*0.66,(1.0-smoothstep(0.011,0.045,abs(vein-0.49)))*0.43);
 	float ao=1.0;
 	ROUGHNESS=0.88;
 	METALLIC=0.0;
@@ -389,6 +395,7 @@ void fragment(){
 	}
 	if(finish>=0.41 && finish<0.65 && n.y>0.65){
 		// Recessed double-line perimeter, with occasional quiet diamond inlay.
+		col*=0.59;
 		vec2 q=abs(local_pos.xz);
 		float edge=max(q.x,q.y);
 		float aa=clamp(fwidth(edge),0.003,0.045);
@@ -397,7 +404,16 @@ void fragment(){
 			float d=abs(q.x+q.y-0.22);
 			line=max(line,1.0-smoothstep(0.009,0.009+aa,d));
 		}
-		col=mix(col,vec3(0.36,0.33,0.25),line*0.63);
+		col=mix(col,vec3(0.32,0.24,0.12),line*0.58);
+	}
+	// Tall intact pillars carry sun-script diamonds, only in daylight.
+	if(finish<0.25 && n.y<0.25 && dimensions.y>4.0 && max(dimensions.x,dimensions.z)<1.8){
+		vec2 q=vec2(n.x>n.z?local_pos.z:local_pos.x,local_pos.y);
+		float a=abs(q.x)*1.4+abs(q.y-0.24)*5.0;
+		float b=abs(q.x)*1.4+abs(q.y+0.24)*5.0;
+		float glyph=max(1.0-smoothstep(0.018,0.047,abs(a-0.28)),1.0-smoothstep(0.018,0.047,abs(b-0.28)));
+		float spine=(1.0-smoothstep(0.015,0.028,abs(q.x)))*step(abs(q.y),0.15);
+		col=mix(col,vec3(0.42,0.30,0.14),max(glyph,spine)*0.87);
 	}
 	if(finish>0.75){
 		col=tint.rgb*(0.78+0.10*broad);
@@ -439,7 +455,9 @@ void fragment() {
 	ember_mat.emission=Color("#bd8c50")
 	ember_mat.emission_energy_multiplier=0.34
 	foliage_mat=StandardMaterial3D.new()
-	foliage_mat.albedo_color=GREEN
+	foliage_mat.albedo_color=Color.WHITE
+	foliage_mat.vertex_color_use_as_albedo=true
+	foliage_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 	foliage_mat.roughness=0.92
 	build_lighting()
 	world_pivot=Node3D.new()
@@ -455,6 +473,10 @@ void fragment() {
 	build_lower()
 	build_gravity_puzzle()
 	build_upper()
+	sky_garden=GARDEN.new()
+	upper.add_child(sky_garden)
+	sky_garden.setup(terrace_collision)
+	build_day_vista(mineral_map)
 	build_clouds()
 	build_cosmos()
 	build_abyss_mist(mineral_map)
@@ -495,7 +517,7 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_3=0.52
 
 func set_light(t: float) -> void:
-	env.ambient_light_energy=lerpf(0.30,0.59,t)
+	env.ambient_light_energy=lerpf(0.30,0.50,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
 	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
 	env.fog_density=lerpf(0.010,0.003,t)
@@ -504,7 +526,7 @@ func set_light(t: float) -> void:
 	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
 	sky_mat.ground_bottom_color=Color("#101a2e").lerp(Color("#9cbcd3"),t)
 	sun.light_color=Color("#a4b4c8").lerp(Color("#fff0da"),t)
-	sun.light_energy=lerpf(0.51,1.14,t)
+	sun.light_energy=lerpf(0.51,0.96,t)
 	# In daylight the existing directional source points from the new heart
 	# toward the middle of the promenade. Stable direction, no moving shadow jitter.
 	var dark_basis:=Basis.from_euler(DARK_LIGHT_ROTATION*PI/180.0)
@@ -519,6 +541,9 @@ func set_light(t: float) -> void:
 	# Give the near path a larger share of the two dark-world shadow splits.
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
+	if is_instance_valid(sky_garden): sky_garden.set_day(t)
+	if is_instance_valid(cloud_sea): cloud_sea.visible=t>0.65
+	if is_instance_valid(distant_day_city): distant_day_city.visible=t>0.65
 	if is_instance_valid(night_rail_caps): night_rail_caps.visible=t<=0.56
 	for i in range(moving_temples.size()):
 		moving_temples[i].position.x=moving_temple_offsets[i]*smoothstep(0.35,0.95,t)
@@ -536,10 +561,10 @@ func set_light(t: float) -> void:
 	# Gardens are dormant while the opposite city hangs overhead. Bring
 	# their colour back with the dawn, without altering either world's lights.
 	var growth:=smoothstep(0.35,0.92,t)
-	foliage_mat.albedo_color=Color("#5d6269").lerp(GREEN,growth)
+	foliage_mat.albedo_color=Color("#83858a").lerp(Color("#bacda0"),growth)
 	for mesh in garden_batches:
 		mesh.visible=t>0.35
-		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if t>0.92 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if distant!=upper_distant_mode:
 		upper_distant_mode=distant
 		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -565,6 +590,7 @@ func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float
 		loose_entries.append([parent,item])
 
 func flush_batches() -> void:
+	var leaf_mesh:=GARDEN.leaf_cluster(723,125)
 	for data in batches.values():
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
@@ -575,12 +601,7 @@ func flush_batches() -> void:
 		if detached and kind in [0,3,6]:
 			mm.mesh=fragment_mesh
 		elif kind==2:
-			var ball:=SphereMesh.new()
-			ball.radius=0.5
-			ball.height=1.0
-			ball.radial_segments=10
-			ball.rings=5
-			mm.mesh=ball
+			mm.mesh=leaf_mesh
 		elif kind in [5,8,9]:
 			mm.mesh=rock_variants[0 if kind==5 else kind-7]
 		elif kind in [7,10]:
@@ -815,7 +836,7 @@ func path_segment(parent: Node3D,a: float,b: float,width: float,light: bool,soli
 		for i in range(int(ceil(length/1.7))):
 			var z: float=a-(float(i)+0.5)*length/ceilf(length/1.7)
 			for k in range(3):
-				add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.045,z),Vector3(width/3.0-0.027,0.09,length/ceil(length/1.7)-0.027),tint.lerp(PALE,float((i+2*k)%4)*0.11),0.44 if k==1 else 0.54,Basis.IDENTITY,10)
+				add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.045,z),Vector3(width/3.0-0.015,0.09,length/ceil(length/1.7)-0.015),tint.lerp(PALE,float((i+2*k)%4)*0.11),0.44 if k==1 else 0.54,Basis.IDENTITY,10)
 	else:
 		# Central processional lane and narrower, staggered ornamental sides.
 		var row:=length/ceilf(length/1.8)
@@ -1652,7 +1673,7 @@ func build_light_terraces() -> void:
 				var t:=IVORY.lerp(PALE,float((i*7+j*3)%5)*0.08)
 				var x: float=side*(TERRACE_INNER+(float(j)+0.5)*width/5.0)
 				var z:=TERRACE_FRONT-(float(i)+0.5)*length/14.0
-				add_piece(light_terraces,Vector3(x,y-0.045,z),Vector3(width/5.0-0.03,0.09,length/14.0-0.03),t,0.44 if j in [1,2,3] else 0.54,Basis.IDENTITY,10)
+				add_piece(light_terraces,Vector3(x,y-0.045,z),Vector3(width/5.0-0.016,0.09,length/14.0-0.016),t,0.44 if j in [1,2,3] else 0.54,Basis.IDENTITY,10)
 		terrace_collision(Vector3(xmid,y-0.50,zmid),Vector3(width,1.0,length))
 		var inner: float=side*TERRACE_INNER
 		var outer: float=side*TERRACE_OUTER
@@ -1828,6 +1849,57 @@ void fragment(){
 	add_child(cosmos_dome)
 	cosmos_dome.position=Vector3(0,16,-25)
 
+func build_day_vista(mineral_map: Texture2D) -> void:
+	cloud_sea=Node3D.new()
+	cloud_sea.name="DayCloudOcean"
+	add_child(cloud_sea)
+	var m:=ShaderMaterial.new()
+	m.shader=Shader.new()
+	m.shader.code="""shader_type spatial;
+render_mode unshaded,cull_disabled,shadows_disabled,fog_disabled;
+uniform sampler2D noise_map: filter_linear_mipmap,repeat_enable;
+varying vec3 wp;
+void vertex(){ wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; }
+void fragment(){
+	vec2 p=wp.xz*0.013+vec2(TIME*0.0014,TIME*0.0007);
+	float n=texture(noise_map,p).r*0.62+texture(noise_map,p*2.7+0.21).r*0.26+texture(noise_map,p*6.0-0.12).r*0.12;
+	float rounded=smoothstep(0.27,0.69,n);
+	float offset=texture(noise_map,p+vec2(-0.022,0.018)).r;
+	float light=clamp(0.48+rounded*0.51+(n-offset)*1.4,0.0,1.0);
+	vec3 col=mix(vec3(0.38,0.54,0.68),vec3(0.91,0.88,0.80),light);
+	float dist=length(wp.xz-CAMERA_POSITION_WORLD.xz);
+	ALBEDO=mix(col,vec3(0.60,0.76,0.84),smoothstep(80.0,340.0,dist));
+}"""
+	m.set_shader_parameter("noise_map",mineral_map)
+	var plane:=PlaneMesh.new()
+	plane.size=Vector2(880,880)
+	var ocean:=MeshInstance3D.new()
+	ocean.mesh=plane
+	ocean.material_override=m
+	ocean.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cloud_sea.add_child(ocean)
+	ocean.position=Vector3(0,-26,-65)
+	# Real baked cloud impostors above the undercast, staggered rather
+	# than one opaque wall; the lower banks use the same texture set.
+	distant_day_city=Node3D.new()
+	distant_day_city.name="FarSunlitSanctuaries"
+	upper.add_child(distant_day_city)
+	for i in range(6):
+		var side: float=-1.0 if i%2==0 else 1.0
+		var p:=Vector3(side*(42.0+float(i/2)*14.0),-12.0+float(i%3)*2.1,-62.0-float(i)*19.0)
+		var w:=12.0+float(i%3)*2.0
+		for tier in range(4):
+			add_piece(distant_day_city,p+Vector3(0,-1.0-float(tier)*1.5,0),Vector3(w-float(tier)*1.6,1.5,11.0-float(tier)*1.5),IVORY,0.0)
+		for x: float in [-0.34,0.34]:
+			for z: float in [-3.7,0.0,3.7]:
+				pillar(distant_day_city,p+Vector3(x*w,0,z),6.2+float(i%3),0.95,true)
+		var h:=6.2+float(i%3)
+		add_piece(distant_day_city,p+Vector3.UP*(h+0.32),Vector3(w,0.65,10.6),PALE)
+		add_piece(distant_day_city,p+Vector3.UP*(h+0.95),Vector3(w-1.1,0.60,9.5),IVORY)
+		gold(distant_day_city,p+Vector3(0,h+0.49,5.3),Vector3(w-0.7,0.09,0.07))
+		for j in range(4):
+			add_piece(distant_day_city,p+Vector3.UP*(h+1.4+float(j)*0.92),Vector3(6.0-float(j)*1.28,0.92,5.6-float(j)*1.2),IVORY)
+
 func build_clouds() -> void:
 	var textures:=CLOUD_TEXTURES.make_textures()
 	if textures.is_empty(): return
@@ -1850,6 +1922,29 @@ func build_clouds() -> void:
 		add_child(cloud)
 		chapter_clouds.append(cloud)
 		cloud.position=Vector3(side*(23.0+float(i%4)*17.0),5.0+float(i%3)*7.0,-105.0-float(i)*5.1)
+		cloud.extra_cull_margin=35.0
+
+	# Beneath the terraces, soft clouds overlap the distant undercast.
+	var lower_shader:=Shader.new()
+	lower_shader.code=chapter_cloud_shader.code.replace("forward.y=0.0;", "forward.y=max(forward.y,0.001);").replace("vec4(0.0,1.0,0.0,0.0)", "vec4(normalize(cross(forward,right)),0.0)").replace("vec3(0.19,0.23,0.32)", "vec3(0.44,0.56,0.68)").replace("vec3(0.30,0.25,0.28)", "vec3(0.51,0.56,0.63)").replace("vec3(1.0,0.73,0.37)", "vec3(1.0,0.91,0.75)")
+	var lower_materials: Array[ShaderMaterial]=[]
+	for texture in textures:
+		var mat:=ShaderMaterial.new()
+		mat.shader=lower_shader
+		mat.set_shader_parameter("cloud_texture",texture)
+		lower_materials.append(mat)
+	for i in range(24):
+		var angle:=TAU*float(i)/24.0
+		var radius:=36.0+float(i%3)*12.0
+		var cloud:=MeshInstance3D.new()
+		var quad:=QuadMesh.new()
+		quad.size=Vector2(37.0+float(i%3)*8.0,18.0+float(i%4)*3.0)
+		cloud.mesh=quad
+		cloud.material_override=lower_materials[i%lower_materials.size()]
+		cloud.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(cloud)
+		chapter_clouds.append(cloud)
+		cloud.position=Vector3(cos(angle)*radius,-16.5-float(i%3)*2.4,-62.0+sin(angle)*radius)
 		cloud.extra_cull_margin=35.0
 
 func can_act(world_pos: Vector3) -> bool:
