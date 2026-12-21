@@ -45,6 +45,8 @@ var upper_preview_mat: ShaderMaterial
 var upper_distant_batches: Array[MultiMeshInstance3D]=[]
 var upper_distant_mode:=false
 var shared_rock: ArrayMesh
+var rock_variants: Array[ArrayMesh]=[]
+var garden_batches: Array[MultiMeshInstance3D]=[]
 var ember_mat: StandardMaterial3D
 var foliage_mat: StandardMaterial3D
 var batches: Dictionary = {}
@@ -148,7 +150,11 @@ void fragment() {
 	}
 	// Only the chipped debris uses the relief, reusing existing texture reads.
 	if(finish>0.40 && finish<0.50) {
-		float height=(broad*0.018+grain*0.012)*ao;
+		float layers=abs(fract(p.y*0.82+p.x*0.17+(broad-0.5)*0.38)-0.5);
+		float strata=1.0-smoothstep(0.025,0.13+fwidth(layers),layers);
+		col=col*(0.79+0.31*broad+0.23*grain-0.12*strata);
+		col=mix(col,col*1.27,smoothstep(0.55,0.83,grain)*0.65);
+		float height=(broad*0.032+grain*0.024-strata*0.012)*ao;
 		vec3 dx=dFdx(VERTEX), dy=dFdy(VERTEX);
 		vec3 u=cross(dy,NORMAL), v=cross(NORMAL,dx);
 		float det=dot(dx,u);
@@ -157,7 +163,7 @@ void fragment() {
 	}
 	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:mix(0.84,0.97,grain);
 	METALLIC=finish>0.75?0.16:0.0;
-	EMISSION=col*0.018;
+	EMISSION=col*(finish>0.40 && finish<0.50 ? 0.072 : 0.018);
 	if(finish>0.75 && wake_amount>0.001) {
 		float wave=1.0-smoothstep(0.3,2.4,abs(world_z-wake_z));
 		EMISSION+=vec3(0.98,0.47,0.10)*wave*wake_amount;
@@ -272,7 +278,8 @@ void fragment() {
 	ALBEDO=tint.rgb*vec3(0.69,0.79,0.92)*shade*(0.88+grain*0.20)*seam;
 }"""
 	upper_preview_mat.set_shader_parameter("mineral_map",mineral_map)
-	shared_rock=broken_rock_mesh()
+	shared_rock=broken_rock_mesh(0)
+	rock_variants=[shared_rock,broken_rock_mesh(1),broken_rock_mesh(2)]
 	# The remote mechanism needs silhouettes and glyphs, not close-up stone
 	# shading, texture samples, dynamic lights or a shadow-map redraw.
 	distant_relic_mat=ShaderMaterial.new()
@@ -363,6 +370,13 @@ func set_light(t: float) -> void:
 	var distant:=t<0.5
 	if is_instance_valid(abyss_mist): abyss_mist.visible=t<0.8
 	if is_instance_valid(abyss_dressing): abyss_dressing.visible=t<0.72
+	# Gardens are dormant while the opposite city hangs overhead. Bring
+	# their colour back with the dawn, without altering either world's lights.
+	var growth:=smoothstep(0.35,0.92,t)
+	foliage_mat.albedo_color=Color("#5d6269").lerp(GREEN,growth)
+	for mesh in garden_batches:
+		mesh.visible=t>0.35
+		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if t>0.92 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if distant!=upper_distant_mode:
 		upper_distant_mode=distant
 		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -396,8 +410,8 @@ func flush_batches() -> void:
 			ball.radial_segments=10
 			ball.rings=5
 			mm.mesh=ball
-		elif kind==5:
-			mm.mesh=shared_rock
+		elif kind in [5,8,9]:
+			mm.mesh=rock_variants[0 if kind==5 else kind-7]
 		elif kind==7:
 			mm.mesh=floor_mesh
 		else:
@@ -412,8 +426,11 @@ func flush_batches() -> void:
 			mm.set_instance_custom_data(i,Color(item[2],0,0,1))
 		var mesh:=MultiMeshInstance3D.new()
 		mesh.multimesh=mm
-		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind==3 or kind==5 or kind==6 else stone_mat)))
+		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind in [3,5,6,8,9] else stone_mat)))
 		if kind==7: mesh.material_override=floor_mat
+		if kind==2:
+			garden_batches.append(mesh)
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if kind==1 or kind==4 or kind==6 or floating.has(data[0]):
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if (data[0]==puzzle or puzzle.is_ancestor_of(data[0]) or data[0]==engine_root or engine_root.is_ancestor_of(data[0])):
@@ -452,7 +469,7 @@ func bevelled_flagstone_mesh() -> ArrayMesh:
 	st.generate_tangents()
 	return st.commit()
 
-func broken_rock_mesh() -> ArrayMesh:
+func broken_rock_mesh(variant: int=0) -> ArrayMesh:
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
@@ -462,10 +479,13 @@ func broken_rock_mesh() -> ArrayMesh:
 	var bottom: Array[Vector3]=[]
 	for i in range(profile.size()):
 		var v:=profile[i]
-		top.append(Vector3(v.x*0.79+0.06,0.36+0.13*sin(float(i)*2.2),v.y*0.85))
-		var setback:=0.98 if i%3!=1 else 0.76
-		shoulder.append(Vector3(v.x*setback,0.05+0.17*sin(float(i)*1.8),v.y*setback))
-		bottom.append(Vector3(v.x*0.88,-0.36+0.12*cos(float(i)*2.1),v.y*0.91))
+		var shift:=float(variant)*1.73
+		var a:=float(i)
+		v*=0.92+0.08*cos(a*2.1+shift)
+		top.append(Vector3(v.x*(0.65+0.20*sin(a*1.6+shift))+0.04,0.34+0.15*sin(a*2.2+shift),v.y*(0.73+0.16*cos(a*1.8+shift))))
+		var setback:=0.98 if (i+variant)%3!=1 else 0.70
+		shoulder.append(Vector3(v.x*setback,0.03+0.18*sin(a*1.8+shift),v.y*setback))
+		bottom.append(Vector3(v.x*(0.70+0.18*cos(a+shift)),-0.35+0.14*cos(a*2.1+shift),v.y*(0.74+0.17*sin(a+shift))))
 	for i in range(profile.size()):
 		var j:=(i+1)%profile.size()
 		for v in [top[i],top[j],Vector3(0.02,0.5,0),bottom[j],bottom[i],Vector3(-0.04,-0.5,0),bottom[i],bottom[j],shoulder[j],bottom[i],shoulder[j],shoulder[i],shoulder[i],shoulder[j],top[j],shoulder[i],top[j],top[i]]:
@@ -474,7 +494,10 @@ func broken_rock_mesh() -> ArrayMesh:
 	return st.commit()
 
 func debris(parent: Node3D,p: Vector3,size: Vector3,rotation: Vector3,tint: Color=DARK_EDGE) -> void:
-	add_piece(parent,p,size,tint,0.44,Basis.from_euler(rotation),5)
+	var variant:=posmod(roundi(p.x*13.0+p.y*17.0+p.z*19.0),3)
+	var kind:=5 if variant==0 else 7+variant
+	# Charcoal slate has a readable fracture face, even beneath a roof.
+	add_piece(parent,p,size,tint.lerp(DARK_EDGE,0.24),0.44,Basis.from_euler(rotation),kind)
 
 func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
 	# Fragments of an actual destroyed building: column capitals, carved slabs
@@ -710,7 +733,10 @@ func temple(parent: Node3D,p: Vector3,w: float,h: float,d: float,light: bool,var
 			var garden:=p+Vector3(w*0.34*side,0.9,d*0.57)
 			add_piece(parent,garden,Vector3(2.4,0.55,2.2),trim)
 			add_piece(parent,garden+Vector3(0,0.95,0),Vector3(0.25,1.6,0.25),BRONZE,0.4)
-			add_piece(parent,garden+Vector3(0,2.0,0),Vector3(2.0,2.6,1.8),GREEN,0.0,Basis.IDENTITY,2)
+			# An irregular crown rather than a single bright geometric ball.
+			add_piece(parent,garden+Vector3(0,2.12,0),Vector3(1.58,2.0,1.5),GREEN,0.0,Basis.IDENTITY,2)
+			add_piece(parent,garden+Vector3(-0.56,1.85,0.12),Vector3(1.23,1.45,1.28),GREEN,0.0,Basis(Vector3.BACK,0.28),2)
+			add_piece(parent,garden+Vector3(0.48,1.96,-0.19),Vector3(1.44,1.65,1.38),GREEN,0.0,Basis(Vector3.BACK,-0.22),2)
 	elif variant%2==0:
 		# Ruined lintels and displaced roof sections.
 		add_piece(parent,p+Vector3(w*0.25,h+2.7,0),Vector3(w*0.38,0.8,d*0.7),DARK_EDGE,0.0,Basis(Vector3.FORWARD,0.19))
@@ -1002,32 +1028,47 @@ func build_abyss_dressing() -> void:
 	var silhouette:=StandardMaterial3D.new()
 	silhouette.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	silhouette.vertex_color_use_as_albedo=true
+	# Build vistas at BOTH ends of the corridor. The central eye-line and
+	# the gravity engine stay open while ruined towers frame the horizon.
 	for row in range(2):
 		var parts: Array[Transform3D]=[]
 		var tints: Array[Color]=[]
+		for end in [-1.0,1.0]:
+			for side in [-1.0,1.0]:
+				for i in range(4):
+					var x:float=side*(8.5+float(i)*11.0+float(row)*3.0+rng.randf_range(-1.8,1.8))
+					var z:=(-106.0-float(row)*34.0 if end<0.0 else 28.0+float(row)*32.0)+rng.randf_range(-6.0,6.0)
+					var base:=Vector3(x,-12.0-float(row)*4.0,z)
+					var h:=rng.randf_range(17.0,29.0)+float(i%2)*6.0
+					var w:=rng.randf_range(5.2,8.5)
+					var yaw:=Basis(Vector3.UP,rng.randf_range(-0.26,0.26))
+					var tone:=Color("#252d3b").lerp(Color("#465262"),float(row)*0.7+rng.randf_range(0,0.18))
+					vista_piece(parts,tints,base,Vector3(w*1.35,2.1,7.2),yaw,tone)
+					vista_piece(parts,tints,base+Vector3(0,-2.2,0),Vector3(w*0.85,2.5,5.5),yaw,tone.darkened(0.17))
+					# Two fractured piers with open space and surviving lintel.
+					for j in [-1.0,1.0]:
+						var pier_h:=h*(1.0 if j==side else 0.72+0.12*float(i%2))
+						var off:=yaw*Vector3(j*w*0.32,0,0)
+						vista_piece(parts,tints,base+off+Vector3(0,pier_h*0.5,0),Vector3(w*0.32,pier_h,4.8),yaw,tone)
+						vista_piece(parts,tints,base+off+Vector3(0,pier_h*0.83,0),Vector3(w*0.45,0.85,5.2),yaw,tone.lightened(0.08))
+						vista_piece(parts,tints,base+off+Vector3(0,pier_h,0),Vector3(w*0.48,1.35,5.4),yaw*Basis(Vector3.BACK,j*0.15),tone)
+						if (i+row)%2==0 and j==side:
+							vista_piece(parts,tints,base+off+Vector3(0,pier_h+2.3,0),Vector3(w*0.22,3.6,2.5),yaw*Basis(Vector3.BACK,0.14*side),tone)
+					if i%2==0:
+						vista_piece(parts,tints,base+Vector3(0,h*0.56,0),Vector3(w*1.02,1.4,5.1),yaw*Basis(Vector3.BACK,side*0.12),tone)
+						vista_piece(parts,tints,base+Vector3(0,h*0.56+1.05,0),Vector3(w*0.84,0.65,4.5),yaw*Basis(Vector3.BACK,side*0.12),tone.lightened(0.06))
+					else:
+						# A monument with a broken crown and two recessed terraces.
+						vista_piece(parts,tints,base+Vector3(0,h*0.28,0),Vector3(w*0.62,h*0.56,5.8),yaw,tone.darkened(0.06))
+						vista_piece(parts,tints,base+Vector3(0,h*0.59,0),Vector3(w*0.72,1.0,6.2),yaw,tone)
+		# A few side ruins in the gaps between the nearby columns.
 		for side in [-1.0,1.0]:
-			for i in range(7):
-				var x:=float(side)*(16.0+float(row)*19.0+float(i%3)*6.5+rng.randf_range(-2,2))
-				var z:=-21.0-float(i)*12.0-float(row)*16.0+rng.randf_range(-2,2)
-				var base:=Vector3(x,-7.0-float(row)*4.0,z)
-				var w:=rng.randf_range(5.0,9.4)
-				var h:=rng.randf_range(7.0,17.5)
-				var yaw:=Basis(Vector3.UP,side*rng.randf_range(0.24,0.72))
-				var tone:=Color("#171c28").lerp(Color("#394353"),float(row)*0.53+rng.randf_range(0,0.25))
-				for j in range(2):
-					var column_h:=h*(1.0 if j==0 else rng.randf_range(0.42,0.81))
-					var dx:=(float(j)-0.5)*w*0.70
-					parts.append(Transform3D(yaw.scaled_local(Vector3(w*0.32,column_h,3.8)),base+yaw*Vector3(dx,column_h*0.5,0)))
-					tints.append(tone.darkened(float(j)*0.12))
-					# Misaligned cornice caps and fractured wall ends read as old ruins.
-					var lean:=yaw*Basis(Vector3.BACK,rng.randf_range(-0.35,0.35))
-					parts.append(Transform3D(lean.scaled_local(Vector3(w*0.48,0.9,4.4)),base+yaw*Vector3(dx+side*0.28,column_h,0)))
-					tints.append(tone.lightened(0.025))
-				parts.append(Transform3D(yaw.scaled_local(Vector3(w*0.96,1.25,5.6)),base))
-				tints.append(tone)
-				if i%3==0:
-					parts.append(Transform3D((yaw*Basis(Vector3.BACK,side*0.23)).scaled_local(Vector3(w*0.72,1.15,3.7)),base+yaw*Vector3(-w*0.15,h*0.65,0)))
-					tints.append(tone)
+			for k in range(3):
+				var q:=Vector3(side*(14.0+float(row)*14.0),-8.0,-12.0-float(k)*22.0)
+				var h:=12.0+float(k%2)*5.0
+				var tone:=Color("#303947").lerp(Color("#465262"),float(row)*0.45)
+				vista_piece(parts,tints,q+Vector3(0,h*0.5,0),Vector3(4.4,h,5.4),Basis(Vector3.BACK,side*0.08),tone)
+				vista_piece(parts,tints,q+Vector3(0,h,0),Vector3(6.4,1.1,6.0),Basis(Vector3.BACK,-side*0.13),tone)
 		var unit:=BoxMesh.new()
 		unit.size=Vector3.ONE
 		add_abyss_batch("RuinedSkyline%d" % row,unit,silhouette,parts,tints)
@@ -1047,12 +1088,16 @@ func build_abyss_dressing() -> void:
 		var tints: Array[Color]=[]
 		for i in range(32):
 			var side:=-1.0 if i%2==0 else 1.0
-			var p:=Vector3(side*rng.randf_range(2.65,5.8),rng.randf_range(-0.25,6.6),-float(zone)*18.0-rng.randf_range(0,18))
-			var size:=rng.randf_range(0.026,0.087)
+			var p:=Vector3(side*rng.randf_range(1.8,4.6),rng.randf_range(0.8,5.8),-float(zone)*18.0-rng.randf_range(-2,18))
+			var size:=rng.randf_range(0.045,0.115) if i%4!=0 else rng.randf_range(0.115,0.18)
 			var rot:=Basis.from_euler(Vector3(rng.randf()*TAU,rng.randf()*TAU,rng.randf()*TAU))
 			parts.append(Transform3D(rot.scaled_local(Vector3(size,size*0.75,size)),p))
-			tints.append(Color("#566172").lerp(Color("#8b8c8f"),rng.randf()))
+			tints.append(Color("#535b68").lerp(Color("#a5a39a"),rng.randf()))
 		add_abyss_batch("StoneDust%d" % zone,mote,dust_mat,parts,tints,true,rng)
+
+func vista_piece(parts: Array[Transform3D],tints: Array[Color],p: Vector3,size: Vector3,rot: Basis,tint: Color) -> void:
+	parts.append(Transform3D(rot.scaled_local(size),p))
+	tints.append(tint)
 
 func add_abyss_batch(label: String,mesh: Mesh,mat: Material,parts: Array[Transform3D],tints: Array[Color],animated: bool=false,rng: RandomNumberGenerator=null) -> void:
 	var mm:=MultiMesh.new()
