@@ -1200,8 +1200,8 @@ func build_gravity_puzzle() -> void:
 	var stone:=SphereMesh.new()
 	stone.radius=1.02
 	stone.height=2.04
-	stone.radial_segments=24
-	stone.rings=12
+	stone.radial_segments=40
+	stone.rings=20
 	core.mesh=stone
 	core.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	engine_core_mat=ShaderMaterial.new()
@@ -1209,18 +1209,12 @@ func build_gravity_puzzle() -> void:
 	engine_core_mat.shader.code="""shader_type spatial;
 render_mode unshaded, cull_back, shadows_disabled;
 uniform float charge=0.0;
-varying vec3 local_dir;
-void vertex(){local_dir=normalize(VERTEX);}
 void fragment(){
-	vec3 d=normalize(local_dir);
-	float streams=0.5+0.5*sin(d.y*9.0+d.x*4.5+sin(d.z*7.0+TIME*0.46)*1.5-TIME*0.55);
-	float current=smoothstep(0.28,0.88,streams);
-	float face=clamp(dot(normalize(NORMAL),normalize(VIEW)),0.0,1.0);
-	vec3 edge=vec3(0.77,0.26,0.045);
-	vec3 heart=vec3(1.0,0.78,0.38);
-	vec3 radiance=mix(edge,heart,0.24+0.63*face)*mix(0.76,1.12,current);
-	ALBEDO=mix(vec3(0.15,0.105,0.065),radiance,charge);
-	EMISSION=radiance*charge*0.38;
+	// A uniform solar disk, not textured molten stone. The glow alone breathes.
+	float light_up=smoothstep(0.0,0.78,charge);
+	vec3 solar=vec3(1.0,0.96,0.56);
+	ALBEDO=mix(vec3(0.15,0.105,0.065),solar,light_up);
+	EMISSION=solar*light_up*0.45;
 }"""
 	core.material_override=engine_core_mat
 	engine_root.add_child(core)
@@ -1242,9 +1236,9 @@ void vertex(){
 void fragment(){
 	float r=length(UV*2.0-1.0);
 	float aura=exp(-r*r*7.4)*(1.0-smoothstep(0.72,1.0,r));
-	vec3 tint=mix(vec3(1.0,0.65,0.20),vec3(0.70,0.24,0.035),r);
+	vec3 tint=mix(vec3(1.0,0.91,0.50),vec3(0.90,0.47,0.11),r);
 	ALBEDO=tint;
-	ALPHA=aura*charge*0.36;
+	ALPHA=aura*charge*0.46;
 }"""
 	engine_halo.material_override=engine_halo_mat
 	engine_halo.extra_cull_margin=3.0
