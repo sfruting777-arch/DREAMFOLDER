@@ -613,7 +613,7 @@ func world_page(parent: Node3D,index: int) -> void:
 	chronicle_art.append(art)
 	flush(parent,p)
 	title(parent,"I" if index==0 else "II",Vector3(0,0.69,0.152),0.0035)
-	title(parent,"BRIDGE OF DREAMS" if index==0 else "ASCENDED CITY",Vector3(0,-0.68,0.152),0.0018)
+	title(parent,"BRIDGE OF MEMORIES" if index==0 else "ASCENDED CITY",Vector3(0,-0.68,0.152),0.00165 if index==0 else 0.0018)
 
 func stone_chronicle(collider: Callable) -> void:
 	base_exhibit(CENTER,collider,1.10)
