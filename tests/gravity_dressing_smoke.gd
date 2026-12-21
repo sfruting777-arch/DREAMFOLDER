@@ -250,10 +250,23 @@ func run() -> void:
 		var bypass:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(x,-0.35,-58.5)),sunny.to_global(Vector3(x,-0.35,-62.0)),2)
 		if not verify(space.intersect_ray(bypass).is_empty(),"two walkable passages bypass the fountain"): return
 	var preview_seal: Vector3=sunny.to_global(Vector3(0,0.87,sunny.PLAZA_Z))
+	if not verify(sunny.light_seal.visible and not sunny.night_seal.visible and sunny.light_seal.has_node("SolarMosaic"),"daylight has its own decorated solar portal"): return
+	if not verify(sunny.day_detail_roots.size()==8,"six neighboring temples and both terraces have daylight-only details"): return
+	for detail in sunny.day_detail_roots:
+		var cascade: MeshInstance3D=detail.get_node("EdgeCascade")
+		if not verify(detail.visible and cascade.mesh is ArrayMesh and cascade.material_override==sunny.cascade_material and cascade.mesh.get_aabb().size.y>=6.3-0.01,"each lower edge has a shared animated water curtain"): return
+	if not verify("solar" in garden.get_node("BenchSeat").material_override.shader.code,"bench seat contains the engraved solar emblem"): return
+	sunny.update_light_seal(preview_seal,1.0)
+	if not verify(sunny.light_seal.charge==1.0 and sunny.light_seal.rotor.visible and sunny.can_act(preview_seal) and sunny.flipped,"standing on the portal awakens it without teleporting"): return
+	sunny.update_light_seal(preview_seal+Vector3(0,0,-5.0),2.0)
+	if not verify(sunny.light_seal.charge==0.0 and not sunny.light_seal.rotor.visible,"portal settles after the player leaves"): return
 	if not verify(sunny.begin(preview_seal),"preview seal teleports to the dark world"): return
 	sunny.advance(sunny.FLIP_TIME+0.05)
 	await process_frame
 	if not verify(not sunny.light_terraces.visible and sunny.night_rail_caps.visible and sunny.terrace_colliders[0].disabled,"night restores the original overhead skyline and disables terrace collisions"): return
+	if not verify(not sunny.light_seal.visible and sunny.night_seal.visible,"night restores the original portal ornament"): return
+	for detail in sunny.day_detail_roots:
+		if not verify(not detail.visible,"new architecture and waterfalls remain exclusive to the Light world"): return
 	if not verify(not sunny.sky_garden.visible and not sunny.cloud_sea.visible and not sunny.distant_day_city.visible and not sunny.sky_garden.water_audio.playing and not sunny.sky_garden.bird_audio.playing,"returning to darkness hides the entire new day vista and silences garden sounds"): return
 	if not verify(not sunny.flipped and not sunny.block_colliders[0].disabled and not sunny.block_colliders[1].disabled and sunny.gap_barriers[0].disabled and sunny.gap_barriers[1].disabled,"dark world retains both solved bridges"): return
 	if not verify(sunny.begin(preview_seal),"preview seal also teleports back to daylight"): return

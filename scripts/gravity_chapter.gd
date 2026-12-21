@@ -5,6 +5,7 @@ extends Node3D
 const CITY_SHADER = preload("res://shaders/ancient_city.gdshader")
 const CLOUD_SHADER = preload("res://shaders/cumulus.gdshader")
 const CLOUD_TEXTURES = preload("res://scripts/cloud_sprites.gd")
+const SOLAR_SEAL = preload("res://scripts/ascended_seal.gd")
 const GARDEN = preload("res://scripts/ascended_garden.gd")
 const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
@@ -69,6 +70,11 @@ var upper_preview_mat: ShaderMaterial
 var ascended_stone_mat: ShaderMaterial
 var light_terraces: Node3D
 var sky_garden: Node3D
+var light_seal: Node3D
+var night_seal: Node3D
+var day_detail_roots: Array[Node3D]=[]
+var legacy_near_water: Array[Node3D]=[]
+var cascade_material: ShaderMaterial
 var cloud_sea: Node3D
 var distant_day_city: Node3D
 var night_rail_caps: Node3D
@@ -575,6 +581,10 @@ func set_light(t: float) -> void:
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
 	if is_instance_valid(sky_garden): sky_garden.set_day(t)
+	if is_instance_valid(light_seal): light_seal.visible=t>0.56
+	if is_instance_valid(night_seal): night_seal.visible=t<=0.56
+	for detail in day_detail_roots: detail.visible=t>0.56
+	for old in legacy_near_water: old.visible=t<=0.56
 	if is_instance_valid(cloud_sea): cloud_sea.visible=t>0.65
 	if is_instance_valid(distant_day_city): distant_day_city.visible=t>0.65
 	if is_instance_valid(night_rail_caps): night_rail_caps.visible=t<=0.56
@@ -1728,6 +1738,112 @@ func build_light_terraces() -> void:
 			var a:=TAU*float(j)/8.0
 			gold(light_terraces,focal+Vector3(cos(a)*2.56,0,sin(a)*2.56),Vector3(0.16,0.025,0.16),Basis(Vector3.UP,a+PI*0.25))
 
+# A shared, transparent animated water material for all cliff edges.
+func make_cascade_material() -> ShaderMaterial:
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+void fragment(){
+	float x=UV.x;
+	float y=UV.y;
+	float stripe=0.5+0.5*sin(x*27.0+sin(x*11.0)*2.0+sin(y*12.0-TIME*1.9)*0.5);
+	float fine=0.5+0.5*sin(x*78.0+sin(x*22.0)*2.0);
+	float flow=0.5+0.5*sin(y*70.0-TIME*8.0+sin(x*18.0)*2.0);
+	float foam=exp(-y*22.0);
+	float fade=1.0-smoothstep(0.65,1.0,y);
+	ALBEDO=mix(vec3(0.14,0.55,0.69),vec3(0.83,0.98,1.0),stripe*0.65+flow*0.22+foam*0.12);
+	ALPHA=fade*(0.10+0.16*stripe+0.10*fine*flow+foam*0.16);
+}"""
+	return mat
+
+func day_detail(parent: Node3D,label: String) -> Node3D:
+	var detail:=Node3D.new()
+	detail.name=label
+	parent.add_child(detail)
+	day_detail_roots.append(detail)
+	return detail
+
+func water_curtain(parent: Node3D,corners: Array[Vector3],height: float,closed: bool) -> void:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var u:=0.0
+	for i in range(corners.size() if closed else corners.size()-1):
+		var a:=corners[i]
+		var b:=corners[(i+1)%corners.size()]
+		var next_u:=u+a.distance_to(b)
+		var c:=b-Vector3.UP*height
+		var d:=a-Vector3.UP*height
+		var verts: Array[Vector3]=[a,b,c,a,c,d]
+		var uv: Array[Vector2]=[Vector2(u,0),Vector2(next_u,0),Vector2(next_u,1),Vector2(u,0),Vector2(next_u,1),Vector2(u,1)]
+		for j in range(6):
+			st.set_uv(uv[j])
+			st.add_vertex(verts[j])
+		u=next_u
+	st.generate_normals()
+	var sheet:=MeshInstance3D.new()
+	sheet.name="EdgeCascade"
+	sheet.mesh=st.commit()
+	sheet.material_override=cascade_material
+	sheet.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(sheet)
+
+func trim_rectangle(parent: Node3D,p: Vector3,w: float,d: float,h: float,tint: Color,finish: float) -> void:
+	for side: float in [-1.0,1.0]:
+		add_piece(parent,p+Vector3(0,0,side*(d*0.5+0.025)),Vector3(w+0.10,h,0.10),tint,finish)
+		add_piece(parent,p+Vector3(side*(w*0.5+0.025),0,0),Vector3(0.10,h,d-0.02),tint,finish)
+
+func enrich_sun_temple(parent: Node3D,p: Vector3,w: float,h: float,d: float) -> void:
+	var detail:=day_detail(parent,"SolarTempleDetails")
+	var enamel:=Color("#3e8490")
+	for side: float in [-1.0,1.0]:
+		for j in range(3):
+			var c:=p+Vector3(w*side*0.36,0.7,(float(j)-1.0)*d*0.33)
+			trim_rectangle(detail,c+Vector3.UP*0.83,1.15*1.55,1.15*1.55,0.10,GOLD,0.84)
+			trim_rectangle(detail,c+Vector3.UP*(h-0.17),1.15*1.45,1.15*1.45,0.13,GOLD,0.85)
+			for k in range(4):
+				var b:=Basis(Vector3.UP,float(k)*PI*0.5)
+				var pos:=c+Vector3.UP*(h*0.53)+b*Vector3(0,0,0.66)
+				add_piece(detail,pos,Vector3(0.34,h*0.54,0.055),GOLD,0.82,b)
+				add_piece(detail,pos+b*Vector3(0,0,0.036),Vector3(0.22,h*0.50,0.035),enamel,0.48,b)
+				gold(detail,pos+b*Vector3(0,0,0.07),Vector3(0.39,0.39,0.045),b*Basis(Vector3.BACK,PI*0.25))
+				add_piece(detail,pos+b*Vector3(0,0,0.10),Vector3(0.23,0.23,0.03),enamel,0.48,b*Basis(Vector3.BACK,PI*0.25))
+	for i in range(3):
+		var rw:=w-float(i)*0.54
+		var rd:=d-float(i)*0.44
+		var center:=p+Vector3.UP*(h+0.9+float(i)*0.62)
+		trim_rectangle(detail,center+Vector3.UP*0.25,rw,rd,0.10,GOLD,0.84)
+		if i==1:
+			trim_rectangle(detail,center,rw,rd,0.20,enamel,0.43)
+			for k in range(4):
+				var b:=Basis(Vector3.UP,float(k)*PI*0.5)
+				var span:=rw if k%2==0 else rd
+				var depth:=rd if k%2==0 else rw
+				for j in range(7):
+					var pos:=center+b*Vector3((float(j)-3.0)*span/8.0,0,depth*0.5+0.10)
+					gold(detail,pos,Vector3(0.16,0.16,0.055),b*Basis(Vector3.BACK,PI*0.25))
+	for i in range(5):
+		var f:=1.0-float(i)*0.13
+		trim_rectangle(detail,p+Vector3.UP*(h+3.7+float(i)*1.45),w*0.22*f,d*0.28*f,0.11,GOLD,0.84)
+	var tip:=p+Vector3.UP*(h+9.55)
+	add_piece(detail,tip,Vector3(0.52,0.52,0.52),enamel,0.54,Basis(Vector3.BACK,PI*0.25))
+	gold(detail,tip+Vector3.UP*0.43,Vector3(0.17,0.50,0.17))
+	# Water starts immediately beneath the outermost foundation lip.
+	var y:=-5.24
+	var corners: Array[Vector3]=[Vector3(p.x-5.80,y,p.z-5.25),Vector3(p.x+5.80,y,p.z-5.25),Vector3(p.x+5.80,y,p.z+5.25),Vector3(p.x-5.80,y,p.z+5.25)]
+	water_curtain(detail,corners,8.3,true)
+
+func build_terrace_cascades() -> void:
+	for side: float in [-1.0,1.0]:
+		var detail:=day_detail(upper,"TerraceWaterCurtains")
+		var y:=TERRACE_Y-0.76
+		var corners: Array[Vector3]=[Vector3(side*TERRACE_INNER,y,TERRACE_FRONT+0.035),Vector3(side*(TERRACE_OUTER+0.04),y,TERRACE_FRONT+0.035),Vector3(side*(TERRACE_OUTER+0.04),y,TERRACE_BACK-0.035),Vector3(side*TERRACE_INNER,y,TERRACE_BACK-0.035)]
+		water_curtain(detail,corners,6.3,false)
+
+func update_light_seal(world_pos: Vector3,delta: float) -> void:
+	if is_instance_valid(light_seal):
+		light_seal.set_presence(flipped and (can_act(world_pos) or active==2),delta)
+
 func build_upper() -> void:
 	night_rail_caps=Node3D.new()
 	night_rail_caps.name="NightPromenadeRails"
@@ -1749,6 +1865,7 @@ void fragment() {
 }"""
 	var flow_mat:=ShaderMaterial.new()
 	flow_mat.shader=flow_shader
+	cascade_material=make_cascade_material()
 	path_segment(upper,-46.0,-56.0,8.0,true)
 	path_segment(upper,-56.0,-86.0,7.2,true)
 	upper_colliders.append(collision(Vector3(0,1,-46.0),Vector3(8.3,4,0.26),2,true))
@@ -1766,8 +1883,15 @@ void fragment() {
 				moving_temples.append(temple_parent)
 				moving_temple_offsets.append(side*(27.0+float(i-3)*1.5)-x)
 			temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4,true,i)
+			if i in [3,4,5]:
+				enrich_sun_temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4)
 			if i%2==0:
-				water_stream(temple_parent,Vector3(x-side*3.5,-5.8,z+4.95),8.8,1.08,flow_mat)
+				var water_parent:=temple_parent
+				if i in [3,4,5]:
+					water_parent=Node3D.new()
+					temple_parent.add_child(water_parent)
+					legacy_near_water.append(water_parent)
+				water_stream(water_parent,Vector3(x-side*3.5,-5.8,z+4.95),8.8,1.08,flow_mat)
 			# Floating terraced foundations support the gardens.
 			for k in range(3):
 				add_piece(temple_parent,Vector3(x,-4.6-float(k)*1.4,z),Vector3(11.5-float(k)*2.4,1.35,10.4-float(k)*2.0),IVORY)
@@ -1790,9 +1914,17 @@ void fragment() {
 		living_rings.append(relic)
 		ring(relic,Vector3.ZERO,3.6+float(i)*1.05,0.14,false)
 	# An arrival seal matching the lower one, but with a warm intact inlay.
-	ring(upper,Vector3(0,0.025,PLAZA_Z),2.7,0.075,true)
-	ring(upper,Vector3(0,0.025,PLAZA_Z),2.43,0.055,true)
+	night_seal=Node3D.new()
+	night_seal.name="DormantArrivalSeal"
+	upper.add_child(night_seal)
+	ring(night_seal,Vector3(0,0.025,PLAZA_Z),2.7,0.075,true)
+	ring(night_seal,Vector3(0,0.025,PLAZA_Z),2.43,0.055,true)
+	light_seal=SOLAR_SEAL.new()
+	upper.add_child(light_seal)
+	light_seal.position=Vector3(0,0.023,PLAZA_Z)
+	light_seal.setup()
 	build_light_terraces()
+	build_terrace_cascades()
 
 # A single inward-facing panorama, not hundreds of star meshes or lights.
 # The same sky wraps underneath the bridge: no artificial sea horizon.

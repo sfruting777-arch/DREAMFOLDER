@@ -1218,6 +1218,7 @@ func gravity_step(delta: float) -> void:
 		player.global_position=gravity.checkpoint()
 		player.velocity=Vector3.ZERO
 		clear_touch_state()
+	gravity.update_light_seal(player.global_position,delta)
 	update_gravity_camera(delta)
 	update_fold_seal(gravity.can_act(player.global_position))
 	hint.text=gravity.hint_text(player.global_position)

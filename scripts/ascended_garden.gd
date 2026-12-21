@@ -477,6 +477,34 @@ func advance(delta: float) -> void:
 	solar_inner.rotation=Vector3(1.12,garden_time*-0.52,0.28+garden_time*0.16)
 	solar_cross.rotation=Vector3(-0.83,garden_time*0.29,-0.48-garden_time*0.24)
 
+# Enamel and engraved solar emblem are shaded directly on the seat,
+# not duplicate coplanar geometry.
+func bench_surface() -> ShaderMaterial:
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+varying vec3 local;
+varying vec3 n;
+void vertex(){local=VERTEX; n=NORMAL;}
+float line_at(float x,float k,float w){return 1.0-smoothstep(w,w+0.004,abs(x-k));}
+void fragment(){
+	vec2 p=local.xz; float r=length(p); float a=atan(p.y,p.x);
+	vec3 stone=vec3(0.32,0.27,0.19)*(0.9+0.1*sin(p.x*34.0+sin(p.y*43.0)));
+	vec3 teal=vec3(0.055,0.23,0.26), gold=vec3(0.56,0.34,0.10);
+	float frame=max(line_at(abs(p.x),0.94,0.012),line_at(abs(p.y),0.281,0.011));
+	float panel=smoothstep(0.31,0.33,abs(p.x))*(1.0-smoothstep(0.87,0.89,abs(p.x)))*(1.0-smoothstep(0.18,0.20,abs(p.y)));
+	float diamonds=1.0-smoothstep(0.086,0.092,abs(abs(p.x)-0.60)+abs(p.y));
+	float solar=1.0-smoothstep(0.117,0.121,r);
+	float orbit=max(line_at(length(vec2(p.x,p.y*1.9)),0.215,0.006),line_at(length(vec2(p.y,p.x*1.9)),0.215,0.006));
+	float rays=step(0.86,cos(a*12.0))*smoothstep(0.14,0.15,r)*(1.0-smoothstep(0.177,0.185,r));
+	float inlay=max(max(frame,diamonds),max(orbit,rays));
+	vec3 orb=mix(vec3(0.23,0.09,0.018),vec3(0.86,0.57,0.17),sqrt(max(0.0,1.0-r*r/0.0144)));
+	ALBEDO=mix(mix(mix(stone,teal,panel),orb,solar),gold,inlay);
+	METALLIC=inlay*0.45; ROUGHNESS=0.46;
+	if(n.y<0.7){ALBEDO=mix(stone,gold,line_at(local.y,0.027,0.009));}
+}"""
+	return mat
+
 func setup(collider: Callable) -> void:
 	name="SkyGarden"
 	make_tree_links()
@@ -585,9 +613,10 @@ void fragment(){
 		tree(p+Vector3.UP*0.39,3.4+float(i%2)*0.4,1827+i*193)
 		flower_bed(p+Vector3.UP*0.40,192+i*29,0.87)
 		collider.call(p+Vector3.UP*0.6,Vector3(1.90,1.2,1.90),2)
+	var bench_mat:=bench_surface()
 	for z: float in [-55.0,-67.8]:
 		var p:=Vector3(-11.7,FLOOR,z)
-		box("BenchSeat",p+Vector3.UP*0.53,Vector3(2.0,0.12,0.64),stone)
+		box("BenchSeat",p+Vector3.UP*0.53,Vector3(2.0,0.12,0.64),bench_mat)
 		box("BenchMolding",p+Vector3.UP*0.46,Vector3(1.94,0.04,0.60),bronze)
 		for x: float in [-0.70,0.70]:
 			box("BenchFoot",p+Vector3(x,0.24,0),Vector3(0.20,0.48,0.42),stone)
