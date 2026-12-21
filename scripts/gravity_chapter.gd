@@ -406,13 +406,14 @@ func build_clouds() -> void:
 		cloud.extra_cull_margin=35.0
 
 func can_act(world_pos: Vector3) -> bool:
-	if active!=-1 or flipped: return false
+	if active!=-1: return false
 	var p:=to_local(world_pos)
-	if absf(p.x)>2.1: return false
 	if stage<2:
+		if absf(p.x)>2.1: return false
 		var lip:=GAP_Z[stage]+GAP_LENGTH[stage]*0.5
 		return p.z<lip+5.5 and p.z>lip-0.5
-	return p.z<-47.0 and p.z>-54.8
+	# Matching circular seals on both faces of the world are reusable.
+	return Vector2(p.x,p.z-PLAZA_Z).length()<=2.8 and absf(p.y-0.87)<0.8
 
 func action_anchor() -> Vector3:
 	if stage<2: return to_global(Vector3(0,1.7,GAP_Z[stage]+GAP_LENGTH[stage]*0.5-0.2))
@@ -420,7 +421,7 @@ func action_anchor() -> Vector3:
 
 func begin(world_pos: Vector3) -> bool:
 	if not can_act(world_pos): return false
-	active=stage
+	active=mini(stage,2)
 	age=0.0
 	if active<2:
 		block_starts[active]=blocks[active].position
@@ -428,6 +429,7 @@ func begin(world_pos: Vector3) -> bool:
 	else:
 		flip_start=to_local(world_pos)
 		for c in lower_colliders: c.set_deferred("disabled",true)
+		for c in upper_colliders: c.set_deferred("disabled",true)
 	return true
 
 func is_busy() -> bool:
@@ -478,13 +480,21 @@ func advance(delta: float) -> void:
 			active=-1
 	else:
 		var turn:=smoothstep(1.35,5.7,age)
-		world_pivot.rotation.z=PI*turn
-		set_light(smoothstep(2.0,5.9,age))
+		# Reverse the approved motion when returning from the light world.
+		var light_mix:=smoothstep(2.0,5.9,age)
+		world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
+		set_light(1.0-light_mix if flipped else light_mix)
 		if age>=FLIP_TIME:
-			world_pivot.rotation.z=PI
-			for c in upper_colliders: c.set_deferred("disabled",false)
-			flipped=true
-			stage=3
+			flipped=not flipped
+			world_pivot.rotation.z=PI if flipped else 0.0
+			set_light(1.0 if flipped else 0.0)
+			# Preserve previously solved stones; only the active world's
+			# floor and side rails are live. Do not re-close either gap.
+			for c in lower_colliders:
+				c.set_deferred("disabled",flipped or gap_barriers.has(c))
+			for c in upper_colliders:
+				c.set_deferred("disabled",not flipped)
+			stage=3 if flipped else 2
 			active=-1
 
 func checkpoint() -> Vector3:
@@ -495,8 +505,8 @@ func checkpoint() -> Vector3:
 func hint_text(world_pos: Vector3) -> String:
 	if active==2: return "Gravity is turning..."
 	if active>=0: return "Stone remembers its weight..."
+	if can_act(world_pos):
+		return "Bind the floating stone" if stage<2 else ("Return to the Fallen world" if flipped else "Ascend to the world of Light")
 	if flipped:
 		return "CHAPTER II  ·  ASCENDED CITY" if to_local(world_pos).z>-82.0 else "The city awaits..."
-	if can_act(world_pos):
-		return "Bind the floating stone" if stage<2 else "Awaken the gravity seal"
 	return "Follow the ancient passage" if stage<2 else "Reach the gravity sanctuary"
