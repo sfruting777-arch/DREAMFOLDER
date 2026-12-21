@@ -34,8 +34,9 @@ func run() -> void:
 			skyline_count+=group.multimesh.instance_count
 		else:
 			dust_count+=group.multimesh.instance_count
-	if not verify(art.get_parent()==chapter.lower and art.visible and dust_count==96 and skyline_count>500 and vista.get_child_count()<=6,"Chapter I architecture reused in bounded batches"): return
+	if not verify(art.get_parent()==chapter.lower and art.visible and dust_count==96 and skyline_count>500 and vista.sector==4 and vista.get_child_count()<=24,"Chapter I architecture reused in bounded batches"): return
 	if not verify(chapter.cosmos_dome.visible and not chapter.chapter_clouds[0].visible and chapter.cosmos_mat.get_shader_parameter("daylight")==0.0,"dark world has a full star dome instead of daylight clouds"): return
+	if not verify(chapter.cosmos_mat.get_shader_parameter("star_map").get_width()==3072 and chapter.cosmos_mat.get_shader_parameter("haze_map").get_width()==256,"higher resolution stars and baked flowing haze"): return
 	if not verify(chapter.entrance_floaters.size()>=2,"entrance masonry uses floating pivots"): return
 	var fragment: Node3D=chapter.entrance_floaters[0]
 	var origin:=fragment.position
@@ -48,10 +49,16 @@ func run() -> void:
 	await process_frame
 	if not verify(chapter.stage==1 and not chapter.block_colliders[0].disabled and chapter.gap_barriers[0].disabled,"first gap seats and enables its floor"): return
 	var ring_control: Vector3=chapter.to_global(Vector3(0,0.87,-24.0))
+	var expected_turns: Array[float]=[PI*0.5,-PI*0.5,PI]
 	for i in range(3):
-		for _step in range(chapter.PUZZLE_TARGETS[i]):
-			if not verify(chapter.begin(ring_control),"ring interaction available"): return
-			chapter.advance(1.0)
+		var wheel: Node3D=chapter.puzzle_rings[i]
+		var origin_angle:=wheel.rotation.z
+		if not verify(chapter.begin(ring_control),"ring interaction available"): return
+		chapter.advance(chapter.RING_TIME*0.5)
+		var travel:=wheel.rotation.z-origin_angle
+		if not verify(signf(travel)==signf(expected_turns[i]) and absf(travel)<absf(expected_turns[i]),"ring uses requested direction during animation"): return
+		chapter.advance(chapter.RING_TIME*0.5+0.05)
+		if not verify(is_equal_approx(wheel.rotation.z-origin_angle,expected_turns[i]) and chapter.puzzle_steps[i]==chapter.PUZZLE_TARGETS[i] and chapter.puzzle_index==i+1,"one action aligns ring with its original socket"): return
 	if not verify(chapter.awakening(),"three solved rings trigger the awakening"): return
 	chapter.advance(9.1)
 	await process_frame

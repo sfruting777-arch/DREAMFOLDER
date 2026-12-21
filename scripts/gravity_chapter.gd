@@ -26,6 +26,9 @@ const PUZZLE_SCALE := 1.24
 const ENGINE_CENTER := Vector3(0,8.6,-60.0)
 const ENGINE_REST := Vector3(1.5,9.5,-76.0)
 const PUZZLE_TARGETS: Array[int]=[1,3,2]
+# From the player's side: left quarter, right quarter, left half.
+# Keep the three existing sockets and align on exactly three actions.
+const PUZZLE_TURNS: Array[int]=[1,-1,2]
 const PUZZLE_NAMES: Array[String]=["Outer","Middle","Inner"]
 const WORLD_HEIGHT := 32.0
 const PLAZA_Z := -51.0
@@ -84,6 +87,7 @@ var wake_direction:=-1.0
 var wake_energy:=0.0
 var core_wave_sent:=false
 var abyss_mist: Node3D
+var abyss_mist_mat: ShaderMaterial
 var abyss_dressing: Node3D
 var cosmos_dome: MeshInstance3D
 var cosmos_mat: ShaderMaterial
@@ -373,7 +377,9 @@ func set_light(t: float) -> void:
 	for cloud in chapter_clouds:
 		cloud.visible=t>0.55
 		cloud.material_override.set_shader_parameter("cloud_opacity",smoothstep(0.55,0.95,t))
-	if is_instance_valid(abyss_mist): abyss_mist.visible=t<0.8
+	if is_instance_valid(abyss_mist):
+		abyss_mist.visible=t<0.8
+		abyss_mist_mat.set_shader_parameter("mist_strength",1.0-smoothstep(0.35,0.8,t))
 	if is_instance_valid(abyss_dressing): abyss_dressing.visible=t<0.72
 	# Gardens are dormant while the opposite city hangs overhead. Bring
 	# their colour back with the dawn, without altering either world's lights.
@@ -1012,22 +1018,24 @@ func build_abyss_mist(mineral_map: Texture2D) -> void:
 	shader.code="""shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 uniform sampler2D mist_texture: filter_linear_mipmap, repeat_enable;
+uniform float mist_strength=1.0;
 void fragment() {
 	vec2 p=UV*2.0-1.0;
 	float edge=(1.0-smoothstep(0.48,1.0,abs(p.x)))*(1.0-smoothstep(0.15,1.0,abs(p.y)));
 	float cloud=texture(mist_texture,UV*vec2(1.25,0.8)+vec2(TIME*0.009,TIME*0.003)).r;
-	float drift=smoothstep(0.24,0.79,cloud);
-	ALBEDO=mix(vec3(0.12,0.18,0.25),vec3(0.24,0.31,0.40),drift);
-	ALPHA=edge*drift*0.24;
+	float drift=smoothstep(0.23,0.80,cloud);
+	ALBEDO=mix(vec3(0.065,0.10,0.18),vec3(0.17,0.26,0.37),drift);
+	ALPHA=edge*drift*0.36*mist_strength;
 }"""
 	var mat:=ShaderMaterial.new()
 	mat.shader=shader
 	mat.set_shader_parameter("mist_texture",mineral_map)
+	abyss_mist_mat=mat
 	for i in range(7):
 		var side:=-1.0 if i%2==0 else 1.0
 		var mist:=MeshInstance3D.new()
 		var quad:=QuadMesh.new()
-		quad.size=Vector2(19.0,5.8) if i<6 else Vector2(30.0,6.5)
+		quad.size=Vector2(22.0,7.5) if i<6 else Vector2(32.0,8.0)
 		mist.mesh=quad
 		mist.material_override=mat
 		mist.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1065,10 +1073,10 @@ func build_abyss_dressing() -> void:
 		for i in range(32):
 			var side:=-1.0 if i%2==0 else 1.0
 			var p:=Vector3(side*rng.randf_range(1.8,4.6),rng.randf_range(0.8,5.8),-float(zone)*18.0-rng.randf_range(-2,18))
-			var size:=rng.randf_range(0.045,0.115) if i%4!=0 else rng.randf_range(0.115,0.18)
+			var size:=rng.randf_range(0.035,0.075) if i%4!=0 else rng.randf_range(0.075,0.11)
 			var rot:=Basis.from_euler(Vector3(rng.randf()*TAU,rng.randf()*TAU,rng.randf()*TAU))
 			parts.append(Transform3D(rot.scaled_local(Vector3(size,size*0.75,size)),p))
-			tints.append(Color("#535b68").lerp(Color("#a5a39a"),rng.randf()))
+			tints.append(Color("#384555").lerp(Color("#747d85"),rng.randf()))
 		add_abyss_batch("StoneDust%d" % zone,mote,dust_mat,parts,tints,true,rng)
 
 func add_abyss_batch(label: String,mesh: Mesh,mat: Material,parts: Array[Transform3D],tints: Array[Color],animated: bool=false,rng: RandomNumberGenerator=null) -> void:
@@ -1228,27 +1236,54 @@ void fragment() {
 func build_cosmos() -> void:
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=61348
-	var w:=2048
-	var h:=1024
+	# Most stars are fine pinpoints; only the brightest have soft optical
+	# halos, rather than identical blurry white pixels across the sky.
+	var w:=3072
+	var h:=1536
 	var img:=Image.create(w,h,false,Image.FORMAT_RGB8)
-	img.fill(Color("#080e1d"))
-	for i in range(3900):
+	img.fill(Color.BLACK)
+	for i in range(9400):
 		var x:=rng.randi_range(0,w-1)
-		var y:=clampi(roundi((asin(rng.randf_range(-1.0,1.0))/PI+0.5)*float(h-1)),2,h-3)
-		var strength:=pow(rng.randf(),2.6)
-		var color:=Color("#25364e").lerp(Color("#d1e1fc"),strength)
-		if i%11==0: color=color.lerp(Color("#d4bb9e"),0.30)
-		img.set_pixel(x,y,color)
-		if strength>0.86:
-			for off in [Vector2i(-1,0),Vector2i(1,0),Vector2i(0,-1),Vector2i(0,1)]:
-				var q:=Vector2i(posmod(x+off.x,w),y+off.y)
-				img.set_pixelv(q,img.get_pixelv(q).lerp(color,0.12))
+		var y:=clampi(roundi((asin(rng.randf_range(-1.0,1.0))/PI+0.5)*float(h-1)),3,h-4)
+		var strength:=pow(rng.randf(),3.0)
+		var tint:=Color("#b0ceff").lerp(Color("#fff0d7"),rng.randf()*0.85)
+		var brightness:=lerpf(0.10,0.96,strength)
+		var core:=tint*brightness
+		core.a=1.0
+		img.set_pixel(x,y,img.get_pixel(x,y).lerp(core,1.0))
+		if strength>0.77:
+			var radius:=2 if strength>0.94 else 1
+			for dy in range(-radius,radius+1):
+				for dx in range(-radius,radius+1):
+					if dx==0 and dy==0: continue
+					var dist:=Vector2(dx,dy).length()
+					var falloff:=exp(-dist*dist*0.92)*0.34
+					var q:=Vector2i(posmod(x+dx,w),y+dy)
+					var c:=img.get_pixelv(q)
+					img.set_pixelv(q,Color(maxf(c.r,core.r*falloff),maxf(c.g,core.g*falloff),maxf(c.b,core.b*falloff)))
+		# A handful of prominent stars have extremely restrained diffraction.
+		if i%173==0:
+			img.set_pixel(x,y,Color("#f0f5ff"))
+			for d in [Vector2i(-1,0),Vector2i(1,0),Vector2i(0,-1),Vector2i(0,1)]:
+				var q:=Vector2i(posmod(x+d.x,w),y+d.y)
+				img.set_pixelv(q,img.get_pixelv(q).lerp(Color("#8aa9d5"),0.65))
+				var far_q:=Vector2i(posmod(x+d.x*2,w),y+d.y*2)
+				img.set_pixelv(far_q,img.get_pixelv(far_q).lerp(Color("#304d76"),0.50))
 	img.generate_mipmaps()
+	# One small repeatable cloud texture gives a slowly flowing cosmic haze
+	# in world directions, with no extra transparent particle layers.
+	var nebula:=FastNoiseLite.new()
+	nebula.seed=42386
+	nebula.frequency=0.018
+	nebula.fractal_octaves=4
+	var haze_img:=nebula.get_seamless_image(256,256)
+	haze_img.generate_mipmaps()
 	cosmos_mat=ShaderMaterial.new()
 	cosmos_mat.shader=Shader.new()
 	cosmos_mat.shader.code="""shader_type spatial;
 render_mode unshaded, cull_front, depth_draw_never, fog_disabled, shadows_disabled, blend_mix;
 uniform sampler2D star_map: source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D haze_map: filter_linear_mipmap, repeat_enable;
 uniform float daylight=0.0;
 varying vec3 sky_position;
 void vertex(){
@@ -1257,13 +1292,22 @@ void vertex(){
 void fragment(){
 	vec3 d=normalize(sky_position-CAMERA_POSITION_WORLD);
 	vec2 uv=vec2(atan(d.z,d.x)/6.2831853+0.5,asin(clamp(d.y,-1.0,1.0))/3.14159265+0.5);
-	float plane=dot(d,normalize(vec3(0.42,0.8,0.35)));
-	float band=exp(-plane*plane*13.0);
-	float clouds=0.52+0.25*sin(d.x*13.0+d.z*8.0)+0.14*sin(d.z*21.0-d.y*9.0);
-	ALBEDO=texture(star_map,uv).rgb+vec3(0.008,0.014,0.032)*band*clouds;
+	float drift=TIME*0.0015;
+	float wide=texture(haze_map,d.xz*0.72+d.y*0.34+vec2(drift,-drift*0.6)).r;
+	float detail=texture(haze_map,d.zy*1.65+d.x*0.28+vec2(-drift*0.5,drift*0.8)).r;
+	float plane=dot(d,vec3(0.43,0.80,0.42));
+	float band=exp(-plane*plane*5.0);
+	float wisps=smoothstep(0.30,0.78,wide*0.74+detail*0.26);
+	float haze=band*wisps;
+	vec3 night=vec3(0.003,0.006,0.016);
+	vec3 nebula=mix(vec3(0.018,0.032,0.063),vec3(0.027,0.046,0.070),detail);
+	float twinkle=0.92+0.08*sin(TIME*0.9+dot(d,vec3(91.0,63.0,127.0)));
+	vec3 stars=texture(star_map,uv).rgb*twinkle*(1.0-0.25*haze);
+	ALBEDO=night+nebula*haze+stars;
 	ALPHA=1.0-daylight;
 }"""
 	cosmos_mat.set_shader_parameter("star_map",ImageTexture.create_from_image(img))
+	cosmos_mat.set_shader_parameter("haze_map",ImageTexture.create_from_image(haze_img))
 	cosmos_mat.render_priority=-100
 	cosmos_dome=MeshInstance3D.new()
 	cosmos_dome.name="StarAbyss360"
@@ -1380,11 +1424,12 @@ func advance(delta: float) -> void:
 	age+=delta
 	if active==3:
 		var wheel:=puzzle_rings[puzzle_index]
-		wheel.rotation.z=lerpf(ring_start,ring_start+PI*0.5,smoothstep(0.04,RING_TIME,age))
+		var turn:=float(PUZZLE_TURNS[puzzle_index])*PI*0.5
+		wheel.rotation.z=lerpf(ring_start,ring_start+turn,smoothstep(0.04,RING_TIME,age))
 		puzzle_markers[puzzle_index].emission_energy_multiplier=0.85+0.70*sin(PI*clampf(age/RING_TIME,0.0,1.0))
 		if age>=RING_TIME:
-			puzzle_steps[puzzle_index]=(puzzle_steps[puzzle_index]+1)%4
-			wheel.rotation.z=float(puzzle_steps[puzzle_index])*PI*0.5
+			puzzle_steps[puzzle_index]=posmod(puzzle_steps[puzzle_index]+PUZZLE_TURNS[puzzle_index],4)
+			wheel.rotation.z=ring_start+turn
 			if puzzle_steps[puzzle_index]==PUZZLE_TARGETS[puzzle_index]:
 				puzzle_markers[puzzle_index].emission_energy_multiplier=1.65
 				wake_wave(GAP_Z[1]+3.0,0.66+float(puzzle_index)*0.20)
@@ -1451,6 +1496,8 @@ func hint_text(world_pos: Vector3) -> String:
 # shadow or energy passes: the silhouette is real architecture, not proxies.
 class DarkVista extends "res://scripts/ancient_city.gd":
 	var vista_mat: ShaderMaterial
+	var vista_meshes: Dictionary={}
+	var sector:=0
 
 	func _ready() -> void:
 		# Connected islands at different heights/depths, with open skyline
@@ -1461,12 +1508,15 @@ class DarkVista extends "res://scripts/ancient_city.gd":
 		island(Vector3(34,-25,72),Vector3(53,3,30),17.0)
 		site(Vector3(22,-23,69),182,0.80,2,1)
 		site(Vector3(48,-23,76),160,0.92,3,2)
+		flush_batches()
 		island(Vector3(-60,-32,-22),Vector3(31,4,57),-9.0)
 		site(Vector3(-59,-29,-8),92,0.88,4,1)
 		site(Vector3(-65,-29,-36),83,1.03,0,2)
+		flush_batches()
 		island(Vector3(63,-29,-41),Vector3(32,3,56),-12.0)
 		site(Vector3(62,-27,-27),-83,0.86,3,0)
 		site(Vector3(61,-27,-54),-100,0.96,2,2)
+		flush_batches()
 		island(Vector3(-36,-30,-132),Vector3(50,3,28),8.0)
 		site(Vector3(-48,-28,-130),15,1.02,2,0)
 		site(Vector3(-24,-28,-134),-12,0.74,4,1)
@@ -1504,20 +1554,24 @@ class DarkVista extends "res://scripts/ancient_city.gd":
 		super.piece(kind,p,size,tint,finish,rotation,0)
 
 	func flush_batches() -> void:
+		# Separate opposite views: don't submit all the rear monuments
+		# when facing the gravity seal (or all the front ones facing back).
 		for kind in batches:
 			var entries: Array=batches[kind]
 			var mm:=MultiMesh.new()
 			mm.transform_format=MultiMesh.TRANSFORM_3D
 			mm.use_colors=true
 			mm.use_custom_data=true
-			mm.mesh=mesh_for(kind)
+			if not vista_meshes.has(kind):
+				vista_meshes[kind]=mesh_for(kind)
+			mm.mesh=vista_meshes[kind]
 			mm.instance_count=entries.size()
 			for i in range(entries.size()):
 				mm.set_instance_transform(i,entries[i][0])
 				mm.set_instance_color(i,entries[i][1])
 				mm.set_instance_custom_data(i,Color(entries[i][2],0,0,1))
 			var node:=MultiMeshInstance3D.new()
-			node.name="AncientAbyssStone_%s" % kind
+			node.name="AncientAbyssStone_%s_%s" % [sector,kind]
 			node.multimesh=mm
 			node.material_override=vista_mat
 			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1525,3 +1579,4 @@ class DarkVista extends "res://scripts/ancient_city.gd":
 		batches.clear()
 		motion_groups.clear()
 		energy_paths.clear()
+		sector+=1
