@@ -967,11 +967,19 @@ func illuminate(parent: Node3D,p: Vector3,color: Color,energy: float,reach: floa
 		lamp_base_energy.append(energy)
 		lamp_base_color.append(color)
 
+# The column shaft must end inside the capital and start inside the plinth.
+# Previously the shaft and the wider capital both ended at exactly h, so
+# their visible horizontal top faces occupied the same plane (z-fighting).
+# Keep the exterior footprint identical, with just 2 cm of buried overlap.
+func pillar_shaft_span(h: float) -> Vector2:
+	return Vector2(0.88,h-0.78)
+
 func pillar(parent: Node3D,p: Vector3,h: float,w: float,light: bool) -> void:
 	var tint:=IVORY if light else DARK
 	var trim:=BRONZE if light else DARK_EDGE
 	add_piece(parent,p+Vector3(0,0.45,0),Vector3(w*1.55,0.9,w*1.55),trim)
-	add_piece(parent,p+Vector3(0,h*0.5,0),Vector3(w,h,w),tint)
+	var span:=pillar_shaft_span(h)
+	add_piece(parent,p+Vector3(0,(span.x+span.y)*0.5,0),Vector3(w,span.y-span.x,w),tint)
 	for offset in [-0.36,0.36]:
 		add_piece(parent,p+Vector3(w*offset,h*0.52,w*0.51),Vector3(w*0.12,h*0.84,0.12),trim,0.30)
 	add_piece(parent,p+Vector3(0,h-0.4,0),Vector3(w*1.45,0.8,w*1.45),trim)

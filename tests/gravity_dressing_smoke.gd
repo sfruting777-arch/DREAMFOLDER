@@ -41,6 +41,11 @@ func run() -> void:
 	if not verify(chapter.fragment_batches.size()>12 and "shadows_disabled" in chapter.fragment_mat.shader.code,"detached stone uses stable shading"): return
 	for batch in chapter.fragment_batches:
 		if not verify(batch.material_override==chapter.fragment_mat and batch.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"fragment avoids moving shadow maps"): return
+	# Each repeated column has a single visible top face: the hidden shaft
+	# is buried 2 cm in the cap/plinth, never coplanar with their outer faces.
+	for h: float in [3.91,4.83,5.5,6.9,7.0,8.5,10.5,12.0]:
+		var span: Vector2=chapter.pillar_shaft_span(h)
+		if not verify(span.x>0.85 and span.x<0.9 and span.y>h-0.8 and span.y<h-0.75 and span.y>span.x,"column shaft joins both stone caps without coplanar top or bottom surfaces"): return
 	# Check all four recurring arches, not just the first screenshot.
 	var arch_blocks:=0
 	var arch_insets:=0
