@@ -5,9 +5,9 @@ extends Node3D
 const CITY_SHADER = preload("res://shaders/ancient_city.gdshader")
 const CLOUD_SHADER = preload("res://shaders/cumulus.gdshader")
 const CLOUD_TEXTURES = preload("res://scripts/cloud_sprites.gd")
-const DARK := Color("#554e48")
-const DARK_EDGE := Color("#6a6055")
-const DARK_BLACK := Color("#37322e")
+const DARK := Color("#45464a")
+const DARK_EDGE := Color("#57585a")
+const DARK_BLACK := Color("#292a30")
 const GOLD := Color("#b18b53")
 const IVORY := Color("#d5c4a2")
 const PALE := Color("#eddec4")
@@ -33,6 +33,9 @@ var sun: DirectionalLight3D
 var stone_mat: ShaderMaterial
 var cyan_mat: StandardMaterial3D
 var ruin_mat: ShaderMaterial
+var upper_distant_batches: Array[MultiMeshInstance3D]=[]
+var upper_distant_mode:=false
+var shared_rock: ArrayMesh
 var ember_mat: StandardMaterial3D
 var foliage_mat: StandardMaterial3D
 var batches: Dictionary = {}
@@ -81,50 +84,53 @@ func _ready() -> void:
 	cyan_mat.emission_energy_multiplier=1.2
 	ruin_mat=ShaderMaterial.new()
 	ruin_mat.shader=Shader.new()
+	# Prebaked seamless mineral noise, mipmapped once, instead of dozens of
+	# sin/hash operations per pixel on every visible stone and shadowed face.
+	var mineral:=FastNoiseLite.new()
+	mineral.seed=3891
+	mineral.frequency=0.029
+	mineral.fractal_octaves=3
+	var mineral_image:=mineral.get_seamless_image(256,256)
+	mineral_image.generate_mipmaps()
+	var mineral_map:=ImageTexture.create_from_image(mineral_image)
 	ruin_mat.shader.code="""shader_type spatial;
 render_mode cull_back, diffuse_burley;
+uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
 varying vec3 local_normal;
 varying vec3 metric;
 varying vec4 stone_tint;
 varying float finish;
-float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-float noise(vec2 p) {
-	vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-	return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
-}
 void vertex() {
 	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
 	local_normal=NORMAL; stone_tint=COLOR; finish=INSTANCE_CUSTOM.r;
 }
 void fragment() {
-	vec3 n=abs(normalize(local_normal));
+	vec3 n=abs(local_normal);
 	vec2 p=n.y>0.65?metric.xz:vec2(n.x>n.z?metric.z:metric.x,metric.y);
-	float broad=noise(p*0.37), weather=noise(p*1.3+5.7);
-	float grit=mix(noise(p*7.0),0.5,smoothstep(0.05,0.30,length(fwidth(p))));
-	vec3 col=stone_tint.rgb*(0.64+0.38*broad+0.22*weather+0.11*grit);
+	float broad=texture(mineral_map,p*0.12+vec2(0.17,0.31)).r;
+	float grain=texture(mineral_map,p*0.73+vec2(0.31,0.57)).r;
+	vec3 col=stone_tint.rgb*(0.68+0.37*broad+0.19*grain);
 	float ao=1.0;
-	if (finish<0.75) {
-		// Broken mineral veins and recessed, irregular masonry joints.
-		vec2 q=p*vec2(0.67,0.85)+vec2(noise(p*0.73),noise(p*0.83+8.2))*0.20;
-		float d=abs(fract(q.x+q.y*0.22+noise(p*1.4)*0.31)-0.5);
-		float crack=(1.0-smoothstep(0.012,0.028+fwidth(d),d))*smoothstep(0.43,0.70,noise(p*0.43+11.0));
+	if(finish<0.75) {
+		float vein=abs(fract(p.x*0.27+p.y*0.19+broad*1.4+grain*0.12)-0.5);
+		float crack=(1.0-smoothstep(0.008,0.019+fwidth(vein),vein))*smoothstep(0.44,0.66,broad);
 		if(finish<0.25) {
-			vec2 rows=p/vec2(2.1,1.35)+(vec2(noise(p*0.55),noise(p*0.59+3.2))-0.5)*0.075;
+			vec2 rows=p/vec2(2.1,1.35)+(broad-0.5)*0.08;
 			rows.x+=mod(floor(rows.y),2.0)*0.5;
-			vec2 edge=min(fract(rows),1.0-fract(rows));
+			vec2 e=min(fract(rows),1.0-fract(rows));
 			vec2 aa=max(fwidth(rows),vec2(0.001));
-			float joint=1.0-min(smoothstep(0.005,0.028+aa.x,edge.x),smoothstep(0.005,0.025+aa.y,edge.y));
-			joint*=1.0-smoothstep(0.12,0.33,max(aa.x,aa.y));
-			ao*=1.0-joint*0.35;
-			col*=mix(0.83,1.10,hash(floor(rows)));
+			float seam=1.0-min(smoothstep(0.006,0.023+aa.x,e.x),smoothstep(0.006,0.023+aa.y,e.y));
+			ao*=1.0-seam*0.32*(1.0-smoothstep(0.12,0.32,max(aa.x,aa.y)));
 		}
-		ao*=1.0-crack*0.60;
+		ao*=1.0-crack*0.53;
 		col*=ao;
 	}
 	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:0.95;
-	METALLIC=finish>0.75?0.18:0.0;
-	EMISSION=col*0.025;
+	METALLIC=finish>0.75?0.16:0.0;
+	EMISSION=col*0.018;
 }"""
+	ruin_mat.set_shader_parameter("mineral_map",mineral_map)
+	shared_rock=broken_rock_mesh()
 	ember_mat=StandardMaterial3D.new()
 	ember_mat.albedo_color=Color("#ad8959")
 	ember_mat.roughness=0.85
@@ -181,21 +187,34 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_3=0.52
 
 func set_light(t: float) -> void:
-	env.ambient_light_energy=lerpf(0.40,0.72,t)
-	env.ambient_light_color=Color("#a2a3a9").lerp(Color("#b8d0ef"),t)
-	env.fog_light_color=Color("#353139").lerp(Color("#a4c8e2"),t)
-	env.fog_density=lerpf(0.009,0.003,t)
-	sky_mat.sky_top_color=Color("#282e3c").lerp(Color("#326ca9"),t)
-	sky_mat.sky_horizon_color=Color("#666c78").lerp(Color("#c0dfed"),t)
+	env.ambient_light_energy=lerpf(0.27,0.72,t)
+	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
+	env.fog_light_color=Color("#202733").lerp(Color("#a4c8e2"),t)
+	env.fog_density=lerpf(0.016,0.003,t)
+	sky_mat.sky_top_color=Color("#141c2a").lerp(Color("#326ca9"),t)
+	sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),t)
 	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
-	sun.light_color=Color("#e1c6a4").lerp(Color("#ffe0ac"),t)
-	sun.light_energy=lerpf(0.85,1.65,t)
+	sun.light_color=Color("#a4b4c8").lerp(Color("#ffe0ac"),t)
+	sun.light_energy=lerpf(0.54,1.65,t)
+	# The lower city only needs nearby detailed shadows. The inverted skyline
+	# uses the lite stone shader until it becomes the active world.
+	sun.directional_shadow_max_distance=lerpf(43.0,125.0,t)
+	var distant:=t<0.5
+	if distant!=upper_distant_mode:
+		upper_distant_mode=distant
+		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		for mesh in upper_distant_batches:
+			mesh.material_override=ruin_mat if distant else stone_mat
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0) -> void:
 	if parent==lower or lower.is_ancestor_of(parent):
-		if kind==0: kind=3
+		if kind==0: kind=6 if finish>0.75 else 3
 		elif kind==1: kind=4
 	var key:=str(parent.get_instance_id())+":"+str(kind)
+	# Smaller spatial batches keep far-off masonry out of the camera/shadow passes.
+	if parent==lower or parent==upper:
+		key+=":"+str(floori(p.z/22.0))
 	if not batches.has(key):
 		batches[key]=[parent,kind,[]]
 	batches[key][2].append([Transform3D(rot.scaled_local(size),p),tint,finish])
@@ -215,7 +234,7 @@ func flush_batches() -> void:
 			ball.rings=5
 			mm.mesh=ball
 		elif kind==5:
-			mm.mesh=broken_rock_mesh()
+			mm.mesh=shared_rock
 		else:
 			var unit:=BoxMesh.new()
 			unit.size=Vector3.ONE
@@ -228,8 +247,11 @@ func flush_batches() -> void:
 			mm.set_instance_custom_data(i,Color(item[2],0,0,1))
 		var mesh:=MultiMeshInstance3D.new()
 		mesh.multimesh=mm
-		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind==3 or kind==5 else stone_mat)))
-		if kind==1 or kind==4: mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind==3 or kind==5 or kind==6 else stone_mat)))
+		if kind==1 or kind==4 or kind==6 or floating.has(data[0]):
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if kind==0 and (data[0]==upper or upper.is_ancestor_of(data[0])):
+			upper_distant_batches.append(mesh)
 		data[0].add_child(mesh)
 	batches.clear()
 
@@ -253,6 +275,39 @@ func broken_rock_mesh() -> ArrayMesh:
 
 func debris(parent: Node3D,p: Vector3,size: Vector3,rotation: Vector3,tint: Color=DARK_EDGE) -> void:
 	add_piece(parent,p,size,tint,0.33,Basis.from_euler(rotation),5)
+
+func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
+	# Fragments of an actual destroyed building: column capitals, carved slabs
+	# and broken acanthus-like geometric arches. Details stay within the batch.
+	var z:=0.43*scale_factor
+	if variant%3==0:
+		# Shattered fluted column shaft with its heavy capital attached.
+		add_piece(parent,Vector3.ZERO,Vector3(0.94,2.1,0.94)*scale_factor,DARK,0.30)
+		for i in range(4):
+			var a:=TAU*float(i)/4.0
+			var dir:=Vector3(cos(a),0,sin(a))
+			add_piece(parent,dir*0.49*scale_factor,Vector3(0.16,1.82,0.11)*scale_factor,DARK_EDGE,0.30,Basis(Vector3.UP,PI*0.5-a))
+		for i in range(3):
+			add_piece(parent,Vector3(0,0.91+float(i)*0.19,0)*scale_factor,Vector3(1.22+0.16*float(i),0.20,1.22+0.16*float(i))*scale_factor,DARK_EDGE,0.30)
+		debris(parent,Vector3(0,-1.05,0)*scale_factor,Vector3(1.03,0.65,0.95)*scale_factor,Vector3(0.10,0.16,0.14),DARK_BLACK)
+		gold(parent,Vector3(0,1.08,0.76)*scale_factor,Vector3(0.89,0.065,0.05)*scale_factor)
+	else:
+		# Architectural tablet with a torn edge, stepped raised borders and
+		# surviving bronze arc / glyph. No modern LED strips.
+		add_piece(parent,Vector3(-0.10,0.04,-0.03)*scale_factor,Vector3(1.60,1.91,0.76)*scale_factor,DARK,0.30)
+		debris(parent,Vector3(0.64,-0.23,-0.02)*scale_factor,Vector3(0.65,1.42,0.73)*scale_factor,Vector3(0.0,0.08,0.17),DARK_EDGE)
+		add_piece(parent,Vector3(-0.10,0.1,z/scale_factor)*scale_factor,Vector3(1.35,1.60,0.13)*scale_factor,DARK_BLACK,0.30)
+		for side in [-1.0,1.0]:
+			add_piece(parent,Vector3(-0.10,0.10+side*0.72,z/scale_factor+0.10)*scale_factor,Vector3(1.42,0.18,0.14)*scale_factor,DARK_EDGE,0.30)
+			gold(parent,Vector3(-0.10,0.10+side*0.72,z/scale_factor+0.19)*scale_factor,Vector3(1.30,0.045,0.04)*scale_factor)
+		add_piece(parent,Vector3(-0.72,0.1,z/scale_factor+0.10)*scale_factor,Vector3(0.18,1.35,0.14)*scale_factor,DARK_EDGE,0.30)
+		for i in range(8):
+			var a:=PI*0.15+PI*1.5*float(i)/8.0
+			var pos:=Vector3(-0.09+cos(a)*0.47,0.1+sin(a)*0.47,z/scale_factor+0.115)*scale_factor
+			var rot:=Basis(Vector3.BACK,a-PI*0.5)
+			add_piece(parent,pos,Vector3(0.28,0.15,0.13)*scale_factor,DARK_EDGE,0.30,rot)
+			gold(parent,pos+Vector3(0,0,0.08)*scale_factor,Vector3(0.25,0.042,0.045)*scale_factor,rot)
+		gold(parent,Vector3(-0.09,0.1,z/scale_factor+0.17)*scale_factor,Vector3(0.24,0.24,0.08)*scale_factor,Basis(Vector3.BACK,PI*0.25))
 
 func dark_rune(parent: Node3D,center: Vector3,r: float,flat: bool) -> void:
 	# Stone tablets and interrupted bronze inlays, not a luminous tube.
@@ -410,15 +465,23 @@ func build_lower() -> void:
 				add_piece(lower,p+Vector3(side*2.7,0.4+float(k)*3.15,0),Vector3(4.9,3.10,5.82),DARK_BLACK.lerp(DARK,0.14*float(k)))
 			pillar(lower,p,6.9 if broken else 12.0,2.0,false)
 			if broken:
-				debris(lower,p+Vector3(-side*0.30,9.4,0.45),Vector3(2.2,4.3,2.1),Vector3(0.17,side*0.15,side*0.31))
+				# The torn-off upper shaft remains suspended over its broken capital.
+				var shaft:=Node3D.new()
+				lower.add_child(shaft)
+				shaft.position=p+Vector3(-side*0.30,9.4,0.45)
+				shaft.rotation=Vector3(0.17,-side*PI*0.5,side*0.31)
+				floating.append(shaft)
+				floating_origins.append(shaft.position)
+				floating_rotations.append(shaft.rotation)
+				relic_fragment(shaft,1.48,0)
 				debris(lower,Vector3(side*5.0,10.3,z-0.65),Vector3(4.7,1.2,3.0),Vector3(0.14,0.12,side*0.23),DARK_BLACK)
 			else:
 				add_piece(lower,p+Vector3(side*1.2,11.2,0),Vector3(5.2,0.82,5.0),DARK_EDGE)
 				debris(lower,Vector3(side*5.1,10.5,z),Vector3(5.7,1.25,5.5),Vector3(0.045*side,0.04,0.08),DARK_BLACK)
 			for j in range(3):
 				debris(lower,Vector3(side*rng.randf_range(3.15,5.3),rng.randf_range(-1.2,1.2),z+rng.randf_range(-2.5,2.5)),Vector3(rng.randf_range(0.55,1.45),rng.randf_range(0.6,1.7),rng.randf_range(0.5,1.4)),Vector3(rng.randf_range(-0.8,0.8),rng.randf_range(-PI,PI),rng.randf_range(-0.8,0.8)))
-			if i%2==0:
-				illuminate(lower,Vector3(side*3.8,3.0,z),Color("#d6ac79"),1.25,9.0)
+			if i%2==0 and side==(-1.0 if i%4==0 else 1.0):
+				illuminate(lower,Vector3(side*3.8,3.0,z),Color("#baa07b"),0.75,6.5)
 	for i in range(2):
 		var z:=GAP_Z[i]
 		var length:=GAP_LENGTH[i]
@@ -451,18 +514,21 @@ func build_lower() -> void:
 		for side in [-1.0,1.0]:
 			var p:=Vector3(side*(11.0+float(i%3)*5.0),-3.8-float(i%2)*2.0,-48.0-float(i)*10.5)
 			temple(lower,p,9.0+float(i%2)*2.0,8.5+float(i%3)*2.0,8.0,false,i)
-	for i in range(26):
+	for i in range(18):
 		var f:=Node3D.new()
 		lower.add_child(f)
 		var side:=-1.0 if i%2==0 else 1.0
-		f.position=Vector3(side*(5.3+float(i%5)*2.7),2.5+float(i%7)*1.45,-8.0-float(i)*3.1)
-		f.rotation=Vector3(0.2*float(i%3),0.32*float(i),0.15*side)
+		f.position=Vector3(side*(5.3+float(i%4)*2.7),2.5+float(i%5)*1.45,-4.5-float(i)*4.3)
+		f.rotation=Vector3(0.12*float(i%3),-side*PI*0.5+0.22*float(i%3),0.18*side)
 		floating.append(f)
 		floating_origins.append(f.position)
 		floating_rotations.append(f.rotation)
 		var scale_factor:=0.7+float(i%5)*0.34
-		debris(f,Vector3.ZERO,Vector3(1.5,1.8,1.25)*scale_factor,Vector3.ZERO)
-		if i%4==0:
+		if i%4!=3:
+			relic_fragment(f,scale_factor,i)
+		else:
+			debris(f,Vector3.ZERO,Vector3(1.5,1.8,1.25)*scale_factor,Vector3.ZERO)
+		if i%4==3:
 			debris(f,Vector3(0.42,-0.62,0.12)*scale_factor,Vector3(1.0,1.1,0.9)*scale_factor,Vector3(0.21,0.55,0.12),DARK_BLACK)
 	altar=Node3D.new()
 	lower.add_child(altar)
@@ -475,7 +541,7 @@ func build_lower() -> void:
 		var pos:=Vector3(cos(a)*3.7,5.6+sin(a)*3.7,-4.2)
 		debris(altar,pos,Vector3(0.96,0.82,0.82),Vector3(0.04*sin(a),0,a-PI*0.5),DARK_EDGE)
 	dark_rune(altar,Vector3(0,5.6,-3.72),3.37,false)
-	illuminate(lower,Vector3(0,4.4,PLAZA_Z-3.0),Color("#e0b477"),1.65,15.0)
+	illuminate(lower,Vector3(0,4.4,PLAZA_Z-3.0),Color("#c8a16c"),1.3,11.0)
 
 func puzzle_marker(parent: Node3D,p: Vector3,size: Vector3,color: Color,energy: float) -> StandardMaterial3D:
 	var mat:=StandardMaterial3D.new()
@@ -514,7 +580,7 @@ func build_gravity_puzzle() -> void:
 			if j%3==0:
 				gold(wheel,pos+Vector3(0,0,0.21),Vector3(0.11,0.09,0.035),Basis(Vector3.BACK,a-PI*0.5))
 		# Rotating pearl-gold diamond, fixed hollow gold socket at target.
-		var marker:=puzzle_marker(wheel,Vector3(0,r,0.26),Vector3(0.22,0.22,0.12),Color("#edd3a3"),0.85 if i==0 else 0.08)
+		var marker:=puzzle_marker(wheel,Vector3(0,r,0.26),Vector3(0.22,0.22,0.12),Color("#cfa86c"),0.85 if i==0 else 0.08)
 		puzzle_markers.append(marker)
 		var a:=PI*0.5+float(PUZZLE_TARGETS[i])*PI*0.5
 		var socket:=Vector3(cos(a)*r,sin(a)*r,0.40-float(i)*0.12)
@@ -529,7 +595,8 @@ func build_gravity_puzzle() -> void:
 	# individual stone segments displaced. Its finished ring never blocks the walk.
 	engine_root=Node3D.new()
 	lower.add_child(engine_root)
-	engine_root.position=Vector3(0,-4.8,-40.0)
+	engine_root.position=Vector3(0,-8.5,-40.0)
+	engine_root.hide()
 	for i in range(16):
 		var a:=TAU*(float(i)+0.5)/16.0
 		var radial:=Vector3(cos(a),sin(a),0)
@@ -601,8 +668,9 @@ func seat_block(i: int) -> void:
 func animate_awakening() -> void:
 	# First the ancient mass rises, then the pieces fold inward sequentially.
 	# At the climax the core lights, the gimbals begin orbiting and the bridge seats.
+	engine_root.show()
 	var rise:=smoothstep(0.65,5.0,age)
-	engine_root.position.y=lerpf(-4.8,8.0,rise)
+	engine_root.position.y=lerpf(-8.5,8.0,rise)
 	for i in range(engine_parts.size()):
 		var delay:=float(i%4)*0.22
 		var t:=smoothstep(2.0+delay,5.45+delay,age)
@@ -762,7 +830,7 @@ func advance(delta: float) -> void:
 	elapsed+=delta
 	for i in range(floating.size()):
 		floating[i].position=floating_origins[i]+Vector3(0.15*sin(elapsed*0.48+i),0.55*sin(elapsed*0.57+i),0.18*cos(elapsed*0.35+i))
-		floating[i].rotation=floating_rotations[i]+Vector3(elapsed*0.033,elapsed*0.045,0.06*sin(elapsed*0.5+i))
+		floating[i].rotation=floating_rotations[i]+Vector3(0.14*sin(elapsed*0.21+i),0.27*sin(elapsed*0.19+i),0.10*sin(elapsed*0.31+i))
 	for i in range(living_rings.size()):
 		living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
 	for i in range(blocks.size()):
