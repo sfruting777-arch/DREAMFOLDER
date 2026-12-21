@@ -156,11 +156,15 @@ void vertex(){
 }
 void fragment(){
 	float t=UV.y;
-	float edge=pow(max(0.0,1.0-abs(UV.x*2.0-1.0)),1.7);
+	// Bright, narrow energy cores remain legible against pale sky.
+	// Soft edges stay transparent; the space between the strands is open.
+	float edge=pow(max(0.0,1.0-abs(UV.x*2.0-1.0)),0.73);
 	float fade=smoothstep(0.0,0.07,t)*(1.0-smoothstep(0.93,1.0,t));
 	float pulse=0.58+0.42*sin(t*13.0-TIME*2.7);
-	ALBEDO=mix(vec3(0.34,0.80,0.57),vec3(0.99,0.94,0.69),pulse);
-	ALPHA=edge*fade*(0.26+0.33*pulse);
+	vec3 energy=mix(vec3(0.065,0.84,0.37),vec3(1.0,0.83,0.25),pulse);
+	ALBEDO=mix(energy,vec3(1.0,0.98,0.74),pow(edge,5.0)*0.30);
+	EMISSION=energy*0.18;
+	ALPHA=edge*fade*(0.64+0.32*pulse);
 }"""
 	link_halo_material=ShaderMaterial.new()
 	link_halo_material.shader=Shader.new()
@@ -179,11 +183,11 @@ void fragment(){
 		float k=float(i);
 		float t=fract(TIME*(0.22+k*0.013)+k*0.173);
 		vec2 p=vec2(sin(k*2.3+t*5.1)*0.34,(t-0.5)*1.15);
-		float spark=exp(-dot(q-p,q-p)*1700.0);
-		motes+=spark*sin(t*3.14159)*0.62;
+		float spark=exp(-dot(q-p,q-p)*1130.0);
+		motes+=spark*sin(t*3.14159)*0.96;
 	}
 	ALBEDO=mix(vec3(0.93,0.98,0.75),vec3(0.33,0.78,0.54),r);
-	ALPHA=glow*(0.10+0.018*sin(TIME*1.8))+motes;
+	ALPHA=clamp(glow*(0.17+0.024*sin(TIME*1.8))+motes,0.0,1.0);
 }"""
 
 func thread_point(t: float,strand: int,blade: int,side: float,radius: float) -> Vector3:
@@ -191,7 +195,7 @@ func thread_point(t: float,strand: int,blade: int,side: float,radius: float) -> 
 	var orbit:=radius*(0.12+0.60*pow(maxf(0.0,sin(t*PI)),0.65))
 	var center:=Vector3(cos(phase)*orbit,(t-0.5)*TREE_GAP,sin(phase)*orbit)
 	var across:=Vector3(cos(phase+PI*0.5*blade),0,sin(phase+PI*0.5*blade))
-	var width:=0.0035+0.0025*sin(t*PI)
+	var width:=0.0055+0.0040*sin(t*PI)
 	return center+across*side*width
 
 func tree_link(p: Vector3,radius: float) -> void:
