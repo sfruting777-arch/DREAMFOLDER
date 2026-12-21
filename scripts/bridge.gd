@@ -969,7 +969,8 @@ func update_fold_seal(available: bool) -> void:
 	# direction. It remains tappable even while facing the opposite city.
 	var gravity_circle:=is_instance_valid(gravity) and gravity.stage>=2
 	fold_label.gravity_mode=gravity_circle
-	if gravity_circle:
+	var puzzle_control:=is_instance_valid(gravity) and gravity.puzzle_available()
+	if puzzle_control or gravity_circle:
 		fold_label.gravity_to_light=not gravity.flipped
 		var rect:=get_viewport().get_visible_rect()
 		var button_size:=clampf(rect.size.x*0.21,115.0,176.0)
@@ -1156,10 +1157,11 @@ func update_gravity_camera(delta: float) -> void:
 	var blend:=gravity.cinematic_blend()
 	var view_size:=get_viewport().get_visible_rect().size
 	var aspect:=view_size.x/maxf(1.0,view_size.y)
-	var wide_distance:=lerpf(24.0,17.5,smoothstep(0.5,1.7,aspect))
-	camera_pivot.position=Vector3(0,lerpf(0.43,2.65,blend),0)
-	camera_pivot.rotation=Vector3(lerpf(pitch,0.025,blend),lerp_angle(0.0,-yaw,blend),0)
-	camera.fov=lerpf(72.0,83.0,blend)
+	var reveal_engine:=gravity.awakening()
+	var wide_distance:=lerpf(9.0,7.0,smoothstep(0.5,1.7,aspect)) if reveal_engine else lerpf(24.0,17.5,smoothstep(0.5,1.7,aspect))
+	camera_pivot.position=Vector3(0,lerpf(0.43,1.45 if reveal_engine else 2.65,blend),0)
+	camera_pivot.rotation=Vector3(lerpf(pitch,0.17 if reveal_engine else 0.025,blend),lerp_angle(0.0,-yaw,blend),0)
+	camera.fov=lerpf(72.0,66.0 if reveal_engine else 83.0,blend)
 	var desired:=lerpf(CAMERA_DISTANCE,wide_distance,blend)
 	if blend<0.001:
 		var start:=camera_pivot.global_position
@@ -1172,7 +1174,9 @@ func update_gravity_camera(delta: float) -> void:
 
 func gravity_step(delta: float) -> void:
 	var was_cinematic:=gravity.cinematic()
+	var was_awakening:=gravity.awakening()
 	gravity.advance(delta)
+	if not was_awakening and gravity.awakening(): scene_audio.play_gate()
 	player.rotation.y=yaw
 	if was_cinematic:
 		player.global_position=gravity.player_cinematic_position()
