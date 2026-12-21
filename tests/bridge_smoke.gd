@@ -17,6 +17,7 @@ func verify(condition: bool, description: String) -> bool:
 
 func run() -> void:
 	var game = load("res://scenes/bridge.tscn").instantiate()
+	game.start_in_gravity=false
 	root.add_child(game)
 	await steps(30)
 	if not verify(game.player.is_on_floor(), "spawn on deck"): return
