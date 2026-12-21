@@ -203,6 +203,29 @@ func run() -> void:
 	if not verify(sunny.sky_garden.visible and sunny.cloud_sea.visible and sunny.distant_day_city.visible,"sunlit garden and distant cloud city are active"): return
 	if not verify(sunny.sky_garden.water_audio.playing and sunny.sky_garden.bird_audio.playing and sunny.sky_garden.water_audio.max_distance<12.0,"garden ambience plays only locally"): return
 	if not verify(sunny.sky_garden.get_node("Water").mesh!=null and sunny.sky_garden.get_node("FlowingJets").mesh!=null,"fountain has water and ten modeled jets"): return
+	# Every tread has a single top surface. No former cap instances are
+	# allowed at the identical height; the collision slopes remain intact.
+	var tread_count:=0
+	var cap_count:=0
+	# Headless RenderingServer does not reliably read back GPU MultiMesh
+	# data. Inspect the same actual records consumed by flush_batches.
+	for item in sunny.terrace_visual_records:
+		var transform: Transform3D=item[0]
+		var finish: float=item[2]
+		if absf(finish-0.68)<0.005:
+			tread_count+=1
+			if not verify(absf(transform.basis.y.length()-0.62)<0.005,"each stair tread is a single solid stone block"): return
+		if absf(transform.origin.x)>4.0 and absf(transform.origin.x)<8.0 and absf(transform.basis.y.length()-0.06)<0.005:
+			cap_count+=1
+	if not verify(tread_count==24 and cap_count==0,"all four staircases have six treads with no coplanar overlay caps"): return
+	var garden=sunny.sky_garden
+	var orb: Node3D=garden.solar_orb
+	var cup: Node3D=garden.get_node("WaterSource")
+	if not verify(is_instance_valid(orb) and absf(orb.position.y-cup.position.y-1.03)<0.07,"solar heart levitates about one meter above the upper bowl"): return
+	var prev_angle: Vector3=garden.solar_outer.rotation
+	garden.advance(1.0)
+	if not verify(garden.solar_outer.rotation.distance_to(prev_angle)>0.25 and garden.solar_inner.rotation.length()>0.5 and garden.solar_cross.rotation.length()>0.5,"solar heart rings rotate independently"): return
+	if not verify(garden.solar_outer.get_node("OrbitSegments").multimesh.instance_count==12,"solar ornament is batched for mobile rendering"): return
 	var garden_ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(-10.0,-0.34,-60.0)),sunny.to_global(Vector3(-15.0,-0.34,-60.0)),2)
 	if not verify(not space.intersect_ray(garden_ray).is_empty(),"fountain blocks movement through the basin"): return
 	for x: float in [-9.8,-15.9]:

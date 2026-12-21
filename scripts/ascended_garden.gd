@@ -4,15 +4,21 @@ extends Node3D
 var water_audio: AudioStreamPlayer3D
 var bird_audio: AudioStreamPlayer3D
 var rng:=RandomNumberGenerator.new()
-var stone: StandardMaterial3D
+var stone: ShaderMaterial
 var bronze: StandardMaterial3D
-var bark: StandardMaterial3D
+var bark: ShaderMaterial
 var leaves: ShaderMaterial
 var blossoms: StandardMaterial3D
-var soil: StandardMaterial3D
+var soil: ShaderMaterial
 var water: ShaderMaterial
 var jet: ShaderMaterial
-var collision_callback: Callable
+var solar_orb: Node3D
+var solar_outer: Node3D
+var solar_inner: Node3D
+var solar_cross: Node3D
+var fountain_center: Vector3
+var garden_time:=0.0
+const ORB_HEIGHT:=2.20
 const FLOOR:=-0.90
 
 func material(color: Color,roughness: float=0.8,metal: float=0.0) -> StandardMaterial3D:
@@ -72,13 +78,15 @@ func tube(st: SurfaceTool,a: Vector3,b: Vector3,ra: float,rb: float,col: Color,s
 		var p1:=a+n1*ra
 		var p2:=b+n1*rb
 		var p3:=b+n0*rb
-		var n:=(n0+n1).normalized()
-		triangle(st,p0,p1,p2,n,col)
-		triangle(st,p0,p2,p3,n,col)
+		# Smooth cylinder normals follow the actual curved surface.
+		for pair in [[p0,n0],[p2,n1],[p1,n1],[p0,n0],[p3,n0],[p2,n1]]:
+			st.set_normal(pair[1])
+			st.set_color(col)
+			st.add_vertex(pair[0])
 
-static func leaf_cluster(seed_value: int,amount: int=240) -> ArrayMesh:
-	# Small curved leaf blades instead of a faceted ball. Layered clumps are
-	# shared with all background temple gardens.
+static func leaf_cluster(seed_value: int,amount: int=240,detailed: bool=true) -> ArrayMesh:
+	# Narrow, rounded olive/laurel blades with a softly curved midrib.
+	# Every leaf is real opaque geometry; no alpha-card overdraw.
 	var gen:=RandomNumberGenerator.new()
 	gen.seed=seed_value
 	var st:=SurfaceTool.new()
@@ -86,25 +94,26 @@ static func leaf_cluster(seed_value: int,amount: int=240) -> ArrayMesh:
 	for i in range(amount):
 		var v:=Vector3(gen.randf_range(-1,1),gen.randf_range(-1,1),gen.randf_range(-1,1)).normalized()
 		if v.length_squared()<0.1: v=Vector3.UP
-		var center:=v*gen.randf_range(0.12,0.48)
-		var normal:=(v+Vector3.UP*0.65).normalized()
+		var center:=v*gen.randf_range(0.10,0.49)
+		var normal:=(v+Vector3.UP*0.52).normalized()
 		if normal.length_squared()<0.1: normal=Vector3.UP
 		var axis:=normal.cross(Vector3.FORWARD).normalized()
 		if axis.length_squared()<0.1: axis=normal.cross(Vector3.RIGHT).normalized()
 		var span:=axis.rotated(normal,gen.randf_range(0,TAU))
 		var across:=normal.cross(span)
-		var len:=gen.randf_range(0.085,0.155)
-		var a:=center-span*len
-		var b:=center+across*len*0.43
-		var c:=center+span*len
-		var d:=center-across*len*0.43
-		var mid:=center+normal*len*0.18
-		var color:=Color(0.72,0.84,0.65).lerp(Color(1.0,1.0,0.87),gen.randf())
-		for edge in [[a,b],[b,c],[c,d],[d,a]]:
-			for vert in [edge[0],edge[1],mid]:
-				st.set_normal(normal)
+		var len:=gen.randf_range(0.057,0.105)*(1.0 if detailed else 1.21)
+		var wide:=len*gen.randf_range(0.43,0.64)
+		var shape: Array[Vector2]=[Vector2(-1,0),Vector2(-0.45,0.82),Vector2(0.18,1),Vector2(0.67,0.62),Vector2(1,0),Vector2(0.67,-0.62),Vector2(0.18,-1),Vector2(-0.45,-0.82)]
+		if not detailed:
+			shape=[Vector2(-1,0),Vector2(-0.36,0.95),Vector2(0.45,0.82),Vector2(1,0),Vector2(0.45,-0.82),Vector2(-0.36,-0.95)]
+		var color:=Color(0.53,0.67,0.42).lerp(Color(0.94,0.95,0.74),gen.randf())
+		for j in range(shape.size()):
+			for q: Vector2 in [shape[j],shape[(j+1)%shape.size()],Vector2.ZERO]:
+				var ridge:=maxf(0.0,1.0-absf(q.y))*maxf(0.0,1.0-absf(q.x))*len*0.18
+				st.set_normal((normal+across*q.y*0.19).normalized())
 				st.set_color(color)
-				st.add_vertex(vert)
+				st.set_uv(Vector2(q.x*0.5+0.5,q.y*0.5+0.5))
+				st.add_vertex(center+span*q.x*len+across*q.y*wide+normal*ridge)
 	return st.commit()
 
 func tree(p: Vector3,height: float,seed_value: int) -> void:
@@ -114,10 +123,14 @@ func tree(p: Vector3,height: float,seed_value: int) -> void:
 	var crown:=SurfaceTool.new()
 	crown.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var root:=Vector3.ZERO
-	var fork:=Vector3(0.12,height*0.44,0.04)
-	var top:=Vector3(-0.06,height*0.79,0.08)
-	tube(branches,root,fork,0.14,0.095,Color.WHITE)
-	tube(branches,fork,top,0.095,0.035,Color.WHITE)
+	var lower:=Vector3(rng.randf_range(-0.10,0.10),height*0.20,0.04)
+	var fork:=Vector3(0.16,height*0.44,-0.08)
+	var middle:=Vector3(-0.02,height*0.61,0.07)
+	var top:=Vector3(-0.12,height*0.79,0.11)
+	tube(branches,root,lower,0.17,0.13,Color.WHITE,12)
+	tube(branches,lower,fork,0.13,0.096,Color.WHITE,12)
+	tube(branches,fork,middle,0.096,0.063,Color.WHITE,10)
+	tube(branches,middle,top,0.063,0.031,Color.WHITE,10)
 	var clusters: Array[Vector3]=[top+Vector3.UP*0.33]
 	for i in range(7):
 		var angle:=float(i)*2.399+rng.randf_range(-0.28,0.28)
@@ -141,15 +154,17 @@ func tree(p: Vector3,height: float,seed_value: int) -> void:
 	shadows.mesh=shadow_mesh
 	shadows.instance_count=clusters.size()
 	for i in range(clusters.size()):
-		var cluster:=leaf_cluster(seed_value+31*i,170)
+		var cluster:=leaf_cluster(seed_value+31*i,255)
 		var arrays:=cluster.surface_get_arrays(0)
 		var vertices: PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 		var normals: PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
 		var colors: PackedColorArray=arrays[Mesh.ARRAY_COLOR]
+		var uvs: PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
 		var factor:=height*rng.randf_range(0.40,0.55)
 		shadows.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*factor*0.73),clusters[i]))
 		for j in range(vertices.size()):
 			crown.set_normal(normals[j])
+			crown.set_uv(uvs[j])
 			crown.set_color(colors[j].lerp(Color(0.56,0.76,0.47),float(i%3)*0.13))
 			crown.add_vertex(clusters[i]+vertices[j]*factor)
 	# Root flares are merged into the trunk mesh. The inexpensive proxy
@@ -167,40 +182,188 @@ func tree(p: Vector3,height: float,seed_value: int) -> void:
 	proxy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	add_child(proxy)
 
+# Curved petals and leaves, in a single mesh per planting bed.
+func petal(st: SurfaceTool,base: Vector3,angle: float,size: float,lift: float,col: Color) -> void:
+	var dir:=Vector3(cos(angle),0,sin(angle))
+	var across:=Vector3(-sin(angle),0,cos(angle))
+	var mid:=base+dir*size*0.65+Vector3.UP*lift*0.45
+	var tip:=base+dir*size*1.05+Vector3.UP*lift
+	var a:=base+dir*size*0.38+across*size*0.27
+	var b:=mid+across*size*0.43
+	var c:=tip+across*size*0.13
+	var d:=tip-across*size*0.13
+	var e:=mid-across*size*0.43
+	var f:=base+dir*size*0.38-across*size*0.27
+	var n:=(Vector3.UP-dir*0.35).normalized()
+	for edge in [[base,a],[a,b],[b,c],[c,d],[d,e],[e,f],[f,base]]:
+		triangle(st,edge[0],edge[1],mid+Vector3.UP*size*0.13,n,col)
+
 func flower_bed(p: Vector3,seed_value: int,r: float) -> void:
 	rng.seed=seed_value
 	var stem:=SurfaceTool.new()
 	stem.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var flower:=SurfaceTool.new()
 	flower.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(95):
+	# Living ground cover obscures the sterile flat soil. Dense groups
+	# rather than evenly spaced stick flowers.
+	for i in range(175):
 		var a:=rng.randf()*TAU
-		var radius:=sqrt(rng.randf())*r
-		var base:=Vector3(cos(a)*radius,0,sin(a)*radius)
-		var h:=rng.randf_range(0.10,0.31)
-		var top:=base+Vector3.UP*h
-		tube(stem,base,top,0.009,0.004,Color("#71934f"),4)
-		var leaf_tip:=base+Vector3(cos(a)*0.10,h*0.68,sin(a)*0.10)
-		triangle(stem,base+Vector3.UP*h*0.42,leaf_tip+Vector3(0.035,0.0,0.02),leaf_tip,Vector3.UP,Color("#5f9148"))
-		var col:=Color("#e7c6cf") if i%3==0 else (Color("#f1e4c5") if i%3==1 else Color("#a38bbb"))
-		var size:=rng.randf_range(0.035,0.064)
-		for j in range(5):
-			var ang:=TAU*j/5.0+a
-			var v:=Vector3(cos(ang),0.15,sin(ang))*size
-			var across:=Vector3(-sin(ang),0,cos(ang))*size*0.52
-			triangle(flower,top,top+v+across,top+v*1.65,Vector3.UP,col)
-			triangle(flower,top,top+v*1.65,top+v-across,Vector3.UP,col)
-	mesh_at("Stems",stem.commit(),blossoms,p,false)
-	mesh_at("Petals",flower.commit(),blossoms,p,false)
+		var radius:=lerpf(0.20,r,sqrt(rng.randf()))
+		var base:=Vector3(cos(a)*radius,0.018,sin(a)*radius)
+		var col:=Color("#394f2b").lerp(Color("#788b42"),rng.randf())
+		for j in range(3):
+			petal(stem,base,a+TAU*j/3.0+rng.randf()*0.5,rng.randf_range(0.07,0.14),rng.randf_range(0.04,0.09),col)
+	# Six clustered drifts of ivory, muted lilac and dusty blush blossoms.
+	for group in range(7):
+		var ga:=TAU*group/7.0+0.1
+		var group_center:=Vector3(cos(ga)*r*0.67,0,sin(ga)*r*0.67)
+		for i in range(8):
+			var a:=rng.randf()*TAU
+			var radius:=sqrt(rng.randf())*0.19
+			var base:=group_center+Vector3(cos(a)*radius,0,sin(a)*radius)
+			var h:=rng.randf_range(0.12,0.25)
+			var top:=base+Vector3.UP*h+Vector3(cos(a)*0.025,0,sin(a)*0.025)
+			tube(stem,base,top,0.005,0.003,Color("#3e6134"),5)
+			for j in range(2):
+				petal(stem,base.lerp(top,0.35+0.18*j),a+PI*j,0.075,0.025,Color("#527344"))
+			var col:=Color("#d4b2b5") if group%3==0 else (Color("#e4d8b3") if group%3==1 else Color("#907ca9"))
+			var size:=rng.randf_range(0.042,0.065)
+			for j in range(6):
+				petal(flower,top,TAU*j/6.0+a,size,size*0.34,col)
+				if group%3!=2:
+					petal(flower,top+Vector3.UP*0.009,TAU*(j+0.5)/6.0+a,size*0.59,size*0.49,col.darkened(0.12))
+			tube(flower,top,top+Vector3.UP*0.017,size*0.18,size*0.13,Color("#bd8d42"),7)
+	mesh_at("GroundCover",stem.commit(),blossoms,p,false)
+	mesh_at("LayeredFlowers",flower.commit(),blossoms,p,false)
+
+func textured_surface(color: Vector3,bark_mode: bool=false) -> ShaderMaterial:
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode cull_disabled;
+uniform vec3 main_color;
+uniform bool bark_mode=false;
+varying vec3 mp;
+void vertex(){mp=VERTEX;}
+void fragment(){
+	float a=sin(mp.x*19.7+sin(mp.z*15.1+mp.y*8.2)*1.1);
+	float b=sin(mp.z*25.3+mp.y*12.5+sin(mp.x*19.4)*1.1);
+	float grain=a*b;
+	if(bark_mode){
+		float q=atan(mp.z,mp.x)*16.0+sin(mp.y*9.8)*0.7;
+		float grooves=pow(0.5+0.5*sin(q+sin(mp.y*4.5)*0.8),5.0);
+		ALBEDO=main_color*(0.90+grain*0.075-grooves*0.35);
+	}else{
+		ALBEDO=main_color*(0.95+grain*0.05);
+	}
+	ROUGHNESS=0.92;
+	SPECULAR=0.13;
+}"""
+	mat.set_shader_parameter("main_color",color)
+	mat.set_shader_parameter("bark_mode",bark_mode)
+	return mat
+
+func ornament_batch(parent: Node3D,label: String,model: Mesh,mat: Material,poses: Array[Transform3D]) -> void:
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=model
+	mm.instance_count=poses.size()
+	for i in range(poses.size()):
+		mm.set_instance_transform(i,poses[i])
+	var batch:=MultiMeshInstance3D.new()
+	batch.name=label
+	batch.multimesh=mm
+	batch.material_override=mat
+	batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(batch)
+
+func make_fountain_orb(center: Vector3) -> void:
+	fountain_center=center
+	solar_orb=Node3D.new()
+	solar_orb.name="GardenSolarHeart"
+	add_child(solar_orb)
+	solar_orb.position=center+Vector3.UP*ORB_HEIGHT
+	var sphere:=SphereMesh.new()
+	sphere.radius=0.33
+	sphere.height=0.66
+	sphere.radial_segments=32
+	sphere.rings=16
+	var solar:=ShaderMaterial.new()
+	solar.shader=Shader.new()
+	solar.shader.code="""shader_type spatial;
+render_mode unshaded,cull_back,shadows_disabled;
+void fragment(){
+	vec3 light_color=vec3(1.0,0.88,0.50);
+	ALBEDO=light_color;
+	EMISSION=light_color*1.25;
+}"""
+	var core:=mesh_at("SolarCore",sphere,solar,Vector3.ZERO,false)
+	core.reparent(solar_orb,false)
+	var aura_mesh:=QuadMesh.new()
+	aura_mesh.size=Vector2(2.05,2.05)
+	var aura:=ShaderMaterial.new()
+	aura.shader=Shader.new()
+	aura.shader.code="""shader_type spatial;
+render_mode unshaded,blend_add,cull_disabled,depth_draw_never,fog_disabled,shadows_disabled;
+void vertex(){
+	vec4 center=VIEW_MATRIX*MODEL_MATRIX[3];
+	POSITION=PROJECTION_MATRIX*(center+vec4(VERTEX.xy,0.0,0.0));
+}
+void fragment(){
+	float r=length(UV*2.0-1.0);
+	float glow=exp(-r*r*7.8)*(1.0-smoothstep(0.69,1.0,r));
+	ALBEDO=mix(vec3(1.0,0.92,0.60),vec3(0.96,0.51,0.12),r);
+	ALPHA=glow*0.64;
+}"""
+	var halo:=mesh_at("SolarHalo",aura_mesh,aura,Vector3.ZERO,false)
+	halo.reparent(solar_orb,false)
+	halo.extra_cull_margin=1.5
+	solar_outer=Node3D.new()
+	solar_outer.name="CarvedOuterOrbit"
+	solar_orb.add_child(solar_outer)
+	solar_inner=Node3D.new()
+	solar_inner.name="InnerOrbit"
+	solar_orb.add_child(solar_inner)
+	solar_cross=Node3D.new()
+	solar_cross.name="CrossOrbit"
+	solar_orb.add_child(solar_cross)
+	var dark:=material(Color("#605b48"),0.68,0.18)
+	var segments: Array[Transform3D]=[]
+	var diamonds: Array[Transform3D]=[]
+	var segment_mesh:=BoxMesh.new()
+	segment_mesh.size=Vector3(0.29,0.105,0.15)
+	var gem:=BoxMesh.new()
+	gem.size=Vector3(0.065,0.024,0.065)
+	for i in range(12):
+		var a:=TAU*i/12.0
+		segments.append(Transform3D(Basis(Vector3.UP,-a+PI*0.5),Vector3(cos(a)*0.61,0,sin(a)*0.61)))
+		diamonds.append(Transform3D(Basis(Vector3.UP,-a+PI*0.25),Vector3(cos(a)*0.61,0.065,sin(a)*0.61)))
+	ornament_batch(solar_outer,"OrbitSegments",segment_mesh,dark,segments)
+	ornament_batch(solar_outer,"OrbitDiamonds",gem,bronze,diamonds)
+	for pair in [[solar_inner,0.45,0.065],[solar_cross,0.51,0.045]]:
+		var torus:=TorusMesh.new()
+		torus.inner_radius=pair[1]-pair[2]*0.5
+		torus.outer_radius=pair[1]+pair[2]*0.5
+		torus.rings=40
+		torus.ring_segments=8
+		var ring:=mesh_at("SolarOrbit",torus,bronze,Vector3.ZERO,false)
+		ring.reparent(pair[0],false)
+	advance(0.0)
+
+func advance(delta: float) -> void:
+	if not visible or not is_instance_valid(solar_orb): return
+	garden_time+=delta
+	solar_orb.position=fountain_center+Vector3.UP*(ORB_HEIGHT+0.055*sin(garden_time*1.3))
+	solar_outer.rotation=Vector3(0.48+sin(garden_time*0.31)*0.15,garden_time*0.38,0.30)
+	solar_inner.rotation=Vector3(1.12,garden_time*-0.52,0.28+garden_time*0.16)
+	solar_cross.rotation=Vector3(-0.83,garden_time*0.29,-0.48-garden_time*0.24)
 
 func setup(collider: Callable) -> void:
 	name="SkyGarden"
-	collision_callback=collider
-	stone=material(Color("#c6bba3"))
+	stone=textured_surface(Vector3(0.43,0.39,0.30))
 	bronze=material(Color("#9c773f"),0.48,0.32)
-	bark=material(Color("#6e5941"))
-	bark.cull_mode=BaseMaterial3D.CULL_DISABLED
-	soil=material(Color("#594931"))
+	bark=textured_surface(Vector3(0.17,0.105,0.061),true)
+	soil=textured_surface(Vector3(0.085,0.064,0.038))
 	blossoms=material(Color.WHITE)
 	blossoms.vertex_color_use_as_albedo=true
 	blossoms.cull_mode=BaseMaterial3D.CULL_DISABLED
@@ -209,47 +372,72 @@ func setup(collider: Callable) -> void:
 	leaves.shader.code="""shader_type spatial;
 render_mode cull_disabled;
 void vertex(){
-	float sway=sin(TIME*1.45+VERTEX.y*1.6+MODEL_MATRIX[3].x)*0.028;
+	float sway=sin(TIME*1.45+VERTEX.y*1.6+MODEL_MATRIX[3].x)*0.018;
 	VERTEX.x+=sway*clamp(VERTEX.y,0.0,4.0);
 	VERTEX.z+=cos(TIME*1.12+VERTEX.x*2.0)*0.035;
 }
 void fragment(){
-	ALBEDO=COLOR.rgb*vec3(0.25,0.45,0.19);
+	float midrib=1.0-smoothstep(0.005,0.035,abs(UV.y-0.5));
+	float fine=1.0-smoothstep(0.015,0.055,abs(sin(UV.x*27.0+abs(UV.y-0.5)*10.0)));
+	vec3 leaf=COLOR.rgb*vec3(0.14,0.23,0.075);
+	ALBEDO=leaf*(0.92+0.17*sin(UV.x*3.14159)+0.16*midrib+0.055*fine);
 	ROUGHNESS=0.92;
 	SPECULAR=0.13;
-	BACKLIGHT=vec3(0.12,0.20,0.04);
+	BACKLIGHT=vec3(0.05,0.085,0.025);
 }"""
 	water=ShaderMaterial.new()
 	water.shader=Shader.new()
 	water.shader.code="""shader_type spatial;
 render_mode cull_disabled;
+varying vec2 water_pos;
+void vertex(){water_pos=VERTEX.xz;}
 void fragment(){
-	vec2 p=UV-0.5;
+	vec2 p=water_pos;
 	float r=length(p);
-	float w=sin(r*105.0-TIME*4.2)+sin(p.x*75.0+p.y*58.0+TIME*1.4)*0.24;
-	float glint=pow(max(0.0,sin(r*105.0-TIME*4.2)),14.0);
-	ALBEDO=mix(vec3(0.11,0.31,0.34),vec3(0.38,0.68,0.66),0.52+w*0.16)+glint*0.07;
-	ROUGHNESS=0.27;
-	SPECULAR=0.45;
-	NORMAL_MAP=vec3(0.5+0.04*sin(p.x*55.0+TIME),0.5+0.04*cos(p.y*58.0+TIME),1.0);
+	float a=atan(p.y,p.x);
+	float sector=floor(a/0.6283185+0.5)*0.6283185;
+	vec2 impact=vec2(cos(sector),sin(sector))*1.49;
+	float d=length(p-impact);
+	float rings=sin(d*43.0-TIME*6.6)*exp(-d*3.7);
+	float w=sin(r*35.0-TIME*3.4)*0.32+sin(p.x*15.0+p.y*13.0+TIME*1.4)*0.20+rings*0.47;
+	float shimmer=pow(max(0.0,0.5+0.5*sin(d*43.0-TIME*6.6)),12.0)*exp(-d*3.7);
+	ALBEDO=mix(vec3(0.024,0.10,0.125),vec3(0.12,0.25,0.26),0.48+w*0.34)+shimmer*0.035;
+	ROUGHNESS=0.30;
+	SPECULAR=0.37;
+	NORMAL_MAP=vec3(0.5+0.045*sin(p.x*18.0+TIME)+rings*0.025,0.5+0.045*cos(p.y*19.0+TIME),1.0);
 }"""
 	jet=ShaderMaterial.new()
 	jet.shader=Shader.new()
 	jet.shader.code="""shader_type spatial;
-render_mode unshaded,cull_disabled;
+render_mode unshaded,cull_disabled,blend_mix,depth_draw_never;
 varying float stream_y;
 void vertex(){ stream_y=VERTEX.y; }
 void fragment(){
 	float flow=0.5+0.5*sin(stream_y*17.0+TIME*8.0);
-	ALBEDO=mix(vec3(0.36,0.70,0.78),vec3(0.91,0.97,0.95),flow);
+	ALBEDO=mix(vec3(0.23,0.48,0.55),vec3(0.81,0.88,0.83),flow);
+	ALPHA=0.53+0.32*flow;
 }"""
 	var center:=Vector3(-12.8,FLOOR,-60)
-	disk("FountainFoundation",center+Vector3.UP*0.13,2.05,0.26,stone)
+	disk("FountainFoundation",center+Vector3.UP*0.07,2.05,0.14,stone,2.03)
+	disk("FoundationMolding",center+Vector3.UP*0.15,2.02,0.09,stone,1.96)
+	rim("FoundationGold",center+Vector3.UP*0.17,1.99,0.038,bronze)
 	disk("Basin",center+Vector3.UP*0.26,1.88,0.28,stone,1.98)
 	rim("CarvedBasinLip",center+Vector3.UP*0.48,1.91,0.18,stone)
 	rim("BronzeInlay",center+Vector3.UP*0.43,1.99,0.055,bronze)
+	rim("BasinLowerInlay",center+Vector3.UP*0.22,1.90,0.026,bronze)
+	var basin_glyphs: Array[Transform3D]=[]
+	var glyph_mesh:=BoxMesh.new()
+	glyph_mesh.size=Vector3(0.085,0.085,0.022)
+	for i in range(24):
+		var a:=TAU*i/24.0
+		var radial:=Vector3(cos(a),0,sin(a))
+		var glyph_basis:=Basis(Vector3.UP,-a+PI*0.5)*Basis(Vector3.BACK,PI*0.25)
+		basin_glyphs.append(Transform3D(glyph_basis,center+radial*1.962+Vector3.UP*0.33))
+	ornament_batch(self,"BasinGoldDiamonds",glyph_mesh,bronze,basin_glyphs)
 	disk("Water",center+Vector3.UP*0.42,1.83,0.015,water).cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	disk("Pedestal",center+Vector3.UP*0.66,0.47,0.49,stone,0.31)
+	rim("PedestalFoot",center+Vector3.UP*0.47,0.46,0.05,bronze)
+	rim("PedestalCrown",center+Vector3.UP*0.89,0.32,0.055,bronze)
 	disk("FountainCup",center+Vector3.UP*1.04,0.34,0.21,stone,0.58)
 	rim("CupTrim",center+Vector3.UP*1.16,0.55,0.06,bronze)
 	disk("WaterSource",center+Vector3.UP*1.17,0.39,0.055,water)
@@ -262,23 +450,29 @@ void fragment(){
 		for j in range(1,15):
 			var t:=float(j)/14.0
 			var pos:=dir*(0.39+1.10*t)+Vector3.UP*(lerpf(1.20,0.43,t)+sin(t*PI)*0.43)
-			tube(jets,prev,pos,0.018,0.018,Color.WHITE,5)
+			tube(jets,prev,pos,0.012,0.010,Color.WHITE,6)
 			prev=pos
 	mesh_at("FlowingJets",jets.commit(),jet,center,false)
+	make_fountain_orb(center)
 	collider.call(center+Vector3.UP*0.65,Vector3(3.75,1.3,3.75),2)
 	for i in range(4):
 		var p:=Vector3(-15.55,FLOOR,[-53.0,-57.0,-65.5,-70.0][i])
 		disk("GardenPlanter",p+Vector3.UP*0.19,1.06,0.38,stone,1.14)
 		rim("PlanterInlay",p+Vector3.UP*0.38,1.04,0.075,bronze)
+		rim("PlanterBaseMolding",p+Vector3.UP*0.065,1.055,0.038,bronze)
+		rim("PlanterUpperMolding",p+Vector3.UP*0.30,1.13,0.034,stone)
 		disk("Earth",p+Vector3.UP*0.36,0.98,0.06,soil)
 		tree(p+Vector3.UP*0.39,3.4+float(i%2)*0.4,1827+i*193)
 		flower_bed(p+Vector3.UP*0.40,192+i*29,0.87)
 		collider.call(p+Vector3.UP*0.6,Vector3(1.90,1.2,1.90),2)
 	for z: float in [-55.0,-67.8]:
 		var p:=Vector3(-11.7,FLOOR,z)
-		box("BenchSeat",p+Vector3.UP*0.52,Vector3(2.0,0.16,0.64),stone)
+		box("BenchSeat",p+Vector3.UP*0.53,Vector3(2.0,0.12,0.64),stone)
+		box("BenchMolding",p+Vector3.UP*0.46,Vector3(1.94,0.04,0.60),bronze)
 		for x: float in [-0.70,0.70]:
-			box("BenchFoot",p+Vector3(x,0.24,0),Vector3(0.25,0.48,0.48),stone)
+			box("BenchFoot",p+Vector3(x,0.24,0),Vector3(0.20,0.48,0.42),stone)
+			box("BenchFootBase",p+Vector3(x,0.065,0),Vector3(0.31,0.13,0.53),stone)
+			box("BenchFootCapital",p+Vector3(x,0.42,0),Vector3(0.29,0.09,0.50),stone)
 		box("BenchInlay",p+Vector3(0,0.49,0.326),Vector3(1.83,0.035,0.02),bronze)
 		collider.call(p+Vector3.UP*0.35,Vector3(2.0,0.7,0.65),2)
 	water_audio=make_audio("FountainAmbience","res://assets/audio/sfx/sky_garden_water.ogg",center+Vector3.UP*0.9,11.5)

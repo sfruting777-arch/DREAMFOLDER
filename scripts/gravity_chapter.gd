@@ -75,6 +75,7 @@ var night_rail_caps: Node3D
 var moving_temples: Array[Node3D]=[]
 var moving_temple_offsets: Array[float]=[]
 var terrace_colliders: Array[CollisionShape3D]=[]
+var terrace_visual_records: Array=[]
 var upper_distant_batches: Array[MultiMeshInstance3D]=[]
 var upper_distant_mode:=false
 var shared_rock: ArrayMesh
@@ -379,7 +380,8 @@ void fragment(){
 	float vein=texture(mineral_map,p*0.39+vec2(0.5,0.21)).r;
 	vec3 col=mix(tint.rgb,vec3(0.61,0.63,0.60),0.34)*0.74;
 	col*=0.88+broad*0.19+grain*0.09;
-	col=mix(col,col*0.66,(1.0-smoothstep(0.011,0.045,abs(vein-0.49)))*0.43);
+	// Subtle mineral veins instead of dark contour-map lines.
+	col=mix(col,col*0.78,(1.0-smoothstep(0.007,0.034,abs(vein-0.49)))*0.22);
 	float ao=1.0;
 	ROUGHNESS=0.88;
 	METALLIC=0.0;
@@ -414,6 +416,13 @@ void fragment(){
 		float glyph=max(1.0-smoothstep(0.018,0.047,abs(a-0.28)),1.0-smoothstep(0.018,0.047,abs(b-0.28)));
 		float spine=(1.0-smoothstep(0.015,0.028,abs(q.x)))*step(abs(q.y),0.15);
 		col=mix(col,vec3(0.42,0.30,0.14),max(glyph,spine)*0.87);
+	}
+	if(finish>=0.65 && finish<0.75){
+		// Tread material: the only visible top surface on the stairs.
+		col*=n.y>0.65?0.64:0.78;
+		float edge=abs(local_pos.x+0.44);
+		float line=1.0-smoothstep(0.013,0.013+max(fwidth(edge),0.002),edge);
+		if(n.y>0.65) col=mix(col,vec3(0.35,0.24,0.11),line*0.55);
 	}
 	if(finish>0.75){
 		col=tint.rgb*(0.78+0.10*broad);
@@ -586,11 +595,12 @@ func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float
 		batches[key]=[parent,kind,[],fragment]
 	var item: Array=[Transform3D(rot.scaled_local(size),p),tint,finish]
 	batches[key][2].append(item)
+	if parent==light_terraces: terrace_visual_records.append(item)
 	if collecting_loose:
 		loose_entries.append([parent,item])
 
 func flush_batches() -> void:
-	var leaf_mesh:=GARDEN.leaf_cluster(723,125)
+	var leaf_mesh:=GARDEN.leaf_cluster(723,125,false)
 	for data in batches.values():
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
@@ -1639,9 +1649,11 @@ func build_terrace_stairs(side: float,z: float,edge: float) -> void:
 	for i in range(steps):
 		var y:=-drop*(float(i)+0.5)
 		var x:=side*(edge+(float(i)+0.5)*tread)
-		add_piece(light_terraces,Vector3(x,y-0.31,z),Vector3(tread-0.012,0.62,width),IVORY,0.30)
-		add_piece(light_terraces,Vector3(x,y-0.03,z),Vector3(tread-0.018,0.06,width-0.025),PALE,0.30)
-		gold(light_terraces,Vector3(x-side*(tread*0.5-0.025),y+0.008,z),Vector3(0.038,0.016,width*0.84))
+		# One solid tread. The old cap and main body shared exactly the
+		# same Y plane, producing z-fighting across all four staircases.
+		# Rotate the stone on the left so its shader-engraved nosing faces uphill.
+		var facing:=Basis.IDENTITY if side>0.0 else Basis(Vector3.UP,PI)
+		add_piece(light_terraces,Vector3(x,y-0.31,z),Vector3(tread-0.012,0.62,width),IVORY,0.68,facing)
 	# The walking surface is a continuous slope beneath the visual treads:
 	# CharacterBody3D walks both ways without step-climbing or jump input.
 	var a:=atan(TERRACE_Y/(side*run))
@@ -1999,6 +2011,7 @@ func player_cinematic_position() -> Vector3:
 
 func advance(delta: float) -> void:
 	elapsed+=delta
+	if is_instance_valid(sky_garden): sky_garden.advance(delta)
 	update_wake(delta)
 	for i in range(floating.size()):
 		var relief:=entrance_floaters.has(floating[i])
