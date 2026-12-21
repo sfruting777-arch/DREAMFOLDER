@@ -18,6 +18,7 @@ var solar_inner: Node3D
 var solar_cross: Node3D
 var fountain_center: Vector3
 var garden_time:=0.0
+var butterflies: MultiMeshInstance3D
 var tree_rotors: Array[Node3D]=[]
 var tree_lower_trunks: Array[MeshInstance3D]=[]
 var tree_upper_trunks: Array[MeshInstance3D]=[]
@@ -471,6 +472,7 @@ void fragment(){
 func advance(delta: float) -> void:
 	if not visible or not is_instance_valid(solar_orb): return
 	garden_time+=delta
+	update_butterflies()
 	for rotor in tree_rotors:
 		rotor.rotation.y=fposmod(garden_time*TREE_TURN_SPEED,TAU)
 	solar_orb.position=fountain_center+Vector3.UP*(ORB_HEIGHT+0.055*sin(garden_time*1.3))
@@ -740,6 +742,134 @@ void fragment(){
 	var drops:=mesh_at("FountainSplashDroplets",st.commit(),mat,center,false)
 	drops.extra_cull_margin=0.3
 
+# Sparse lantern cages sit exactly on the selected existing gold post caps.
+# Shared batches, no omnidirectional lights or new collision shapes.
+func make_rail_lanterns(sites: Array[Vector3]) -> void:
+	var rims: Array[Transform3D]=[]
+	var feet: Array[Transform3D]=[]
+	var struts: Array[Transform3D]=[]
+	var cores: Array[Transform3D]=[]
+	for p in sites:
+		feet.append(Transform3D(Basis.IDENTITY,p+Vector3.UP*0.025))
+		rims.append(Transform3D(Basis.IDENTITY,p+Vector3.UP*0.215))
+		cores.append(Transform3D(Basis.IDENTITY,p+Vector3.UP*0.20))
+		for i in range(3):
+			var a:=TAU*float(i)/3.0
+			var dir:=Vector3(cos(a),0,sin(a))
+			var start:=p+dir*0.065+Vector3.UP*0.044
+			var finish:=p+dir*0.128+Vector3.UP*0.215
+			var axis:=(finish-start).normalized()
+			var basis:=Basis.looking_at(axis,Vector3.UP)*Basis(Vector3.RIGHT,-PI*0.5)
+			struts.append(Transform3D(basis,(start+finish)*0.5))
+	var rim_mesh:=TorusMesh.new()
+	rim_mesh.inner_radius=0.119
+	rim_mesh.outer_radius=0.139
+	rim_mesh.rings=24
+	rim_mesh.ring_segments=6
+	var foot:=CylinderMesh.new()
+	foot.top_radius=0.09
+	foot.bottom_radius=0.105
+	foot.height=0.05
+	foot.radial_segments=16
+	var strut:=CylinderMesh.new()
+	strut.top_radius=0.009
+	strut.bottom_radius=0.013
+	strut.height=0.183
+	strut.radial_segments=6
+	var orb:=SphereMesh.new()
+	orb.radius=0.080
+	orb.height=0.16
+	orb.radial_segments=16
+	orb.rings=8
+	var light_mat:=ShaderMaterial.new()
+	light_mat.shader=Shader.new()
+	light_mat.shader.code="""shader_type spatial;
+render_mode unshaded,shadows_disabled;
+void vertex(){
+	VERTEX.y+=sin(TIME*1.7+MODEL_MATRIX[3].z*0.43)*0.022;
+}
+void fragment(){
+	float edge=pow(1.0-clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.0,1.0),2.4);
+	ALBEDO=mix(vec3(1.0,0.91,0.60),vec3(0.97,0.52,0.10),edge);
+	EMISSION=vec3(1.0,0.69,0.24)*0.42;
+}"""
+	ornament_batch(self,"GardenLanternFeet",foot,bronze,feet)
+	ornament_batch(self,"GardenLanternFrames",rim_mesh,bronze,rims)
+	ornament_batch(self,"GardenLanternStruts",strut,bronze,struts)
+	ornament_batch(self,"GardenLanternOrbs",orb,light_mat,cores)
+
+func make_butterflies() -> void:
+	# A single small mesh shared by four insects. Stylized wing shapes
+	# use a curved silhouette and contrasting markings, not opaque quads.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cream:=Color("#fff0b5")
+	var edge:=Color("#6c492b")
+	var accent:=Color("#dfad63")
+	for side: float in [-1.0,1.0]:
+		for wing in range(2):
+			var center:=Vector3(side*0.040,0,-0.025 if wing==0 else 0.033)
+			var shape: Array[Vector3]
+			if wing==0:
+				shape=[Vector3(side*0.006,0,-0.025),Vector3(side*0.048,0,-0.080),Vector3(side*0.095,0,-0.076),Vector3(side*0.117,0,-0.035),Vector3(side*0.086,0,0.009),Vector3(side*0.009,0,0.012)]
+			else:
+				shape=[Vector3(side*0.009,0,0.003),Vector3(side*0.086,0,0.010),Vector3(side*0.099,0,0.067),Vector3(side*0.061,0,0.086),Vector3(side*0.020,0,0.062),Vector3(side*0.006,0,0.026)]
+			for j in range(shape.size()):
+				var a:=shape[j]
+				var b:=shape[(j+1)%shape.size()]
+				var inset_a:=center.lerp(a,0.86)
+				var inset_b:=center.lerp(b,0.86)
+				triangle(st,center,inset_a,inset_b,Vector3.UP,cream if j%3!=0 else accent)
+				triangle(st,inset_a,a,b,Vector3.UP,edge)
+				triangle(st,inset_a,b,inset_b,Vector3.UP,edge)
+	tube(st,Vector3(0,0,-0.046),Vector3(0,0,0.046),0.008,0.004,Color("#443026"),6)
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.use_colors=true
+	mm.mesh=st.commit()
+	mm.instance_count=4
+	var colors: Array[Color]=[Color("#ffe6a6"),Color("#ebc1ff"),Color("#a5e8ff"),Color("#fff7df")]
+	for i in range(4): mm.set_instance_color(i,colors[i])
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode cull_disabled,shadows_disabled;
+void vertex(){
+	float flap=sin(TIME*40.0+MODEL_MATRIX[3].z*0.8)*0.95+0.12;
+	float wing=abs(VERTEX.x);
+	VERTEX.y+=wing*sin(flap);
+	VERTEX.x*=cos(flap);
+}
+void fragment(){
+	ALBEDO=COLOR.rgb;
+	EMISSION=COLOR.rgb*0.10;
+	ROUGHNESS=0.78;
+}"""
+	butterflies=MultiMeshInstance3D.new()
+	butterflies.name="GardenButterflies"
+	butterflies.multimesh=mm
+	butterflies.material_override=mat
+	butterflies.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	butterflies.extra_cull_margin=0.3
+	add_child(butterflies)
+	update_butterflies()
+
+func butterfly_position(i: int,t: float) -> Vector3:
+	var z: float=[-53.0,-57.0,-65.5,-70.0][i]
+	var a:=t*(0.64+float(i)*0.11)+float(i)*1.67
+	var r:=0.64+0.21*sin(t*0.74+float(i)*2.0)
+	return Vector3(-15.55+cos(a)*r,FLOOR+0.75+0.19*sin(t*2.0+float(i)*1.9)+0.065*sin(t*5.3+float(i)),z+sin(a)*r)
+
+func update_butterflies() -> void:
+	if not is_instance_valid(butterflies): return
+	for i in range(4):
+		var p:=butterfly_position(i,garden_time)
+		var ahead:=butterfly_position(i,garden_time+0.04)
+		var dir:=ahead-p
+		var yaw:=atan2(-dir.x,-dir.z)
+		var basis:=Basis(Vector3.UP,yaw)*Basis(Vector3.FORWARD,0.18*sin(garden_time*2.5+float(i)))
+		butterflies.multimesh.set_instance_transform(i,Transform3D(basis,p))
+
 func setup(collider: Callable) -> void:
 	name="SkyGarden"
 	make_tree_links()
@@ -838,6 +968,7 @@ void fragment(){
 		tree(p+Vector3.UP*0.39,3.4+float(i%2)*0.4,1827+i*193)
 		flower_bed(p+Vector3.UP*0.40,192+i*29,0.87)
 		collider.call(p+Vector3.UP*0.6,Vector3(1.90,1.2,1.90),2)
+	make_butterflies()
 	var bench_mat:=bench_surface()
 	for z: float in [-55.0,-67.8]:
 		var p:=Vector3(-11.7,FLOOR,z)

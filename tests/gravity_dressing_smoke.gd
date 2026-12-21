@@ -276,6 +276,18 @@ func run() -> void:
 	for detail in sunny.day_detail_roots:
 		var cascade: MeshInstance3D=detail.get_node("EdgeCascade")
 		if not verify(detail.visible and cascade.mesh is ArrayMesh and cascade.material_override==sunny.cascade_material and cascade.mesh.get_aabb().size.y>=6.3-0.01,"each lower edge has a shared animated water curtain"): return
+	if not verify(sunny.temple_crystals.size()==16,"all sixteen nearby temple crowns have floating sun crystals"): return
+	for crystal in sunny.temple_crystals:
+		if not verify(crystal.is_visible_in_tree() and crystal.mesh==sunny.temple_crystal_mesh and crystal.material_override==sunny.temple_crystal_material and crystal.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"each sun crystal shares the animated mesh and remains day-only"): return
+	var lanterns: MultiMeshInstance3D=garden.get_node("GardenLanternOrbs")
+	if not verify(sunny.garden_lantern_sites.size()>=6 and sunny.garden_lantern_sites.size()<=15 and lanterns.multimesh.instance_count==sunny.garden_lantern_sites.size(),"lanterns occupy sparse existing cap positions on the left terrace"): return
+	for site in sunny.garden_lantern_sites:
+		if not verify(site.x<0 and is_equal_approx(site.y,sunny.TERRACE_Y+0.8175),"lamp is anchored precisely atop left balustrade rather than a walking lane"): return
+	if not verify(garden.butterflies.multimesh.instance_count==4 and garden.butterflies.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"four butterflies use a single animated batch without shadows"): return
+	for i in range(4):
+		var a: Vector3=garden.butterfly_position(i,0.0)
+		var b: Vector3=garden.butterfly_position(i,1.0)
+		if not verify(a.distance_to(b)>0.10 and absf(a.x+15.55)<1.0 and absf(b.x+15.55)<1.0,"butterflies fly around their flower beds"): return
 	var groves=sunny.island_groves
 	if not verify(groves.tree_count==32 and groves.groups.size()==16,"32 old island trees are replaced by shared living trees across 16 temples"): return
 	for group in groves.groups:
@@ -298,6 +310,9 @@ func run() -> void:
 	if not verify(not sunny.light_seal.visible and sunny.night_seal.visible,"night restores the original portal ornament"): return
 	for detail in sunny.day_detail_roots:
 		if not verify(not detail.visible,"new architecture and waterfalls remain exclusive to the Light world"): return
+	for crystal in sunny.temple_crystals:
+		if not verify(not crystal.is_visible_in_tree(),"temple crystals hide in darkness"): return
+	if not verify(not garden.butterflies.is_visible_in_tree() and not lanterns.is_visible_in_tree(),"butterflies and garden lanterns are daylight-only"): return
 	for group in groves.groups:
 		if not verify(not group.root.visible,"floating island tree crowns hide when returning to darkness"): return
 	for legacy in sunny.legacy_island_trees:

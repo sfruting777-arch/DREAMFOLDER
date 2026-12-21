@@ -74,6 +74,10 @@ var sky_garden: Node3D
 var light_seal: Node3D
 var night_seal: Node3D
 var day_detail_roots: Array[Node3D]=[]
+var temple_crystals: Array[MeshInstance3D]=[]
+var temple_crystal_mesh: ArrayMesh
+var temple_crystal_material: ShaderMaterial
+var garden_lantern_sites: Array[Vector3]=[]
 var legacy_near_water: Array[Node3D]=[]
 var legacy_island_trees: Array[Node3D]=[]
 var island_tree_sites: Array[Dictionary]=[]
@@ -519,6 +523,7 @@ void fragment() {
 	sky_garden=GARDEN.new()
 	upper.add_child(sky_garden)
 	sky_garden.setup(terrace_collision)
+	sky_garden.make_rail_lanterns(garden_lantern_sites)
 	island_groves=ISLAND_GROVES.new()
 	upper.add_child(island_groves)
 	island_groves.setup(sky_garden,island_tree_sites)
@@ -1686,6 +1691,7 @@ func terrace_rail(a: Vector3,b: Vector3) -> void:
 		var p:=a.lerp(b,(float(j)+0.5)/maxf(1.0,floor(length/1.9)))
 		add_piece(light_terraces,p+Vector3.UP*0.45,Vector3(0.19,0.63,0.19),IVORY,0.35)
 		gold(light_terraces,p+Vector3.UP*0.79,Vector3(0.23,0.055,0.23))
+		if p.x<0.0 and j%3==1: garden_lantern_sites.append(p+Vector3.UP*0.8175)
 	# Safety rails are deliberately independent of the camera's floor mask.
 	var span:=Vector3(length,4.0,0.20) if absf(along.x)>absf(along.z) else Vector3(0.20,4.0,length)
 	terrace_collision(mid+Vector3.UP*1.0,span,2)
@@ -1818,6 +1824,55 @@ func trim_rectangle(parent: Node3D,p: Vector3,w: float,d: float,h: float,tint: C
 		add_piece(parent,p+Vector3(0,0,side*(d*0.5+0.025)),Vector3(w+0.10,h,0.10),tint,finish)
 		add_piece(parent,p+Vector3(side*(w*0.5+0.025),0,0),Vector3(0.10,h,d-0.02),tint,finish)
 
+# Faceted golden crystal shared by the sixteen sunlit temple crowns.
+func make_temple_crystal() -> void:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	for i in range(8):
+		var a:=TAU*float(i)/8.0
+		var b:=TAU*float(i+1)/8.0
+		var top:=Vector3.UP*0.62
+		var bottom:=Vector3.DOWN*0.54
+		var v0:=Vector3(cos(a)*0.34,0.09,sin(a)*0.34)
+		var v1:=Vector3(cos(b)*0.34,0.09,sin(b)*0.34)
+		var v2:=Vector3(cos(a)*0.26,-0.14,sin(a)*0.26)
+		var v3:=Vector3(cos(b)*0.26,-0.14,sin(b)*0.26)
+		var faceted:=Color("#fff0b7").lerp(Color("#bd8136"),float(i%4)/4.0)
+		for v in [top,v0,v1,v0,v2,v3,v0,v3,v1,bottom,v3,v2]:
+			st.set_color(faceted)
+			st.add_vertex(v)
+	st.generate_normals()
+	temple_crystal_mesh=st.commit()
+	temple_crystal_material=ShaderMaterial.new()
+	temple_crystal_material.shader=Shader.new()
+	temple_crystal_material.shader.code="""shader_type spatial;
+render_mode cull_disabled,shadows_disabled;
+void vertex(){
+	float phase=TIME*0.32+MODEL_MATRIX[3].x*0.08+MODEL_MATRIX[3].z*0.03;
+	float c=cos(phase),s=sin(phase);
+	mat2 turn=mat2(vec2(c,s),vec2(-s,c));
+	VERTEX.xz=turn*VERTEX.xz;
+	NORMAL.xz=turn*NORMAL.xz;
+	VERTEX.y+=0.075*sin(TIME*1.3+MODEL_MATRIX[3].x*0.17);
+}
+void fragment(){
+	ALBEDO=COLOR.rgb*vec3(0.76,0.52,0.17);
+	EMISSION=vec3(1.0,0.68,0.24)*(0.30+0.12*sin(TIME*1.1));
+	METALLIC=0.38; ROUGHNESS=0.30;
+}"""
+
+func temple_crystal(parent: Node3D,p: Vector3) -> void:
+	var crystal:=MeshInstance3D.new()
+	crystal.name="FloatingSunCrystal"
+	crystal.mesh=temple_crystal_mesh
+	crystal.material_override=temple_crystal_material
+	crystal.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	crystal.position=p
+	crystal.extra_cull_margin=0.18
+	parent.add_child(crystal)
+	temple_crystals.append(crystal)
+
 func enrich_sun_temple(parent: Node3D,p: Vector3,w: float,h: float,d: float) -> void:
 	var detail:=day_detail(parent,"SolarTempleDetails")
 	var enamel:=Color("#3e8490")
@@ -1853,6 +1908,7 @@ func enrich_sun_temple(parent: Node3D,p: Vector3,w: float,h: float,d: float) -> 
 	var tip:=p+Vector3.UP*(h+9.55)
 	add_piece(detail,tip,Vector3(0.52,0.52,0.52),enamel,0.54,Basis(Vector3.BACK,PI*0.25))
 	gold(detail,tip+Vector3.UP*0.43,Vector3(0.17,0.50,0.17))
+	temple_crystal(detail,tip+Vector3.UP*1.50)
 	temple_cascade(detail,p)
 
 func temple_cascade(detail: Node3D,p: Vector3) -> void:
@@ -1916,6 +1972,7 @@ void fragment() {
 	var flow_mat:=ShaderMaterial.new()
 	flow_mat.shader=flow_shader
 	cascade_material=make_cascade_material()
+	make_temple_crystal()
 	path_segment(upper,-46.0,-56.0,8.0,true)
 	path_segment(upper,-56.0,-86.0,7.2,true)
 	upper_colliders.append(collision(Vector3(0,1,-46.0),Vector3(8.3,4,0.26),2,true))
@@ -1933,10 +1990,7 @@ void fragment() {
 				moving_temples.append(temple_parent)
 				moving_temple_offsets.append(side*(27.0+float(i-3)*1.5)-x)
 			temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4,true,i)
-			if i in [3,4,5]:
-				enrich_sun_temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4)
-			else:
-				temple_cascade(day_detail(temple_parent,"IslandFoundationCascade"),Vector3(x,0,z))
+			enrich_sun_temple(temple_parent,Vector3(x,-2.7-float(i%2)*1.5,z),10.0+float(i%3)*1.7,7.0+float(i%3)*2.0,9.4)
 			if i%2==0:
 				# Replace isolated daytime streams with full perimeter water;
 				# keep the original narrow jets in the inverted silhouette.
