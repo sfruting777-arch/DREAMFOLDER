@@ -148,22 +148,16 @@ void fragment() {
 		ao*=1.0-crack*0.53;
 		col*=ao;
 	}
-	// Only the chipped debris uses the relief, reusing existing texture reads.
+	// Weathered slate: avoid amplifying noisy normals into shiny white
+	// patches. Keep the actual fracture normals and a restrained grain.
 	if(finish>0.40 && finish<0.50) {
-		float layers=abs(fract(p.y*0.82+p.x*0.17+(broad-0.5)*0.38)-0.5);
-		float strata=1.0-smoothstep(0.025,0.13+fwidth(layers),layers);
-		col=col*(0.79+0.31*broad+0.23*grain-0.12*strata);
-		col=mix(col,col*1.27,smoothstep(0.55,0.83,grain)*0.65);
-		float height=(broad*0.032+grain*0.024-strata*0.012)*ao;
-		vec3 dx=dFdx(VERTEX), dy=dFdy(VERTEX);
-		vec3 u=cross(dy,NORMAL), v=cross(NORMAL,dx);
-		float det=dot(dx,u);
-		vec3 gradient=sign(det)*(u*dFdx(height)+v*dFdy(height));
-		NORMAL=normalize(max(abs(det),0.000001)*NORMAL-gradient);
+		float layers=abs(fract(p.y*0.82+p.x*0.17+(broad-0.5)*0.25)-0.5);
+		float strata=1.0-smoothstep(0.022,0.10+fwidth(layers),layers);
+		col=stone_tint.rgb*(0.78+0.19*broad+0.09*grain-0.085*strata)*ao;
 	}
-	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:mix(0.84,0.97,grain);
+	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:(finish>0.40 && finish<0.50 ? 0.97 : mix(0.84,0.97,grain));
 	METALLIC=finish>0.75?0.16:0.0;
-	EMISSION=col*(finish>0.40 && finish<0.50 ? 0.072 : 0.018);
+	EMISSION=col*(finish>0.40 && finish<0.50 ? 0.027 : 0.018);
 	if(finish>0.75 && wake_amount>0.001) {
 		float wave=1.0-smoothstep(0.3,2.4,abs(world_z-wake_z));
 		EMISSION+=vec3(0.98,0.47,0.10)*wave*wake_amount;
@@ -1025,50 +1019,30 @@ func build_abyss_dressing() -> void:
 	lower.add_child(abyss_dressing)
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=79107
+	# A skyline belongs at the horizon, never in the playable architecture.
+	# Lit matte stone gives the remote ruins distinct planes and avoids the
+	# flat, billboard-like silhouettes of the previous blockout.
 	var silhouette:=StandardMaterial3D.new()
-	silhouette.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	silhouette.vertex_color_use_as_albedo=true
-	# Build vistas at BOTH ends of the corridor. The central eye-line and
-	# the gravity engine stay open while ruined towers frame the horizon.
+	silhouette.roughness=1.0
+	silhouette.metallic=0.0
 	for row in range(2):
 		var parts: Array[Transform3D]=[]
 		var tints: Array[Color]=[]
 		for end in [-1.0,1.0]:
 			for side in [-1.0,1.0]:
-				for i in range(4):
-					var x:float=side*(8.5+float(i)*11.0+float(row)*3.0+rng.randf_range(-1.8,1.8))
-					var z:=(-106.0-float(row)*34.0 if end<0.0 else 28.0+float(row)*32.0)+rng.randf_range(-6.0,6.0)
-					var base:=Vector3(x,-12.0-float(row)*4.0,z)
-					var h:=rng.randf_range(17.0,29.0)+float(i%2)*6.0
-					var w:=rng.randf_range(5.2,8.5)
-					var yaw:=Basis(Vector3.UP,rng.randf_range(-0.26,0.26))
-					var tone:=Color("#252d3b").lerp(Color("#465262"),float(row)*0.7+rng.randf_range(0,0.18))
-					vista_piece(parts,tints,base,Vector3(w*1.35,2.1,7.2),yaw,tone)
-					vista_piece(parts,tints,base+Vector3(0,-2.2,0),Vector3(w*0.85,2.5,5.5),yaw,tone.darkened(0.17))
-					# Two fractured piers with open space and surviving lintel.
-					for j in [-1.0,1.0]:
-						var pier_h:=h*(1.0 if j==side else 0.72+0.12*float(i%2))
-						var off:=yaw*Vector3(j*w*0.32,0,0)
-						vista_piece(parts,tints,base+off+Vector3(0,pier_h*0.5,0),Vector3(w*0.32,pier_h,4.8),yaw,tone)
-						vista_piece(parts,tints,base+off+Vector3(0,pier_h*0.83,0),Vector3(w*0.45,0.85,5.2),yaw,tone.lightened(0.08))
-						vista_piece(parts,tints,base+off+Vector3(0,pier_h,0),Vector3(w*0.48,1.35,5.4),yaw*Basis(Vector3.BACK,j*0.15),tone)
-						if (i+row)%2==0 and j==side:
-							vista_piece(parts,tints,base+off+Vector3(0,pier_h+2.3,0),Vector3(w*0.22,3.6,2.5),yaw*Basis(Vector3.BACK,0.14*side),tone)
-					if i%2==0:
-						vista_piece(parts,tints,base+Vector3(0,h*0.56,0),Vector3(w*1.02,1.4,5.1),yaw*Basis(Vector3.BACK,side*0.12),tone)
-						vista_piece(parts,tints,base+Vector3(0,h*0.56+1.05,0),Vector3(w*0.84,0.65,4.5),yaw*Basis(Vector3.BACK,side*0.12),tone.lightened(0.06))
-					else:
-						# A monument with a broken crown and two recessed terraces.
-						vista_piece(parts,tints,base+Vector3(0,h*0.28,0),Vector3(w*0.62,h*0.56,5.8),yaw,tone.darkened(0.06))
-						vista_piece(parts,tints,base+Vector3(0,h*0.59,0),Vector3(w*0.72,1.0,6.2),yaw,tone)
-		# A few side ruins in the gaps between the nearby columns.
+				for i in range(3):
+					var x:float=side*(16.0+float(i)*19.0+float(row)*8.0+rng.randf_range(-3,3))
+					var z:=(-126.0-float(row)*47.0 if end<0.0 else 76.0+float(row)*47.0)+rng.randf_range(-5,5)
+					var base:=Vector3(x,-17.5-float(row)*5.0,z)
+					var yaw:=Basis(Vector3.UP,rng.randf_range(-0.30,0.30))
+					var tone:=Color("#555961").lerp(Color("#626975"),float(row)*0.5+rng.randf_range(0,0.18))
+					add_distant_ruin(parts,tints,base,yaw,tone,(i+row)%3,rng)
+		# Lateral vistas are far beyond the walls: no overlapping silhouettes.
 		for side in [-1.0,1.0]:
 			for k in range(3):
-				var q:=Vector3(side*(14.0+float(row)*14.0),-8.0,-12.0-float(k)*22.0)
-				var h:=12.0+float(k%2)*5.0
-				var tone:=Color("#303947").lerp(Color("#465262"),float(row)*0.45)
-				vista_piece(parts,tints,q+Vector3(0,h*0.5,0),Vector3(4.4,h,5.4),Basis(Vector3.BACK,side*0.08),tone)
-				vista_piece(parts,tints,q+Vector3(0,h,0),Vector3(6.4,1.1,6.0),Basis(Vector3.BACK,-side*0.13),tone)
+				var q:=Vector3(side*(65.0+float(row)*43.0),-21.0-float(row)*4.0,-12.0-float(k)*24.0)
+				add_distant_ruin(parts,tints,q,Basis(Vector3.UP,side*PI*0.46),Color("#585e67"),(k+1)%3,rng)
 		var unit:=BoxMesh.new()
 		unit.size=Vector3.ONE
 		add_abyss_batch("RuinedSkyline%d" % row,unit,silhouette,parts,tints)
@@ -1094,6 +1068,49 @@ func build_abyss_dressing() -> void:
 			parts.append(Transform3D(rot.scaled_local(Vector3(size,size*0.75,size)),p))
 			tints.append(Color("#535b68").lerp(Color("#a5a39a"),rng.randf()))
 		add_abyss_batch("StoneDust%d" % zone,mote,dust_mat,parts,tints,true,rng)
+
+func add_distant_ruin(parts: Array[Transform3D],tints: Array[Color],base: Vector3,yaw: Basis,tone: Color,variant: int,rng: RandomNumberGenerator) -> void:
+	# Actual ancient fabric: terraced foundations, open colonnades,
+	# broken arch voussoirs and roof remnants. No generic cross-shaped towers.
+	var w:=rng.randf_range(8.2,12.0)
+	var h:=rng.randf_range(10.5,17.0)
+	var d:=w*0.66
+	for j in range(3):
+		vista_piece(parts,tints,base+Vector3(0,float(j)*0.85,0),Vector3(w-float(j)*0.85,0.85,d-float(j)*0.68),yaw,tone.darkened(0.08-float(j)*0.02))
+	var start:=base+Vector3(0,2.2,0)
+	if variant==0:
+		# Broken sanctuary, readable open bays instead of solid masses.
+		for i in range(4):
+			var ph:=h*(0.62 if i==1 else 1.0)
+			var off:=yaw*Vector3((float(i)-1.5)*w*0.24,0,-d*0.29)
+			vista_piece(parts,tints,start+off+Vector3(0,ph*0.5,0),Vector3(w*0.105,ph,1.45),yaw,tone)
+			vista_piece(parts,tints,start+off+Vector3(0,ph-0.35,0),Vector3(w*0.16,0.70,1.9),yaw,tone.lightened(0.06))
+		for side in [-1.0,1.0]:
+			var off:=yaw*Vector3(side*w*0.32,h+0.45,-d*0.29)
+			vista_piece(parts,tints,start+off,Vector3(w*0.30,0.85,2.2),yaw*Basis(Vector3.BACK,side*0.05),tone)
+	elif variant==1:
+		# An incomplete monumental arch, silhouetted against the sky.
+		var radius:=w*0.33
+		var spring:=h*0.67
+		for side in [-1.0,1.0]:
+			var off:=yaw*Vector3(side*radius,spring*0.5,0)
+			vista_piece(parts,tints,start+off,Vector3(1.7,spring,2.65),yaw,tone)
+		for j in range(11):
+			if j in [4,5,6]: continue
+			var a:=PI*(float(j)+0.5)/11.0
+			var off:=yaw*Vector3(cos(a)*radius,spring+sin(a)*radius,0)
+			vista_piece(parts,tints,start+off,Vector3(radius*0.29,1.35,2.35),yaw*Basis(Vector3.BACK,a-PI*0.5),tone)
+	else:
+		# A stepped, truncated temple tower with open upper galleries.
+		for j in range(3):
+			var f:=1.0-float(j)*0.17
+			var y:=float(j)*h*0.24
+			vista_piece(parts,tints,start+Vector3(0,y+h*0.12,0),Vector3(w*0.59*f,h*0.24,d*0.72*f),yaw,tone)
+			vista_piece(parts,tints,start+Vector3(0,y+h*0.24,0),Vector3(w*0.63*f,0.60,d*0.78*f),yaw,tone.lightened(0.05))
+		for side in [-1.0,1.0]:
+			var off:=yaw*Vector3(side*w*0.18,h*0.85,0)
+			vista_piece(parts,tints,start+off,Vector3(1.12,h*0.25,1.30),yaw,tone)
+		vista_piece(parts,tints,start+yaw*Vector3(-w*0.13,h*0.99,0),Vector3(w*0.27,0.9,d*0.31),yaw*Basis(Vector3.BACK,-0.15),tone)
 
 func vista_piece(parts: Array[Transform3D],tints: Array[Color],p: Vector3,size: Vector3,rot: Basis,tint: Color) -> void:
 	parts.append(Transform3D(rot.scaled_local(size),p))
