@@ -56,6 +56,17 @@ func run() -> void:
 				arch_gold+=1
 				if not verify(is_equal_approx(x,chapter.SIDE_ARCH_X-0.49) and x+size.x*0.5<6.2,"gold strip lies in front of the column"): return
 	if not verify(arch_blocks==40 and arch_insets==40 and arch_gold==22,"all four shattered gallery arches use the corrected mesh layers"): return
+	var clearance: Array[AABB]=chapter.loose_clearance_bounds
+	if not verify(clearance.size()>=50,"corridor loose prop envelopes computed before batching"): return
+	for i in range(clearance.size()):
+		var b:=clearance[i]
+		var min_x:=minf(absf(b.position.x),absf(b.end.x))
+		var max_x:=maxf(absf(b.position.x),absf(b.end.x))
+		if not verify(min_x>=2.64 and max_x<=5.49,"fragment stays between walkway and wall throughout drift"): return
+		for j in range(i):
+			if b.intersects(clearance[j]):
+				if not verify(false,"loose props have intersecting swept envelopes"): return
+	print("PASS: all loose prop envelopes are separate")
 	var art: Node3D=chapter.abyss_dressing
 	var dust_count:=0
 	var skyline_count:=0

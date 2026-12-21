@@ -102,6 +102,11 @@ var cosmos_dome: MeshInstance3D
 var cosmos_mat: ShaderMaterial
 var chapter_clouds: Array[MeshInstance3D]=[]
 var entrance_floaters: Array[Node3D]=[]
+# Whole loose props are captured only while building, before batching.
+var collecting_loose:=false
+var loose_entries: Array=[]
+var loose_groups: Array=[]
+var loose_clearance_bounds: Array[AABB]=[]
 var elapsed := 0.0
 var stage := 0
 var active := -1
@@ -427,7 +432,10 @@ func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float
 		key+=":"+str(floori(p.z/22.0))
 	if not batches.has(key):
 		batches[key]=[parent,kind,[],fragment]
-	batches[key][2].append([Transform3D(rot.scaled_local(size),p),tint,finish])
+	var item: Array=[Transform3D(rot.scaled_local(size),p),tint,finish]
+	batches[key][2].append(item)
+	if collecting_loose:
+		loose_entries.append([parent,item])
 
 func flush_batches() -> void:
 	for data in batches.values():
@@ -552,13 +560,13 @@ func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
 			add_piece(parent,dir*0.49*scale_factor,Vector3(0.16,1.82,0.11)*scale_factor,DARK_EDGE,0.30,Basis(Vector3.UP,PI*0.5-a))
 		for i in range(3):
 			add_piece(parent,Vector3(0,0.98+float(i)*0.21,0)*scale_factor,Vector3(1.22+0.16*float(i),0.23,1.22+0.16*float(i))*scale_factor,DARK_EDGE,0.30)
-		debris(parent,Vector3(0,-1.05,0)*scale_factor,Vector3(1.03,0.65,0.95)*scale_factor,Vector3(0.10,0.16,0.14),DARK_BLACK)
+		debris(parent,Vector3(0,-1.50,0)*scale_factor,Vector3(0.80,0.51,0.76)*scale_factor,Vector3(0.10,0.16,0.14),DARK_BLACK)
 		gold(parent,Vector3(0,1.08,0.76)*scale_factor,Vector3(0.89,0.065,0.05)*scale_factor)
 	else:
 		# Architectural tablet with a torn edge, stepped raised borders and
 		# surviving bronze arc / glyph. No modern LED strips.
 		add_piece(parent,Vector3(-0.10,0.04,-0.03)*scale_factor,Vector3(1.60,1.91,0.76)*scale_factor,DARK,0.30)
-		debris(parent,Vector3(0.64,-0.23,-0.02)*scale_factor,Vector3(0.65,1.42,0.73)*scale_factor,Vector3(0.0,0.08,0.17),DARK_EDGE)
+		debris(parent,Vector3(1.04,-0.23,-0.02)*scale_factor,Vector3(0.43,0.68,0.45)*scale_factor,Vector3(0.0,0.08,0.17),DARK_EDGE)
 		add_piece(parent,Vector3(-0.10,0.1,z/scale_factor)*scale_factor,Vector3(1.35,1.60,0.13)*scale_factor,DARK_BLACK,0.30)
 		for side in [-1.0,1.0]:
 			add_piece(parent,Vector3(-0.10,0.10+side*0.72,z/scale_factor+0.10)*scale_factor,Vector3(1.42,0.18,0.14)*scale_factor,DARK_EDGE,0.30)
@@ -611,7 +619,7 @@ func carved_rubble(p: Vector3,size: Vector3,side: float,variant: int,tilt: float
 			var mark:=Vector3(-w*0.27+float(chip)*w*0.12,-h*0.17,face_z)
 			fragment_piece(parent,p+basis*mark,Vector3(w*0.08,0.028,0.026),DARK_EDGE,0.30,basis*Basis(Vector3.BACK,0.7))
 		# The break is a coarse, irregular wedge on one edge.
-		fragment_piece(parent,p+basis*Vector3(w*0.48,-h*0.13,-d*0.04),Vector3(w*0.28,h*0.61,d*0.85),DARK_EDGE,0.33,basis,5)
+		fragment_piece(parent,p+basis*Vector3(w*0.66+0.14,-h*0.13,-d*0.04),Vector3(w*0.24,h*0.47,d*0.64),DARK_EDGE,0.33,basis,5)
 	else:
 		fragment_piece(parent,p,Vector3(w,h*0.68,d),DARK,0.30,basis)
 		for j in range(3):
@@ -824,6 +832,122 @@ func shattered_side_arch(z: float,side: float,variation: int) -> void:
 	for layer in side_arch_layers(z,side,variation):
 		fragment_piece(lower,layer[0],layer[1],layer[2],layer[3],layer[4])
 
+func begin_loose_prop() -> void:
+	collecting_loose=true
+	loose_entries=[]
+
+func end_loose_prop() -> void:
+	collecting_loose=false
+	if not loose_entries.is_empty():
+		loose_groups.append(loose_entries)
+	loose_entries=[]
+
+func loose_prop_bounds(entries: Array) -> AABB:
+	# All loose meshes fit in a unit cube before their instance transforms.
+	var unit:=AABB(Vector3(-0.5,-0.5,-0.5),Vector3.ONE)
+	var parent: Node3D=entries[0][0]
+	var local:=AABB()
+	for i in range(entries.size()):
+		var tr: Transform3D=entries[i][1][0]
+		var part:=tr*unit
+		local=part if i==0 else local.merge(part)
+	if parent==lower: return local.grow(0.07)
+	# Sample the full permitted Euler-angle cube at build time, then
+	# inflate by a conservative bound on between-sample rotational error.
+	# This is tighter than a spherical margin and preserves the large
+	# visible reliefs instead of unnecessarily moving them off-screen.
+	var relief:=entrance_floaters.has(parent)
+	var amplitude:=Vector3(0.10,0.18,0.18 if relief else 0.07)
+	var bound:=parent.transform*local
+	for ax in [-1.0,-0.5,0.0,0.5,1.0]:
+		for ay in [-1.0,-0.5,0.0,0.5,1.0]:
+			for az in [-1.0,-0.5,0.0,0.5,1.0]:
+				var angles:=parent.rotation+amplitude*Vector3(ax,ay,az)
+				var pose:=Transform3D(Basis.from_euler(angles),parent.position)
+				bound=bound.merge(pose*local)
+	var radius:=Vector3(maxf(absf(local.position.x),absf(local.end.x)),maxf(absf(local.position.y),absf(local.end.y)),maxf(absf(local.position.z),absf(local.end.z))).length()
+	var rotational_pad:=radius*(amplitude.x+amplitude.y+amplitude.z)*0.25
+	var motion:=Vector3(0.10,0.53 if relief else 0.32,0.12)+Vector3.ONE*(rotational_pad+0.07)
+	return AABB(bound.position-motion,bound.size+motion*2.0)
+
+func shift_loose_prop(entries: Array,offset: Vector3) -> void:
+	var parent: Node3D=entries[0][0]
+	if parent==lower:
+		for record in entries:
+			var tr: Transform3D=record[1][0]
+			tr.origin+=offset
+			record[1][0]=tr
+	else:
+		parent.position+=offset
+		var index:=floating.find(parent)
+		if index>=0: floating_origins[index]=parent.position
+
+func shrink_loose_prop(entries: Array,factor: float) -> void:
+	var parent: Node3D=entries[0][0]
+	var origin:=loose_prop_bounds(entries).get_center() if parent==lower else Vector3.ZERO
+	# Scale actual batched parts, not the animated pivot's scale; advance()
+	# continues to use its original, independent translation and rotation.
+	for record in entries:
+		var tr: Transform3D=record[1][0]
+		tr.origin=origin+(tr.origin-origin)*factor
+		tr.basis=tr.basis.scaled(Vector3.ONE*factor)
+		record[1][0]=tr
+
+func resolve_loose_props() -> void:
+	# At low/medium height the free corridor is between x=2.4 (walkway)
+	# and x=5.59 (the closest face of the carved wall arches).
+	const INNER:=2.65
+	const OUTER:=5.48
+	var occupied: Array[AABB]=[]
+	# Reserve the resting volumes of the two heavy puzzle slabs as well.
+	for i in range(block_starts.size()):
+		var p:=block_starts[i]
+		var extent:=Vector3(2.9,1.5,GAP_LENGTH[i]*0.5+0.8)
+		occupied.append(AABB(p-extent,extent*2.0))
+	for entries in loose_groups:
+		var bound:=loose_prop_bounds(entries)
+		var side: float=-1.0 if bound.get_center().x<0.0 else 1.0
+		# Rare wide props are reduced only enough to remain in the air lane.
+		for attempt in range(8):
+			if bound.size.x<=OUTER-INNER: break
+			shrink_loose_prop(entries,0.90)
+			bound=loose_prop_bounds(entries)
+		var cx:=clampf(absf(bound.get_center().x),INNER+bound.size.x*0.5,OUTER-bound.size.x*0.5)
+		var dx:=side*cx-bound.get_center().x
+		var best:=Vector3(dx,0,0)
+		var best_score:=INF
+		for y in [0.0,-0.65,0.65,-1.3,1.3,-1.95,1.95,-2.6,2.6,-3.25,3.25,-4.0,4.0,-5.0,5.0,-6.0,6.0,-7.0,7.0,-8.0,8.0]:
+			for z in [0.0,-0.55,0.55,-1.1,1.1,-1.65,1.65,-2.2,2.2,-2.75,2.75,-3.3,3.3,-3.85,3.85]:
+				var shift:=Vector3(dx,y,z)
+				var trial:=AABB(bound.position+shift,bound.size)
+				var clear:=true
+				for existing in occupied:
+					if trial.intersects(existing):
+						clear=false
+						break
+				var score:=absf(y)*1.6+absf(z)
+				if clear and score<best_score:
+					best=shift
+					best_score=score
+		# The lane is open vertically; fall back to the empty lower abyss
+		# rather than accepting an intersection in a crowded bay.
+		if is_inf(best_score):
+			best=Vector3(dx,-9.0,0)
+			while true:
+				var trial:=AABB(bound.position+best,bound.size)
+				var clear:=true
+				for existing in occupied:
+					if trial.intersects(existing):
+						clear=false
+						break
+				if clear: break
+				best.y-=1.0
+		shift_loose_prop(entries,best)
+		var placed:=loose_prop_bounds(entries)
+		occupied.append(placed)
+		loose_clearance_bounds.append(placed)
+	loose_groups.clear()
+
 func build_lower() -> void:
 	path_segment(lower,3.0,-10.0,4.8,false)
 	path_segment(lower,-15.0,-26.0,4.8,false)
@@ -853,7 +977,9 @@ func build_lower() -> void:
 				floating.append(shaft)
 				floating_origins.append(shaft.position)
 				floating_rotations.append(shaft.rotation)
+				begin_loose_prop()
 				relic_fragment(shaft,0.95,0)
+				end_loose_prop()
 				debris(lower,Vector3(side*5.0,10.3,z-0.65),Vector3(4.7,1.2,3.0),Vector3(0.14,0.12,side*0.23),DARK_BLACK)
 			else:
 				add_piece(lower,p+Vector3(side*1.2,11.2,0),Vector3(5.2,0.82,5.0),DARK_EDGE)
@@ -862,10 +988,12 @@ func build_lower() -> void:
 				var pos:=Vector3(side*rng.randf_range(3.45,5.3),rng.randf_range(-1.2,1.2),z+rng.randf_range(-2.5,2.5))
 				var size:=Vector3(rng.randf_range(0.55,1.45),rng.randf_range(0.6,1.7),rng.randf_range(0.5,1.4))
 				var rotation:=Vector3(rng.randf_range(-0.8,0.8),rng.randf_range(-PI,PI),rng.randf_range(-0.8,0.8))
+				begin_loose_prop()
 				if j<2:
 					carved_rubble(pos,size,side,j+i,rotation.z)
 				else:
 					debris(lower,pos,size*0.66,rotation)
+				end_loose_prop()
 			if i%2==0 and side==(-1.0 if i%4==0 else 1.0):
 				illuminate(lower,Vector3(side*3.8,3.0,z),Color("#baa07b"),0.75,6.5)
 	# A few asymmetric ruined galleries, instead of identical repeating bays.
@@ -921,12 +1049,16 @@ func build_lower() -> void:
 		floating_origins.append(f.position)
 		floating_rotations.append(f.rotation)
 		var scale_factor:=0.72+float(i%3)*0.10 if z>-59.0 else 1.0+float(i%3)*0.18
+		if z>-42.0: begin_loose_prop()
 		if i%4!=3:
 			relic_fragment(f,scale_factor,i)
 		else:
 			debris(f,Vector3.ZERO,Vector3(1.5,1.8,1.25)*scale_factor,Vector3.ZERO)
 		if i%4==3:
-			debris(f,Vector3(0.42,-0.62,0.12)*scale_factor,Vector3(1.0,1.1,0.9)*scale_factor,Vector3(0.21,0.55,0.12),DARK_BLACK)
+			debris(f,Vector3(1.29,-0.95,0.12)*scale_factor,Vector3(0.68,0.78,0.65)*scale_factor,Vector3(0.21,0.55,0.12),DARK_BLACK)
+		if z>-42.0: end_loose_prop()
+	# Adjust complete props, including the full envelope of their drift.
+	resolve_loose_props()
 	altar=Node3D.new()
 	lower.add_child(altar)
 	altar.position=Vector3(0,0,PLAZA_Z)
