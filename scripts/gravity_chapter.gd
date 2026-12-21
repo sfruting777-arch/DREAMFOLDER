@@ -25,6 +25,10 @@ const PUZZLE_CENTER := Vector3(0,4.9,PUZZLE_Z)
 const PUZZLE_SCALE := 1.24
 const ENGINE_CENTER := Vector3(0,8.6,-60.0)
 const ENGINE_REST := Vector3(1.5,9.5,-76.0)
+# Above the inverted ruins, just beyond the sunlit promenade.
+const SOLAR_REST := Vector3(-1.5,44.0,-88.0)
+const SOLAR_TARGET := Vector3(0,0,-67.0)
+const DARK_LIGHT_ROTATION := Vector3(-39,-32,0)
 const PUZZLE_TARGETS: Array[int]=[1,3,2]
 # From the player's side: left quarter, right quarter, left half.
 # Keep the three existing sockets and align on exactly three actions.
@@ -87,6 +91,7 @@ var engine_ends: Array[Vector3]=[]
 var engine_angles: Array[Vector3]=[]
 var engine_gimbals: Array[Node3D]=[]
 var engine_light: OmniLight3D
+var engine_core: MeshInstance3D
 var engine_core_mat: ShaderMaterial
 var engine_halo_mat: ShaderMaterial
 var engine_halo: MeshInstance3D
@@ -403,7 +408,10 @@ func build_lighting() -> void:
 	add_child(world)
 	sun=DirectionalLight3D.new()
 	add_child(sun)
-	sun.rotation_degrees=Vector3(-39,-32,0)
+	# Keep the directional lighting and its existing shadow budget, but
+	# suppress the procedural sky's second, unrelated solar disk.
+	sun.sky_mode=DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	sun.rotation_degrees=DARK_LIGHT_ROTATION
 	sun.shadow_enabled=true
 	sun.directional_shadow_max_distance=125.0
 	sun.directional_shadow_split_1=0.09
@@ -411,7 +419,7 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_3=0.52
 
 func set_light(t: float) -> void:
-	env.ambient_light_energy=lerpf(0.30,0.72,t)
+	env.ambient_light_energy=lerpf(0.30,0.65,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
 	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
 	env.fog_density=lerpf(0.010,0.003,t)
@@ -419,7 +427,12 @@ func set_light(t: float) -> void:
 	sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),t)
 	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
 	sun.light_color=Color("#a4b4c8").lerp(Color("#ffe0ac"),t)
-	sun.light_energy=lerpf(0.51,1.65,t)
+	sun.light_energy=lerpf(0.51,1.40,t)
+	# In daylight the existing directional source points from the new heart
+	# toward the middle of the promenade. Stable direction, no moving shadow jitter.
+	var dark_basis:=Basis.from_euler(DARK_LIGHT_ROTATION*PI/180.0)
+	var solar_basis:=Basis.looking_at((SOLAR_TARGET-SOLAR_REST).normalized(),Vector3.UP)
+	sun.basis=dark_basis.slerp(solar_basis,t)
 	sun.shadow_opacity=lerpf(0.83,1.0,t)
 	sun.shadow_blur=lerpf(1.20,1.0,t)
 	night_amount=1.0-t
@@ -1197,6 +1210,7 @@ func build_gravity_puzzle() -> void:
 			if j%2==0:
 				gold(g,pos+Vector3(0,0,0.26),Vector3(0.25,0.09,0.06),Basis(Vector3.BACK,a-PI*0.5))
 	var core:=MeshInstance3D.new()
+	engine_core=core
 	var stone:=SphereMesh.new()
 	stone.radius=1.02
 	stone.height=2.04
@@ -1209,12 +1223,13 @@ func build_gravity_puzzle() -> void:
 	engine_core_mat.shader.code="""shader_type spatial;
 render_mode unshaded, cull_back, shadows_disabled;
 uniform float charge=0.0;
+uniform float daylight=0.0;
 void fragment(){
 	// A uniform solar disk, not textured molten stone. The glow alone breathes.
 	float light_up=smoothstep(0.0,0.78,charge);
-	vec3 solar=vec3(1.0,0.96,0.56);
+	vec3 solar=mix(vec3(1.0,0.96,0.56),vec3(1.0,0.99,0.85),daylight);
 	ALBEDO=mix(vec3(0.15,0.105,0.065),solar,light_up);
-	EMISSION=solar*light_up*0.45;
+	EMISSION=solar*light_up*mix(0.45,1.9,daylight);
 }"""
 	core.material_override=engine_core_mat
 	engine_root.add_child(core)
@@ -1229,19 +1244,21 @@ void fragment(){
 	engine_halo_mat.shader.code="""shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled, shadows_disabled;
 uniform float charge=0.0;
+uniform float daylight=0.0;
 void vertex(){
 	vec4 center=VIEW_MATRIX*MODEL_MATRIX[3];
-	POSITION=PROJECTION_MATRIX*(center+vec4(VERTEX.xy,0.0,0.0));
+	POSITION=PROJECTION_MATRIX*(center+vec4(VERTEX.xy*mix(1.0,3.2,daylight),0.0,0.0));
 }
 void fragment(){
 	float r=length(UV*2.0-1.0);
 	float aura=exp(-r*r*7.4)*(1.0-smoothstep(0.72,1.0,r));
 	vec3 tint=mix(vec3(1.0,0.91,0.50),vec3(0.90,0.47,0.11),r);
+	tint=mix(tint,mix(vec3(1.0,0.99,0.91),vec3(1.0,0.78,0.32),r),daylight);
 	ALBEDO=tint;
-	ALPHA=aura*charge*0.46;
+	ALPHA=aura*charge*mix(0.46,0.93,daylight);
 }"""
 	engine_halo.material_override=engine_halo_mat
-	engine_halo.extra_cull_margin=3.0
+	engine_halo.extra_cull_margin=12.0
 	engine_root.add_child(engine_halo)
 	engine_halo.hide()
 
@@ -1379,10 +1396,25 @@ func update_wake(delta: float) -> void:
 		lamp.light_energy=lamp_base_energy[i]*(0.78+0.32*warm)*night_amount
 
 func set_core_charge(charge: float) -> void:
-	var level:=charge*night_amount
+	# The same lit heart survives the inversion and becomes the only sun.
+	var daylight:=1.0-night_amount
+	var level:=clampf(charge,0.0,1.0)
 	engine_core_mat.set_shader_parameter("charge",level)
-	engine_halo_mat.set_shader_parameter("charge",level*(0.90+0.10*sin(elapsed*1.25)))
+	engine_core_mat.set_shader_parameter("daylight",daylight)
+	engine_halo_mat.set_shader_parameter("charge",level*lerpf(0.90+0.10*sin(elapsed*1.25),0.98,daylight))
+	engine_halo_mat.set_shader_parameter("daylight",daylight)
 	engine_halo.visible=level>0.01
+
+func update_solar_pose() -> void:
+	# Interpolate in chapter space so the mechanism rises independently of
+	# the rotating masonry. Convert back to the original parent; no clone.
+	var daylight:=1.0-night_amount
+	var drift:=Vector3(0.12*sin(engine_elapsed*0.22),0.28*sin(engine_elapsed*0.32),0)
+	var dark_pos:=lower.to_global(ENGINE_REST+drift)
+	var solar_pos:=to_global(SOLAR_REST+drift*0.15)
+	engine_root.global_position=dark_pos.lerp(solar_pos,daylight)
+	engine_root.scale=Vector3.ONE*lerpf(1.0,1.42,daylight)
+	engine_core.scale=Vector3.ONE*lerpf(1.0,1.32,daylight)
 
 func puzzle_available() -> bool:
 	return stage==1 and puzzle_index<3
@@ -1685,7 +1717,7 @@ func advance(delta: float) -> void:
 	# with a gentle yaw, while the two internal gimbals rotate continuously.
 	if engine_awake:
 		engine_elapsed+=delta
-		engine_root.position=ENGINE_REST+Vector3(0.12*sin(engine_elapsed*0.22),0.28*sin(engine_elapsed*0.32),0)
+		update_solar_pose()
 		engine_root.rotation=Vector3(0.08*sin(engine_elapsed*0.30),0.38+0.24*sin(engine_elapsed*0.22),engine_elapsed*0.045)
 		set_core_charge(0.90+0.10*sin(elapsed*1.2))
 		engine_light.light_energy=0.0
@@ -1731,13 +1763,17 @@ func advance(delta: float) -> void:
 		world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
 		set_light(1.0-light_mix if flipped else light_mix)
 		update_wake(0.0)
-		if engine_awake: set_core_charge(0.90+0.10*sin(elapsed*1.2))
+		if engine_awake:
+			update_solar_pose()
+			set_core_charge(0.90+0.10*sin(elapsed*1.2))
 		if age>=FLIP_TIME:
 			flipped=not flipped
 			world_pivot.rotation.z=PI if flipped else 0.0
 			set_light(1.0 if flipped else 0.0)
 			update_wake(0.0)
-			if engine_awake: set_core_charge(0.90+0.10*sin(elapsed*1.2))
+			if engine_awake:
+				update_solar_pose()
+				set_core_charge(0.90+0.10*sin(elapsed*1.2))
 			# Preserve previously solved stones; only the active world's
 			# floor and side rails are live. Do not re-close either gap.
 			for c in lower_colliders:

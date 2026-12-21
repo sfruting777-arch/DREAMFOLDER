@@ -117,6 +117,7 @@ func run() -> void:
 	if not verify(chapter.stage==2 and chapter.engine_awake and not chapter.block_colliders[1].disabled,"awakening unlocks second crossing"): return
 	chapter.advance(3.0)
 	if not verify(chapter.engine_halo.visible and chapter.engine_core_mat.get_shader_parameter("charge")>0.7 and chapter.charge_front<chapter.PLAZA_Z,"awakened heart radiates and whole route stays charged"): return
+	var original_heart: Node3D=chapter.engine_root
 	var seal: Vector3=chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))
 	if not verify(chapter.begin(seal),"sanctuary seal starts the flip"): return
 	chapter.advance(4.0)
@@ -126,7 +127,12 @@ func run() -> void:
 	if not verify(chapter.flipped and not art.visible and not chapter.cosmos_dome.visible and chapter.chapter_clouds[0].visible and chapter.lower_colliders[0].disabled and not chapter.upper_colliders[0].disabled,"light world has no new decor and correct floor"): return
 	game.gravity_step(0.0)
 	audio.update_gravity_ambience(2.0,chapter.night_amount,chapter.wake_serial,chapter.engine_awake)
-	if not verify(chapter.night_amount==0.0 and not chapter.engine_halo.visible and not audio.abyss_air.playing,"sunny world fades out the new night effects"): return
+	if not verify(chapter.night_amount==0.0 and not audio.abyss_air.playing,"sunny world fades out the night atmosphere"): return
+	if not verify(chapter.engine_root==original_heart and chapter.engine_halo.visible and chapter.engine_core_mat.get_shader_parameter("daylight")==1.0 and chapter.engine_core_mat.get_shader_parameter("charge")>=0.79,"same lit heart becomes the sun without fading or duplicating"): return
+	if not verify(chapter.to_local(chapter.engine_root.global_position).distance_to(chapter.SOLAR_REST)<0.1 and chapter.engine_root.scale.x>1.4 and chapter.engine_core.scale.x>1.3,"sun rises above the inverted ruins and expands"): return
+	var light_direction: Vector3=-chapter.sun.global_basis.z.normalized()
+	var expected_direction: Vector3=(chapter.SOLAR_TARGET-chapter.SOLAR_REST).normalized()
+	if not verify(chapter.sun.sky_mode==DirectionalLight3D.SKY_MODE_LIGHT_ONLY and light_direction.dot(expected_direction)>0.999,"old sky disc suppressed and daylight points from the heart"): return
 	if not verify(is_equal_approx(audio.foot.volume_db,base_db),"sunny world restores normal footsteps"): return
 	music._process(2.0)
 	if not verify(music.dark_mix==0.0 and music.light_player.playing and music.volume_db<=-79.9,"light soundtrack preserved; chapter I stays silent"): return
@@ -134,6 +140,7 @@ func run() -> void:
 	chapter.advance(8.1)
 	await process_frame
 	if not verify(not chapter.flipped and art.visible and chapter.cosmos_dome.visible and not chapter.chapter_clouds[0].visible and not chapter.block_colliders[1].disabled and chapter.upper_colliders[0].disabled,"dark world returns with solved gaps preserved"): return
+	if not verify(chapter.engine_root==original_heart and chapter.engine_halo.visible and chapter.engine_core_mat.get_shader_parameter("daylight")==0.0 and chapter.to_local(chapter.engine_root.global_position).distance_to(chapter.ENGINE_REST)<0.5 and is_equal_approx(chapter.engine_root.scale.x,1.0),"returning to darkness restores the original lit heart and size"): return
 	# A cold launch has not played Chapter I at all. Returning to I must
 	# nevertheless start its track, and re-entering II must cut it immediately.
 	game.gravity_step(0.0)
