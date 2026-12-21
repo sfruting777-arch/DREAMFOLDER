@@ -3,6 +3,8 @@ extends Control
 var available := false
 var reveal := 0.0
 var age := 0.0
+var gravity_mode := false
+var gravity_to_light := true
 const GOLD := Color("#e8b96c")
 const LIGHT := Color("#ffe2a2")
 const DIM := Color("#a77b3b")
@@ -95,7 +97,68 @@ func hand(mirrored: bool) -> void:
 	curve([Vector2(89,160),Vector2(96,158),Vector2(103,160)],LIGHT,1.3,mirrored)
 	curve([Vector2(89,166),Vector2(96,165),Vector2(104,166)],GOLD,1.4,mirrored)
 
+# Original dual-world sigil: a sun and crescent held in an orbital exchange.
+# Color emphasizes the destination, and two opposed arrows show inversion.
+func gravity_arrow(start: float, finish: float, tint: Color) -> void:
+	var points: Array=[]
+	for i in range(33):
+		var a:=lerpf(start,finish,float(i)/32.0)
+		points.append(CENTER+Vector2(cos(a)*67.0,sin(a)*67.0))
+	path(points,Color(tint,0.20),7.0)
+	path(points,tint,2.4)
+	var end: Vector2=points[-1]
+	var tangent: Vector2=(end-points[-2]).normalized()
+	var side:=Vector2(-tangent.y,tangent.x)
+	path([end-tangent*11.0+side*6.0,end,end-tangent*11.0-side*6.0],tint,2.4)
+
+func draw_gravity_seal() -> void:
+	var cyan:=Color("#62dbfa")
+	var sun:=Color("#ffce78")
+	var focus:=sun if gravity_to_light else cyan
+	var breath:=0.78+0.22*sin(age*2.6)
+	draw_circle(CENTER,100,Color(0.012,0.026,0.047,0.91))
+	for r in [96.0,91.0]:
+		ring(CENTER,r,Color(focus,0.20*breath),4.5)
+	draw_arc(CENTER,94,-PI,0.0,70,sun,1.8,true)
+	draw_arc(CENTER,94,0.0,PI,70,cyan,1.8,true)
+	ring(CENTER,86,Color("#97b5c4"),0.8)
+	for i in range(16):
+		var a:=TAU*float(i)/16.0
+		var dir:=Vector2(cos(a),sin(a))
+		var c:=sun if dir.y<0 else cyan
+		path([CENTER+dir*80,CENTER+dir*(84.0 if i%2==0 else 82.0)],Color(c,0.8),1.3)
+	for i in range(4):
+		var a:=age*0.35+TAU*float(i)/4.0
+		var p:=CENTER+Vector2(cos(a),sin(a))*101.0
+		diamond(p,2.8,Color(focus,0.8*breath),1.2)
+	# Golden ascending sun above, cool crescent below.
+	var up:=CENTER+Vector2(0,-35)
+	var down:=CENTER+Vector2(0,35)
+	draw_circle(up,22,Color(sun,0.07 if not gravity_to_light else 0.19))
+	draw_circle(down,22,Color(cyan,0.07 if gravity_to_light else 0.19))
+	ring(up,19,sun,1.8)
+	ring(up,12.5,Color(sun,0.72),1.0)
+	draw_circle(up,6.0,sun)
+	for i in range(8):
+		var a:=TAU*float(i)/8.0
+		var dir:=Vector2(cos(a),sin(a))
+		path([up+dir*8.5,up+dir*11.0],sun,1.25)
+	ring(down,19,cyan,1.8)
+	draw_arc(down,12.0,-PI*0.39,PI*1.30,48,cyan,2.0,true)
+	draw_arc(down+Vector2(4.5,-3.0),9.0,PI*0.53,PI*1.62,36,cyan,1.5,true)
+	diamond(down+Vector2(7,-4),2.8,cyan,1.0)
+	gravity_arrow(-PI*0.40,PI*0.40,cyan if not gravity_to_light else Color(cyan,0.65))
+	gravity_arrow(PI*0.60,PI*1.40,sun if gravity_to_light else Color(sun,0.65))
+	diamond(CENTER,12.0,focus,2.0)
+	diamond(CENTER,5.0,Color("#fff6d7"),1.4)
+	path([CENTER+Vector2(-34,0),CENTER+Vector2(-13,0)],Color(focus,0.75),1.15)
+	path([CENTER+Vector2(13,0),CENTER+Vector2(34,0)],Color(focus,0.75),1.15)
+
 func _draw() -> void:
+	if gravity_mode:
+		draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE*(minf(size.x,size.y)/220.0))
+		draw_gravity_seal()
+		return
 	var breath := 0.88+0.12*sin(age*2.5)
 	draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE*(minf(size.x,size.y)/220.0))
 	# Soft isolated contrast against bright sunlight or a dark sky.
