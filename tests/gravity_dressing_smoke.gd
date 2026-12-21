@@ -208,10 +208,14 @@ func run() -> void:
 	if not verify(library.page_roots.size()==2 and library.has_node("StoneChronicle/ChapterOneRelief") and library.has_node("StoneChronicle/ChapterTwoRelief"),"stone chronicle visibly represents both chapters on separate pages"): return
 	if not verify(library.floating_books.size()==4 and library.mechanisms.size()==2 and library.folding_frames.size()==3,"sanctuary has four floating folios, a gyroscope and a three-frame fold engine"): return
 	if not verify(library.monument_count==2 and library.folio_wings.size()==4 and library.drifting_volumes.size()==2,"two central ancient monuments and two animated shelf volumes replace the crowded bookcases"): return
+	if not verify(library.turning_leaves.size()==4 and library.halo_nodes.size()==2 and library.chronicle_gems.size()==7 and library.rune_materials.size()==7,"archive has separate turning manuscript leaves, two levitation seals and animated Chronicle runes"): return
+	if not verify(library.glyph_motes.multimesh.instance_count==18,"archive levitation particles use one shared multimesh"): return
+	var old_phase: float=library.rune_materials[0].get_shader_parameter("time_phase")
 	var old_wing: float=library.folio_wings[1][0].rotation.z
 	var old_book_pos: Vector3=library.floating_books[0].position
 	var old_engine: Vector3=library.mechanisms[1].rotation
 	library.advance(1.0)
+	if not verify(absf(float(library.rune_materials[0].get_shader_parameter("time_phase"))-old_phase)>1.0,"archive golden currents animate independently of camera"): return
 	if not verify(old_book_pos.distance_to(library.floating_books[0].position)>0.005 and old_engine.distance_to(library.mechanisms[1].rotation)>0.1,"folios levitate and mechanisms rotate on the shared clock"): return
 	if not verify(absf(library.folio_wings[1][0].rotation.z-old_wing)>0.01,"levitating folio pages gently flutter on their own hinges"): return
 	for monument in library.monument_positions:
