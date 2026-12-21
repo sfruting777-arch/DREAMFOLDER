@@ -24,13 +24,23 @@ func run() -> void:
 	var art: Node3D=chapter.abyss_dressing
 	var dust_count:=0
 	var skyline_count:=0
+	var vista: Node3D=art.get_node("AncientAbyssCity")
+	var groups:=vista.get_children()
 	for group in art.get_children():
+		if group!=vista: groups.append(group)
+	for group in groups:
 		if not verify(group is MultiMeshInstance3D and group.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"decorative batch has no collision or shadows"): return
-		if group.multimesh.use_custom_data:
-			dust_count+=group.multimesh.instance_count
-		else:
+		if group.get_parent()==vista:
 			skyline_count+=group.multimesh.instance_count
-	if not verify(art.get_parent()==chapter.lower and art.visible and art.get_child_count()==5 and dust_count==96 and skyline_count>100,"dark-only skyline and bounded dust batches"): return
+		else:
+			dust_count+=group.multimesh.instance_count
+	if not verify(art.get_parent()==chapter.lower and art.visible and dust_count==96 and skyline_count>500 and vista.get_child_count()<=6,"Chapter I architecture reused in bounded batches"): return
+	if not verify(chapter.cosmos_dome.visible and not chapter.chapter_clouds[0].visible and chapter.cosmos_mat.get_shader_parameter("daylight")==0.0,"dark world has a full star dome instead of daylight clouds"): return
+	if not verify(chapter.entrance_floaters.size()>=2,"entrance masonry uses floating pivots"): return
+	var fragment: Node3D=chapter.entrance_floaters[0]
+	var origin:=fragment.position
+	chapter.advance(2.0)
+	if not verify(fragment.position.distance_to(origin)>0.1,"entrance relief actually moves"): return
 	if not verify(chapter.shared_rock.surface_get_array_len(0)==108,"chipped mesh uses 36 triangles"): return
 	var first_lip: Vector3=chapter.to_global(Vector3(0,0.87,-8.0))
 	if not verify(chapter.begin(first_lip),"first gap allows folding from its lip"): return
@@ -52,11 +62,11 @@ func run() -> void:
 	if not verify(chapter.world_pivot.rotation.z>0.0 and chapter.world_pivot.rotation.z<PI,"worlds rotate in the existing cinematic"): return
 	chapter.advance(4.1)
 	await process_frame
-	if not verify(chapter.flipped and not art.visible and chapter.lower_colliders[0].disabled and not chapter.upper_colliders[0].disabled,"light world has no new decor and correct floor"): return
+	if not verify(chapter.flipped and not art.visible and not chapter.cosmos_dome.visible and chapter.chapter_clouds[0].visible and chapter.lower_colliders[0].disabled and not chapter.upper_colliders[0].disabled,"light world has no new decor and correct floor"): return
 	if not verify(chapter.begin(seal),"seal permits returning to dark world"): return
 	chapter.advance(8.1)
 	await process_frame
-	if not verify(not chapter.flipped and art.visible and not chapter.block_colliders[1].disabled and chapter.upper_colliders[0].disabled,"dark world returns with solved gaps preserved"): return
+	if not verify(not chapter.flipped and art.visible and chapter.cosmos_dome.visible and not chapter.chapter_clouds[0].visible and not chapter.block_colliders[1].disabled and chapter.upper_colliders[0].disabled,"dark world returns with solved gaps preserved"): return
 	game.queue_free()
 	await process_frame
 	await process_frame

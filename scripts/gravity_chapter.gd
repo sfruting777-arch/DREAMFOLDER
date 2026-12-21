@@ -85,6 +85,10 @@ var wake_energy:=0.0
 var core_wave_sent:=false
 var abyss_mist: Node3D
 var abyss_dressing: Node3D
+var cosmos_dome: MeshInstance3D
+var cosmos_mat: ShaderMaterial
+var chapter_clouds: Array[MeshInstance3D]=[]
+var entrance_floaters: Array[Node3D]=[]
 var elapsed := 0.0
 var stage := 0
 var active := -1
@@ -315,6 +319,7 @@ void fragment() {
 	build_gravity_puzzle()
 	build_upper()
 	build_clouds()
+	build_cosmos()
 	build_abyss_mist(mineral_map)
 	build_abyss_dressing()
 	flush_batches()
@@ -351,8 +356,8 @@ func build_lighting() -> void:
 func set_light(t: float) -> void:
 	env.ambient_light_energy=lerpf(0.27,0.72,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
-	env.fog_light_color=Color("#202733").lerp(Color("#a4c8e2"),t)
-	env.fog_density=lerpf(0.016,0.003,t)
+	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
+	env.fog_density=lerpf(0.010,0.003,t)
 	sky_mat.sky_top_color=Color("#141c2a").lerp(Color("#326ca9"),t)
 	sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),t)
 	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
@@ -362,6 +367,12 @@ func set_light(t: float) -> void:
 	# uses the lite stone shader until it becomes the active world.
 	sun.directional_shadow_max_distance=lerpf(43.0,125.0,t)
 	var distant:=t<0.5
+	if is_instance_valid(cosmos_dome):
+		cosmos_mat.set_shader_parameter("daylight",smoothstep(0.08,0.95,t))
+		cosmos_dome.visible=t<0.95
+	for cloud in chapter_clouds:
+		cloud.visible=t>0.55
+		cloud.material_override.set_shader_parameter("cloud_opacity",smoothstep(0.55,0.95,t))
 	if is_instance_valid(abyss_mist): abyss_mist.visible=t<0.8
 	if is_instance_valid(abyss_dressing): abyss_dressing.visible=t<0.72
 	# Gardens are dormant while the opposite city hangs overhead. Bring
@@ -529,34 +540,47 @@ func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
 func carved_rubble(p: Vector3,size: Vector3,side: float,variant: int,tilt: float) -> void:
 	# A fragment of a wall panel or a stepped cornice rather than a random
 	# boulder. The carved face looks toward the path. All pieces are batched.
+	var parent:=lower
+	# Suspend the whole carved panel, including its inlay, on one pivot.
+	if p.z>-1.0:
+		var fragment:=Node3D.new()
+		fragment.name="EntranceRelief"
+		lower.add_child(fragment)
+		fragment.position=p
+		floating.append(fragment)
+		floating_origins.append(p)
+		floating_rotations.append(Vector3.ZERO)
+		entrance_floaters.append(fragment)
+		parent=fragment
+		p=Vector3.ZERO
 	var basis:=Basis.from_euler(Vector3(0.22, -side*PI*0.5,tilt))
 	var w:=size.x
 	var h:=size.y
 	var d:=size.z
 	if variant%2==0:
-		add_piece(lower,p,size,DARK,0.30,basis)
-		add_piece(lower,p+basis*Vector3(0,0,d*0.51),Vector3(w*0.78,h*0.76,0.12),DARK_BLACK,0.30,basis)
+		add_piece(parent,p,size,DARK,0.30,basis)
+		add_piece(parent,p+basis*Vector3(0,0,d*0.51),Vector3(w*0.78,h*0.76,0.12),DARK_BLACK,0.30,basis)
 		for edge in [-1.0,1.0]:
-			add_piece(lower,p+basis*Vector3(0,edge*h*0.34,d*0.56),Vector3(w*0.83,0.13,0.14),DARK_EDGE,0.30,basis)
+			add_piece(parent,p+basis*Vector3(0,edge*h*0.34,d*0.56),Vector3(w*0.83,0.13,0.14),DARK_EDGE,0.30,basis)
 		# An interrupted diamond and worn bronze relief, distinct from puzzle runes.
 		var mark_size:=minf(w,h)*0.24
 		var face_z:=d*0.51+0.071
 		for stroke in range(3):
 			var a:=PI*0.25+float(stroke)*PI*0.5
 			var mark:=Vector3(cos(a)*mark_size*0.52,sin(a)*mark_size*0.52,face_z)
-			add_piece(lower,p+basis*mark,Vector3(mark_size*0.78,0.032,0.032),BRONZE.darkened(0.22),0.30,basis*Basis(Vector3.BACK,a+PI*0.5))
+			add_piece(parent,p+basis*mark,Vector3(mark_size*0.78,0.032,0.032),BRONZE.darkened(0.22),0.30,basis*Basis(Vector3.BACK,a+PI*0.5))
 		for chip in range(2):
 			var mark:=Vector3(-w*0.27+float(chip)*w*0.12,-h*0.17,face_z)
-			add_piece(lower,p+basis*mark,Vector3(w*0.08,0.028,0.026),DARK_EDGE,0.30,basis*Basis(Vector3.BACK,0.7))
+			add_piece(parent,p+basis*mark,Vector3(w*0.08,0.028,0.026),DARK_EDGE,0.30,basis*Basis(Vector3.BACK,0.7))
 		# The break is a coarse, irregular wedge on one edge.
-		add_piece(lower,p+basis*Vector3(w*0.48,-h*0.13,-d*0.04),Vector3(w*0.28,h*0.61,d*0.85),DARK_EDGE,0.33,basis,5)
+		add_piece(parent,p+basis*Vector3(w*0.48,-h*0.13,-d*0.04),Vector3(w*0.28,h*0.61,d*0.85),DARK_EDGE,0.33,basis,5)
 	else:
-		add_piece(lower,p,Vector3(w,h*0.72,d),DARK,0.30,basis)
+		add_piece(parent,p,Vector3(w,h*0.72,d),DARK,0.30,basis)
 		for j in range(3):
 			var f:=1.0+float(j)*0.12
-			add_piece(lower,p+basis*Vector3(0,h*(0.32+float(j)*0.09),0),Vector3(w*f,h*0.10,d*f),DARK_EDGE,0.30,basis)
+			add_piece(parent,p+basis*Vector3(0,h*(0.32+float(j)*0.09),0),Vector3(w*f,h*0.10,d*f),DARK_EDGE,0.30,basis)
 		for j in range(3):
-			add_piece(lower,p+basis*Vector3(w*(float(j)-1.0)*0.27,0,d*0.50),Vector3(w*0.08,h*0.58,0.08),DARK_EDGE,0.30,basis)
+			add_piece(parent,p+basis*Vector3(w*(float(j)-1.0)*0.27,0,d*0.50),Vector3(w*0.08,h*0.58,0.08),DARK_EDGE,0.30,basis)
 
 func dark_rune(parent: Node3D,center: Vector3,r: float,flat: bool) -> void:
 	# Stone tablets and interrupted bronze inlays, not a luminous tube.
@@ -1019,33 +1043,11 @@ func build_abyss_dressing() -> void:
 	lower.add_child(abyss_dressing)
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=79107
-	# A skyline belongs at the horizon, never in the playable architecture.
-	# Lit matte stone gives the remote ruins distinct planes and avoids the
-	# flat, billboard-like silhouettes of the previous blockout.
-	var silhouette:=StandardMaterial3D.new()
-	silhouette.vertex_color_use_as_albedo=true
-	silhouette.roughness=1.0
-	silhouette.metallic=0.0
-	for row in range(2):
-		var parts: Array[Transform3D]=[]
-		var tints: Array[Color]=[]
-		for end in [-1.0,1.0]:
-			for side in [-1.0,1.0]:
-				for i in range(3):
-					var x:float=side*(16.0+float(i)*19.0+float(row)*8.0+rng.randf_range(-3,3))
-					var z:=(-126.0-float(row)*47.0 if end<0.0 else 76.0+float(row)*47.0)+rng.randf_range(-5,5)
-					var base:=Vector3(x,-17.5-float(row)*5.0,z)
-					var yaw:=Basis(Vector3.UP,rng.randf_range(-0.30,0.30))
-					var tone:=Color("#555961").lerp(Color("#626975"),float(row)*0.5+rng.randf_range(0,0.18))
-					add_distant_ruin(parts,tints,base,yaw,tone,(i+row)%3,rng)
-		# Lateral vistas are far beyond the walls: no overlapping silhouettes.
-		for side in [-1.0,1.0]:
-			for k in range(3):
-				var q:=Vector3(side*(65.0+float(row)*43.0),-21.0-float(row)*4.0,-12.0-float(k)*24.0)
-				add_distant_ruin(parts,tints,q,Basis(Vector3.UP,side*PI*0.46),Color("#585e67"),(k+1)%3,rng)
-		var unit:=BoxMesh.new()
-		unit.size=Vector3.ONE
-		add_abyss_batch("RuinedSkyline%d" % row,unit,silhouette,parts,tints)
+	# Reuse Chapter I's actual monumental city generator and mesh library.
+	var vista:=DarkVista.new()
+	vista.name="AncientAbyssCity"
+	vista.vista_mat=ruin_mat
+	abyss_dressing.add_child(vista)
 
 	var mote:=ArrayMesh.new()
 	var vertices:=PackedVector3Array([Vector3(-0.54,-0.31,0),Vector3(0.4,0.12,0),Vector3(-0.12,0.47,0),Vector3(0.02,-0.35,-0.37),Vector3(0.02,0.13,0.33)])
@@ -1068,53 +1070,6 @@ func build_abyss_dressing() -> void:
 			parts.append(Transform3D(rot.scaled_local(Vector3(size,size*0.75,size)),p))
 			tints.append(Color("#535b68").lerp(Color("#a5a39a"),rng.randf()))
 		add_abyss_batch("StoneDust%d" % zone,mote,dust_mat,parts,tints,true,rng)
-
-func add_distant_ruin(parts: Array[Transform3D],tints: Array[Color],base: Vector3,yaw: Basis,tone: Color,variant: int,rng: RandomNumberGenerator) -> void:
-	# Actual ancient fabric: terraced foundations, open colonnades,
-	# broken arch voussoirs and roof remnants. No generic cross-shaped towers.
-	var w:=rng.randf_range(8.2,12.0)
-	var h:=rng.randf_range(10.5,17.0)
-	var d:=w*0.66
-	for j in range(3):
-		vista_piece(parts,tints,base+Vector3(0,float(j)*0.85,0),Vector3(w-float(j)*0.85,0.85,d-float(j)*0.68),yaw,tone.darkened(0.08-float(j)*0.02))
-	var start:=base+Vector3(0,2.2,0)
-	if variant==0:
-		# Broken sanctuary, readable open bays instead of solid masses.
-		for i in range(4):
-			var ph:=h*(0.62 if i==1 else 1.0)
-			var off:=yaw*Vector3((float(i)-1.5)*w*0.24,0,-d*0.29)
-			vista_piece(parts,tints,start+off+Vector3(0,ph*0.5,0),Vector3(w*0.105,ph,1.45),yaw,tone)
-			vista_piece(parts,tints,start+off+Vector3(0,ph-0.35,0),Vector3(w*0.16,0.70,1.9),yaw,tone.lightened(0.06))
-		for side in [-1.0,1.0]:
-			var off:=yaw*Vector3(side*w*0.32,h+0.45,-d*0.29)
-			vista_piece(parts,tints,start+off,Vector3(w*0.30,0.85,2.2),yaw*Basis(Vector3.BACK,side*0.05),tone)
-	elif variant==1:
-		# An incomplete monumental arch, silhouetted against the sky.
-		var radius:=w*0.33
-		var spring:=h*0.67
-		for side in [-1.0,1.0]:
-			var off:=yaw*Vector3(side*radius,spring*0.5,0)
-			vista_piece(parts,tints,start+off,Vector3(1.7,spring,2.65),yaw,tone)
-		for j in range(11):
-			if j in [4,5,6]: continue
-			var a:=PI*(float(j)+0.5)/11.0
-			var off:=yaw*Vector3(cos(a)*radius,spring+sin(a)*radius,0)
-			vista_piece(parts,tints,start+off,Vector3(radius*0.29,1.35,2.35),yaw*Basis(Vector3.BACK,a-PI*0.5),tone)
-	else:
-		# A stepped, truncated temple tower with open upper galleries.
-		for j in range(3):
-			var f:=1.0-float(j)*0.17
-			var y:=float(j)*h*0.24
-			vista_piece(parts,tints,start+Vector3(0,y+h*0.12,0),Vector3(w*0.59*f,h*0.24,d*0.72*f),yaw,tone)
-			vista_piece(parts,tints,start+Vector3(0,y+h*0.24,0),Vector3(w*0.63*f,0.60,d*0.78*f),yaw,tone.lightened(0.05))
-		for side in [-1.0,1.0]:
-			var off:=yaw*Vector3(side*w*0.18,h*0.85,0)
-			vista_piece(parts,tints,start+off,Vector3(1.12,h*0.25,1.30),yaw,tone)
-		vista_piece(parts,tints,start+yaw*Vector3(-w*0.13,h*0.99,0),Vector3(w*0.27,0.9,d*0.31),yaw*Basis(Vector3.BACK,-0.15),tone)
-
-func vista_piece(parts: Array[Transform3D],tints: Array[Color],p: Vector3,size: Vector3,rot: Basis,tint: Color) -> void:
-	parts.append(Transform3D(rot.scaled_local(size),p))
-	tints.append(tint)
 
 func add_abyss_batch(label: String,mesh: Mesh,mat: Material,parts: Array[Transform3D],tints: Array[Color],animated: bool=false,rng: RandomNumberGenerator=null) -> void:
 	var mm:=MultiMesh.new()
@@ -1268,13 +1223,70 @@ void fragment() {
 	ring(upper,Vector3(0,0.025,PLAZA_Z),2.7,0.075,true)
 	ring(upper,Vector3(0,0.025,PLAZA_Z),2.43,0.055,true)
 
+# A single inward-facing panorama, not hundreds of star meshes or lights.
+# The same sky wraps underneath the bridge: no artificial sea horizon.
+func build_cosmos() -> void:
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=61348
+	var w:=2048
+	var h:=1024
+	var img:=Image.create(w,h,false,Image.FORMAT_RGB8)
+	img.fill(Color("#080e1d"))
+	for i in range(3900):
+		var x:=rng.randi_range(0,w-1)
+		var y:=clampi(roundi((asin(rng.randf_range(-1.0,1.0))/PI+0.5)*float(h-1)),2,h-3)
+		var strength:=pow(rng.randf(),2.6)
+		var color:=Color("#25364e").lerp(Color("#d1e1fc"),strength)
+		if i%11==0: color=color.lerp(Color("#d4bb9e"),0.30)
+		img.set_pixel(x,y,color)
+		if strength>0.86:
+			for off in [Vector2i(-1,0),Vector2i(1,0),Vector2i(0,-1),Vector2i(0,1)]:
+				var q:=Vector2i(posmod(x+off.x,w),y+off.y)
+				img.set_pixelv(q,img.get_pixelv(q).lerp(color,0.12))
+	img.generate_mipmaps()
+	cosmos_mat=ShaderMaterial.new()
+	cosmos_mat.shader=Shader.new()
+	cosmos_mat.shader.code="""shader_type spatial;
+render_mode unshaded, cull_front, depth_draw_never, fog_disabled, shadows_disabled, blend_mix;
+uniform sampler2D star_map: source_color, filter_linear_mipmap, repeat_enable;
+uniform float daylight=0.0;
+varying vec3 sky_position;
+void vertex(){
+	sky_position=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
+}
+void fragment(){
+	vec3 d=normalize(sky_position-CAMERA_POSITION_WORLD);
+	vec2 uv=vec2(atan(d.z,d.x)/6.2831853+0.5,asin(clamp(d.y,-1.0,1.0))/3.14159265+0.5);
+	float plane=dot(d,normalize(vec3(0.42,0.8,0.35)));
+	float band=exp(-plane*plane*13.0);
+	float clouds=0.52+0.25*sin(d.x*13.0+d.z*8.0)+0.14*sin(d.z*21.0-d.y*9.0);
+	ALBEDO=texture(star_map,uv).rgb+vec3(0.008,0.014,0.032)*band*clouds;
+	ALPHA=1.0-daylight;
+}"""
+	cosmos_mat.set_shader_parameter("star_map",ImageTexture.create_from_image(img))
+	cosmos_mat.render_priority=-100
+	cosmos_dome=MeshInstance3D.new()
+	cosmos_dome.name="StarAbyss360"
+	var dome:=SphereMesh.new()
+	dome.radius=400.0
+	dome.height=800.0
+	dome.radial_segments=48
+	dome.rings=24
+	cosmos_dome.mesh=dome
+	cosmos_dome.material_override=cosmos_mat
+	cosmos_dome.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cosmos_dome)
+	cosmos_dome.position=Vector3(0,16,-25)
+
 func build_clouds() -> void:
 	var textures:=CLOUD_TEXTURES.make_textures()
 	if textures.is_empty(): return
 	var materials: Array[ShaderMaterial]=[]
+	var chapter_cloud_shader:=Shader.new()
+	chapter_cloud_shader.code=CLOUD_SHADER.code.replace("uniform sampler2D cloud_texture", "uniform float cloud_opacity=0.0;\nuniform sampler2D cloud_texture").replace("ALPHA=t.a;", "ALPHA=t.a*cloud_opacity;")
 	for texture in textures:
 		var mat:=ShaderMaterial.new()
-		mat.shader=CLOUD_SHADER
+		mat.shader=chapter_cloud_shader
 		mat.set_shader_parameter("cloud_texture",texture)
 		materials.append(mat)
 	for i in range(14):
@@ -1286,6 +1298,7 @@ func build_clouds() -> void:
 		cloud.material_override=materials[i%materials.size()]
 		cloud.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(cloud)
+		chapter_clouds.append(cloud)
 		cloud.position=Vector3(side*(23.0+float(i%4)*17.0),5.0+float(i%3)*7.0,-105.0-float(i)*5.1)
 		cloud.extra_cull_margin=35.0
 
@@ -1342,8 +1355,10 @@ func advance(delta: float) -> void:
 	elapsed+=delta
 	update_wake(delta)
 	for i in range(floating.size()):
-		floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),0.32*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
-		floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),0.07*sin(elapsed*0.31+i))
+		var relief:=entrance_floaters.has(floating[i])
+		var lift:=0.53 if relief else 0.32
+		floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),lift*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
+		floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),(0.18 if relief else 0.07)*sin(elapsed*0.31+i))
 	for i in range(living_rings.size()):
 		living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
 	for i in range(blocks.size()):
@@ -1430,3 +1445,83 @@ func hint_text(world_pos: Vector3) -> String:
 	if flipped:
 		return "CHAPTER II  ·  ASCENDED CITY" if to_local(world_pos).z>-82.0 else "The city awaits..."
 	return "Follow the ancient passage" if stage<2 else "Reach the gravity sanctuary"
+
+
+# Chapter I geometry, recoloured for the dead world. Static, batched, no
+# shadow or energy passes: the silhouette is real architecture, not proxies.
+class DarkVista extends "res://scripts/ancient_city.gd":
+	var vista_mat: ShaderMaterial
+
+	func _ready() -> void:
+		# Connected islands at different heights/depths, with open skyline
+		# around the sanctuary and the player's route.
+		island(Vector3(-28,-23,56),Vector3(49,3,27),-12.0)
+		site(Vector3(-39,-21,57),164,0.92,0,0)
+		site(Vector3(-15,-21,57),174,0.68,4,1)
+		island(Vector3(34,-25,72),Vector3(53,3,30),17.0)
+		site(Vector3(22,-23,69),182,0.80,2,1)
+		site(Vector3(48,-23,76),160,0.92,3,2)
+		island(Vector3(-60,-32,-22),Vector3(31,4,57),-9.0)
+		site(Vector3(-59,-29,-8),92,0.88,4,1)
+		site(Vector3(-65,-29,-36),83,1.03,0,2)
+		island(Vector3(63,-29,-41),Vector3(32,3,56),-12.0)
+		site(Vector3(62,-27,-27),-83,0.86,3,0)
+		site(Vector3(61,-27,-54),-100,0.96,2,2)
+		island(Vector3(-36,-30,-132),Vector3(50,3,28),8.0)
+		site(Vector3(-48,-28,-130),15,1.02,2,0)
+		site(Vector3(-24,-28,-134),-12,0.74,4,1)
+		island(Vector3(47,-35,-158),Vector3(51,4,35),-13.0)
+		site(Vector3(35,-32,-156),-16,0.92,0,0)
+		site(Vector3(61,-32,-160),10,0.92,3,2)
+		flush_batches()
+		set_process(false)
+
+	func island(pos: Vector3, size: Vector3, heading: float) -> void:
+		group=Transform3D(Basis(Vector3.UP,deg_to_rad(heading)),pos)
+		box(Vector3.ZERO,size,STONE,0.0)
+		box(Vector3(0,-2.3,0),Vector3(size.x*0.92,1.9,size.z*0.92),SAND,0.35)
+		piece(PYRAMID,Vector3(0,-7.0,0),Vector3(size.x*0.85,8.0,size.z*0.80),DARK,0.35,Basis(Vector3.RIGHT,PI))
+		for side in [-1.0,1.0]:
+			box(Vector3(0,1.0,side*size.z*0.49),Vector3(size.x*0.96,0.6,0.6),IVORY,0.35)
+			for i in range(5):
+				var x:=size.x*(float(i)/4.0-0.5)*0.84
+				box(Vector3(x,0.2,side*size.z*0.50),Vector3(1.3,1.6,0.85),SAND,0.35)
+		# Tectonic fractures: staggered platforms and detached slabs below
+		# the cut edges; preserve real depth in the silhouettes.
+		for i in range(4):
+			var sign_x: float=-1.0 if i%2==0 else 1.0
+			var z:=size.z*(0.19 if i<2 else -0.32)
+			var offset:=Vector3(sign_x*(size.x*0.5+2.3+float(i)*0.6),-2.0-float(i)*1.1,z)
+			piece(BOX,offset,Vector3(4.1-float(i)*0.45,1.6,5.2),STONE,0.35,Basis.from_euler(Vector3(0.18*sign_x,0.3,0.23*sign_x)))
+			piece(PYRAMID,offset+Vector3(0,-1.8,0),Vector3(3.4,3.1,4.0),DARK,0.35,Basis(Vector3.RIGHT,PI+0.21*sign_x))
+
+	func piece(kind: int, p: Vector3, size: Vector3, color: Color, finish := 0.0, rotation := Basis.IDENTITY, _motion := 0) -> void:
+		var lum:=color.get_luminance()
+		var tint:=Color("#353e4b").lerp(Color("#8b929d"),clampf(lum*1.35,0.0,1.0))
+		if color==GOLD or finish>0.75:
+			tint=Color("#94774d")
+			finish=0.80
+		super.piece(kind,p,size,tint,finish,rotation,0)
+
+	func flush_batches() -> void:
+		for kind in batches:
+			var entries: Array=batches[kind]
+			var mm:=MultiMesh.new()
+			mm.transform_format=MultiMesh.TRANSFORM_3D
+			mm.use_colors=true
+			mm.use_custom_data=true
+			mm.mesh=mesh_for(kind)
+			mm.instance_count=entries.size()
+			for i in range(entries.size()):
+				mm.set_instance_transform(i,entries[i][0])
+				mm.set_instance_color(i,entries[i][1])
+				mm.set_instance_custom_data(i,Color(entries[i][2],0,0,1))
+			var node:=MultiMeshInstance3D.new()
+			node.name="AncientAbyssStone_%s" % kind
+			node.multimesh=mm
+			node.material_override=vista_mat
+			node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(node)
+		batches.clear()
+		motion_groups.clear()
+		energy_paths.clear()
