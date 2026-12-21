@@ -506,6 +506,142 @@ void fragment(){
 }"""
 	return mat
 
+# Local procedural water, no screen-reading refraction or expensive extra
+# render passes on mobile. Its floor caustics and depth tint are a visual
+# approximation of clear moving water, not a second transparent surface.
+func living_water(radius: float,jet_impacts: bool) -> ShaderMaterial:
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode cull_back;
+uniform float basin_radius=1.83;
+uniform bool jet_impacts=true;
+varying vec2 water_pos;
+void vertex(){water_pos=VERTEX.xz;}
+void fragment(){
+	vec2 p=water_pos;
+	float r=length(p);
+	float a=atan(p.y,p.x);
+	float sector=floor(a/0.62831853+0.5)*0.62831853;
+	vec2 impact=vec2(cos(sector),sin(sector))*1.49;
+	float d=length(p-impact);
+	float time=TIME;
+	float swell=sin(dot(p,vec2(6.4,3.8))-time*1.8);
+	float cross_wave=sin(dot(p,vec2(-4.2,9.1))+time*1.35);
+	float distortion=sin(p.y*7.0+time*0.9)*0.19;
+	vec2 q=p+vec2(swell,cross_wave)*0.035;
+	// Interlocking, thin refracted light curves, rather than large white tiles.
+	float c1=abs(sin(q.x*17.0+sin(q.y*11.0+time*0.85)*1.7+distortion));
+	float c2=abs(sin(q.y*19.0+sin(q.x*13.0-time*0.65)*1.5));
+	float caustics=pow(max(0.0,1.0-min(c1,c2)),8.0);
+	float shallow=smoothstep(basin_radius*0.50,basin_radius,r);
+	float ripple_distance=jet_impacts?d:r;
+	float falloff=exp(-ripple_distance*(jet_impacts?5.5:7.0));
+	float pulse=sin(ripple_distance*62.0-time*8.0);
+	float rings=pow(max(0.0,0.5+0.5*pulse),10.0)*falloff;
+	float foam=jet_impacts?exp(-d*d*920.0)*(0.45+0.23*sin(time*7.0+sector*8.0)):0.0;
+	vec3 deep=vec3(0.018,0.085,0.12);
+	vec3 aqua=vec3(0.045,0.28,0.31);
+	vec3 water_color=mix(deep,aqua,0.22+0.68*shallow+0.045*swell);
+	// Soft sky reflection at a grazing angle; light remains localized.
+	float fresnel=pow(1.0-clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.0,1.0),3.0);
+	ALBEDO=water_color+caustics*vec3(0.085,0.18,0.16)*(0.48+0.52*shallow)
+		+rings*vec3(0.20,0.42,0.43)+foam*vec3(0.53,0.68,0.63)
+		+fresnel*vec3(0.095,0.145,0.17);
+	float ripple_slope=cos(ripple_distance*62.0-time*8.0)*falloff;
+	vec2 radial_dir=jet_impacts?(p-impact)/max(d,0.015):p/max(r,0.015);
+	NORMAL_MAP=vec3(vec2(0.5)+vec2(swell,cross_wave)*0.042+radial_dir*ripple_slope*0.068,1.0);
+	ROUGHNESS=0.19+0.13*foam;
+	SPECULAR=0.53;
+}"""
+	mat.set_shader_parameter("basin_radius",radius)
+	mat.set_shader_parameter("jet_impacts",jet_impacts)
+	return mat
+
+func flowing_gold() -> ShaderMaterial:
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode cull_back;
+varying vec3 local_pos;
+varying vec3 local_normal;
+void vertex(){local_pos=VERTEX;local_normal=NORMAL;}
+void fragment(){
+	float angle=atan(local_pos.z,local_pos.x);
+	float wave=pow(max(0.0,0.5+0.5*cos(angle+TIME*0.62)),15.0);
+	float echo=pow(max(0.0,0.5+0.5*cos(angle+TIME*0.62+2.75)),24.0)*0.50;
+	float crest=smoothstep(0.0,0.84,local_normal.y);
+	float streak=clamp(wave+echo,0.0,1.0);
+	vec3 gold=mix(vec3(0.27,0.12,0.027),vec3(0.66,0.39,0.105),0.40+crest*0.60);
+	ALBEDO=mix(gold,vec3(0.89,0.65,0.24),streak*0.72);
+	EMISSION=vec3(1.0,0.64,0.18)*(0.025+streak*(0.29+crest*0.65));
+	METALLIC=0.50;
+	ROUGHNESS=0.29;
+	SPECULAR=0.43;
+}"""
+	return mat
+
+func fountain_ring_light(center: Vector3) -> void:
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode unshaded,blend_add,depth_draw_never,cull_back,shadows_disabled;
+varying vec2 ring_pos;
+void vertex(){ring_pos=VERTEX.xz;}
+void fragment(){
+	float angle=atan(ring_pos.y,ring_pos.x);
+	float wave=pow(max(0.0,0.5+0.5*cos(angle+TIME*0.48)),18.0);
+	float echo=pow(max(0.0,0.5+0.5*cos(angle+TIME*0.48+3.14159)),22.0);
+	ALBEDO=vec3(1.0,0.70,0.23);
+	ALPHA=0.74*wave+0.37*echo;
+}"""
+	var torus:=TorusMesh.new()
+	torus.inner_radius=2.688
+	torus.outer_radius=2.712
+	torus.rings=96
+	torus.ring_segments=6
+	# Slightly above the existing segmented floor ornament, with no
+	# opaque overlay or overlapping coplanar gold surfaces.
+	mesh_at("FountainGroundLight",torus,mat,center+Vector3.UP*0.051,false)
+
+func fountain_splashes(center: Vector3) -> void:
+	# Just 60 little droplets; one mesh, with ballistic motion in vertex
+	# shader and soft fade at water contact. No particle simulation.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var gen:=RandomNumberGenerator.new()
+	gen.seed=4462
+	for i in range(10):
+		var a:=TAU*float(i)/10.0
+		var impact:=Vector3(cos(a)*1.49,0.43,sin(a)*1.49)
+		for j in range(6):
+			var data:=Color(float(j)/6.0,gen.randf(),gen.randf(),1.0)
+			var r:=gen.randf_range(0.009,0.017)
+			var equator: Array[Vector3]=[Vector3(r,0,0),Vector3(0,0,r),Vector3(-r,0,0),Vector3(0,0,-r)]
+			for k in range(4):
+				var next:=(k+1)%4
+				triangle(st,impact+Vector3.UP*r*1.4,impact+equator[k],impact+equator[next],Vector3.UP,data)
+				triangle(st,impact-Vector3.UP*r,impact+equator[next],impact+equator[k],Vector3.DOWN,data)
+	var mat:=ShaderMaterial.new()
+	mat.shader=Shader.new()
+	mat.shader.code="""shader_type spatial;
+render_mode unshaded,cull_disabled,blend_mix,depth_draw_never,shadows_disabled;
+varying float fade;
+void vertex(){
+	float t=fract(TIME*(1.35+COLOR.b*0.55)+COLOR.r);
+	float a=COLOR.g*6.2831853;
+	float reach=0.08+0.10*COLOR.b;
+	VERTEX.xz+=vec2(cos(a),sin(a))*reach*t;
+	VERTEX.y+=(0.11+0.14*COLOR.b)*4.0*t*(1.0-t);
+	fade=smoothstep(0.0,0.10,t)*(1.0-smoothstep(0.74,1.0,t));
+}
+void fragment(){
+	ALBEDO=vec3(0.68,0.90,0.95);
+	ALPHA=fade*0.84;
+}"""
+	var drops:=mesh_at("FountainSplashDroplets",st.commit(),mat,center,false)
+	drops.extra_cull_margin=0.3
+
 func setup(collider: Callable) -> void:
 	name="SkyGarden"
 	make_tree_links()
@@ -534,45 +670,32 @@ void fragment(){
 	SPECULAR=0.13;
 	BACKLIGHT=vec3(0.05,0.085,0.025);
 }"""
-	water=ShaderMaterial.new()
-	water.shader=Shader.new()
-	water.shader.code="""shader_type spatial;
-render_mode cull_disabled;
-varying vec2 water_pos;
-void vertex(){water_pos=VERTEX.xz;}
-void fragment(){
-	vec2 p=water_pos;
-	float r=length(p);
-	float a=atan(p.y,p.x);
-	float sector=floor(a/0.6283185+0.5)*0.6283185;
-	vec2 impact=vec2(cos(sector),sin(sector))*1.49;
-	float d=length(p-impact);
-	float rings=sin(d*43.0-TIME*6.6)*exp(-d*3.7);
-	float w=sin(r*35.0-TIME*3.4)*0.32+sin(p.x*15.0+p.y*13.0+TIME*1.4)*0.20+rings*0.47;
-	float shimmer=pow(max(0.0,0.5+0.5*sin(d*43.0-TIME*6.6)),12.0)*exp(-d*3.7);
-	ALBEDO=mix(vec3(0.024,0.10,0.125),vec3(0.12,0.25,0.26),0.48+w*0.34)+shimmer*0.035;
-	ROUGHNESS=0.30;
-	SPECULAR=0.37;
-	NORMAL_MAP=vec3(0.5+0.045*sin(p.x*18.0+TIME)+rings*0.025,0.5+0.045*cos(p.y*19.0+TIME),1.0);
-}"""
+	water=living_water(1.83,true)
+	var cup_water:=living_water(0.39,false)
+	var solar_gold:=flowing_gold()
 	jet=ShaderMaterial.new()
 	jet.shader=Shader.new()
 	jet.shader.code="""shader_type spatial;
-render_mode unshaded,cull_disabled,blend_mix,depth_draw_never;
-varying float stream_y;
-void vertex(){ stream_y=VERTEX.y; }
+render_mode unshaded,cull_disabled,blend_mix,depth_draw_never,shadows_disabled;
+varying vec3 stream_pos;
+void vertex(){
+	stream_pos=VERTEX;
+}
 void fragment(){
-	float flow=0.5+0.5*sin(stream_y*17.0+TIME*8.0);
-	ALBEDO=mix(vec3(0.23,0.48,0.55),vec3(0.81,0.88,0.83),flow);
-	ALPHA=0.53+0.32*flow;
+	float travel=(length(stream_pos.xz)-0.39)/1.10;
+	float flow=0.5+0.5*sin(travel*48.0-TIME*15.0);
+	float streak=pow(max(0.0,0.5+0.5*sin(travel*92.0-TIME*22.0)),10.0);
+	float sheen=pow(1.0-clamp(abs(dot(normalize(NORMAL),normalize(VIEW))),0.0,1.0),1.8);
+	ALBEDO=mix(vec3(0.20,0.54,0.64),vec3(0.90,0.97,0.98),0.22+flow*0.31+streak*0.25+sheen*0.20);
+	ALPHA=0.48+0.23*streak+sheen*0.16;
 }"""
 	var center:=Vector3(-12.8,FLOOR,-60)
 	disk("FountainFoundation",center+Vector3.UP*0.07,2.05,0.14,stone,2.03)
 	disk("FoundationMolding",center+Vector3.UP*0.15,2.02,0.09,stone,1.96)
 	rim("FoundationGold",center+Vector3.UP*0.17,1.99,0.038,bronze)
 	disk("Basin",center+Vector3.UP*0.26,1.88,0.28,stone,1.98)
-	rim("CarvedBasinLip",center+Vector3.UP*0.48,1.91,0.18,stone)
-	rim("BronzeInlay",center+Vector3.UP*0.43,1.99,0.055,bronze)
+	rim("CarvedBasinLip",center+Vector3.UP*0.48,1.91,0.18,solar_gold)
+	rim("BronzeInlay",center+Vector3.UP*0.43,1.99,0.055,solar_gold)
 	rim("BasinLowerInlay",center+Vector3.UP*0.22,1.90,0.026,bronze)
 	var basin_glyphs: Array[Transform3D]=[]
 	var glyph_mesh:=BoxMesh.new()
@@ -588,20 +711,22 @@ void fragment(){
 	rim("PedestalFoot",center+Vector3.UP*0.47,0.46,0.05,bronze)
 	rim("PedestalCrown",center+Vector3.UP*0.89,0.32,0.055,bronze)
 	disk("FountainCup",center+Vector3.UP*1.04,0.34,0.21,stone,0.58)
-	rim("CupTrim",center+Vector3.UP*1.16,0.55,0.06,bronze)
-	disk("WaterSource",center+Vector3.UP*1.17,0.39,0.055,water)
+	rim("CupTrim",center+Vector3.UP*1.16,0.55,0.06,solar_gold)
+	disk("WaterSource",center+Vector3.UP*1.17,0.39,0.055,cup_water).cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var jets:=SurfaceTool.new()
 	jets.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(10):
 		var angle:=TAU*i/10.0
 		var dir:=Vector3(cos(angle),0,sin(angle))
 		var prev:=dir*0.39+Vector3.UP*1.2
-		for j in range(1,15):
-			var t:=float(j)/14.0
+		for j in range(1,33):
+			var t:=float(j)/32.0
 			var pos:=dir*(0.39+1.10*t)+Vector3.UP*(lerpf(1.20,0.43,t)+sin(t*PI)*0.43)
-			tube(jets,prev,pos,0.012,0.010,Color.WHITE,6)
+			tube(jets,prev,pos,0.013,0.011,Color.WHITE,8)
 			prev=pos
 	mesh_at("FlowingJets",jets.commit(),jet,center,false)
+	fountain_splashes(center)
+	fountain_ring_light(center)
 	make_fountain_orb(center)
 	collider.call(center+Vector3.UP*0.65,Vector3(3.75,1.3,3.75),2)
 	for i in range(4):

@@ -220,6 +220,16 @@ func run() -> void:
 	if not verify(tread_count==24 and cap_count==0,"all four staircases have six treads with no coplanar overlay caps"): return
 	var garden=sunny.sky_garden
 	var orb: Node3D=garden.solar_orb
+	var pool: MeshInstance3D=garden.get_node("Water")
+	var upper_water: MeshInstance3D=garden.get_node("WaterSource")
+	if not verify(pool.material_override.get_shader_parameter("jet_impacts") and not upper_water.material_override.get_shader_parameter("jet_impacts"),"basin has localized ten-jet ripples while upper cup has independent ripples"): return
+	if not verify("caustics" in pool.material_override.shader.code and "NORMAL_MAP" in pool.material_override.shader.code,"water has animated caustics and wave normals without a screen capture"): return
+	var lip: MeshInstance3D=garden.get_node("CarvedBasinLip")
+	if not verify(lip.material_override==garden.get_node("BronzeInlay").material_override and "TIME" in lip.material_override.shader.code and "EMISSION" in lip.material_override.shader.code,"existing golden lip carries moving emissive highlights"): return
+	var floor_light: MeshInstance3D=garden.get_node("FountainGroundLight")
+	if not verify(floor_light.mesh is TorusMesh and floor_light.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and is_equal_approx(floor_light.position.y,garden.FLOOR+0.051),"floor ring carries a thin non-colliding light above existing ornament"): return
+	var splashes: MeshInstance3D=garden.get_node("FountainSplashDroplets")
+	if not verify(splashes.mesh.surface_get_array_len(0)==60*24 and "TIME" in splashes.material_override.shader.code and splashes.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"60 ballistic droplets use a single batched mesh with no shadows"): return
 	var cup: Node3D=garden.get_node("WaterSource")
 	if not verify(is_instance_valid(orb) and absf(orb.position.y-cup.position.y-1.03)<0.07,"solar heart levitates about one meter above the upper bowl"): return
 	var prev_angle: Vector3=garden.solar_outer.rotation
