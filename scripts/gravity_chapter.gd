@@ -37,6 +37,8 @@ var sun: DirectionalLight3D
 var stone_mat: ShaderMaterial
 var cyan_mat: StandardMaterial3D
 var ruin_mat: ShaderMaterial
+var floor_mat: ShaderMaterial
+var floor_mesh: ArrayMesh
 var distant_relic_mat: ShaderMaterial
 var upper_preview_mat: ShaderMaterial
 var upper_distant_batches: Array[MultiMeshInstance3D]=[]
@@ -137,6 +139,71 @@ void fragment() {
 	EMISSION=col*0.018;
 }"""
 	ruin_mat.set_shader_parameter("mineral_map",mineral_map)
+	# A separate tile material, with a baked fine stone relief and engraved
+	# border marks. Two filtered texture reads, just like the wall material.
+	var detail:=FastNoiseLite.new()
+	detail.seed=21783
+	detail.frequency=0.085
+	detail.fractal_octaves=3
+	var bump:=detail.get_seamless_image(256,256)
+	bump.bump_map_to_normal_map(0.65)
+	bump.generate_mipmaps()
+	var normal_map:=ImageTexture.create_from_image(bump)
+	floor_mat=ShaderMaterial.new()
+	floor_mat.shader=Shader.new()
+	floor_mat.shader.code="""shader_type spatial;
+render_mode cull_back, diffuse_burley;
+uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
+uniform sampler2D stone_normal: hint_normal, filter_linear_mipmap, repeat_enable;
+varying vec3 local_normal;
+varying vec3 local_pos;
+varying vec3 metric;
+varying vec4 tint;
+varying float pattern;
+void vertex() {
+	local_pos=VERTEX;
+	local_normal=NORMAL;
+	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
+	tint=COLOR;
+	pattern=INSTANCE_CUSTOM.r;
+}
+void fragment() {
+	vec2 p=metric.xz;
+	float mineral=texture(mineral_map,p*0.29+tint.rg*2.3).r;
+	float grain=0.78+0.38*mineral;
+	vec3 col=tint.rgb*grain;
+	float carved=0.0;
+	if(local_normal.y>0.85) {
+		// Soft, baked mineral grain; not a glossy or mirror-like surface.
+		NORMAL_MAP=texture(stone_normal,p*0.94+tint.rg*3.0).rgb;
+		NORMAL_MAP_DEPTH=0.22;
+		vec2 q=abs(local_pos.xz);
+		float border=max(q.x,q.y);
+		float aa=max(fwidth(border),0.001);
+		float inset=1.0-smoothstep(0.006,0.009+aa,abs(border-0.443));
+		inset*=smoothstep(0.12,0.8,mineral+0.25);
+		col*=1.0-inset*0.30;
+		if(pattern>0.5) {
+			// Recessed diamond frieze in the side slabs, not emissive strips.
+			float d=abs(abs(local_pos.x)*1.15+abs(local_pos.z)*0.83-0.22);
+			float inner=abs(abs(local_pos.x)*1.15+abs(local_pos.z)*0.83-0.135);
+			float a=max(fwidth(d),0.002);
+			carved=max(1.0-smoothstep(0.008,0.013+a,d),0.72*(1.0-smoothstep(0.006,0.012+a,inner)));
+		} else if(pattern>0.4) {
+			float d=abs(abs(local_pos.x)+abs(local_pos.z)*0.64-0.155);
+			carved=0.68*(1.0-smoothstep(0.008,0.014+fwidth(d),d));
+		}
+		col=mix(col,vec3(0.20,0.135,0.075)*(0.65+mineral*0.38),carved*0.72);
+	}
+	ALBEDO=col;
+	ROUGHNESS=mix(0.80,0.93,mineral);
+	METALLIC=carved*0.14;
+	AO=1.0-carved*0.20;
+	EMISSION=col*0.014;
+}"""
+	floor_mat.set_shader_parameter("mineral_map",mineral_map)
+	floor_mat.set_shader_parameter("stone_normal",normal_map)
+	floor_mesh=bevelled_flagstone_mesh()
 	# Lightweight inactive city: one filtered sample, stable masonry seams,
 	# no dynamic lighting or shadow work when viewed from the other world.
 	upper_preview_mat=ShaderMaterial.new()
@@ -160,7 +227,7 @@ void fragment() {
 	vec3 n=abs(local_normal);
 	vec2 p=n.y>0.65?metric.xz:vec2(n.x>n.z?metric.z:metric.x,metric.y);
 	float grain=texture(mineral_map,p*0.21).r;
-	float shade=0.44+0.18*abs(world_normal.y)+0.18*max(0.0,dot(world_normal,vec3(-0.45,0.7,0.55)));
+	float shade=0.19+0.10*abs(world_normal.y)+0.11*max(0.0,dot(world_normal,vec3(-0.45,0.7,0.55)));
 	float seam=1.0;
 	if(finish<0.25) {
 		vec2 q=p/vec2(2.15,1.38);
@@ -169,7 +236,7 @@ void fragment() {
 		vec2 aa=max(fwidth(q),vec2(0.002));
 		seam=mix(0.8,1.0,min(smoothstep(0.006,0.035+aa.x,e.x),smoothstep(0.006,0.035+aa.y,e.y)));
 	}
-	ALBEDO=tint.rgb*shade*(0.88+grain*0.20)*seam;
+	ALBEDO=tint.rgb*vec3(0.69,0.79,0.92)*shade*(0.88+grain*0.20)*seam;
 }"""
 	upper_preview_mat.set_shader_parameter("mineral_map",mineral_map)
 	shared_rock=broken_rock_mesh()
@@ -294,6 +361,8 @@ func flush_batches() -> void:
 			mm.mesh=ball
 		elif kind==5:
 			mm.mesh=shared_rock
+		elif kind==7:
+			mm.mesh=floor_mesh
 		else:
 			var unit:=BoxMesh.new()
 			unit.size=Vector3.ONE
@@ -307,6 +376,7 @@ func flush_batches() -> void:
 		var mesh:=MultiMeshInstance3D.new()
 		mesh.multimesh=mm
 		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind==3 or kind==5 or kind==6 else stone_mat)))
+		if kind==7: mesh.material_override=floor_mat
 		if kind==1 or kind==4 or kind==6 or floating.has(data[0]):
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if (data[0]==puzzle or puzzle.is_ancestor_of(data[0]) or data[0]==engine_root or engine_root.is_ancestor_of(data[0])):
@@ -316,6 +386,34 @@ func flush_batches() -> void:
 			upper_distant_batches.append(mesh)
 		data[0].add_child(mesh)
 	batches.clear()
+
+func tile_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3) -> void:
+	var verts: Array[Vector3]=[a,b,c,a,c,d]
+	var uvs: Array[Vector2]=[Vector2(0,0),Vector2(1,0),Vector2(1,1),Vector2(0,0),Vector2(1,1),Vector2(0,1)]
+	for k in range(6):
+		st.set_uv(uvs[k])
+		st.add_vertex(verts[k])
+
+func bevelled_flagstone_mesh() -> ArrayMesh:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var top: Array[Vector3]=[]
+	var shoulder: Array[Vector3]=[]
+	var bottom: Array[Vector3]=[]
+	for p in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+		top.append(Vector3(p.x*0.476,0.5,p.y*0.476))
+		shoulder.append(Vector3(p.x*0.5,0.17,p.y*0.5))
+		bottom.append(Vector3(p.x*0.5,-0.5,p.y*0.5))
+	tile_quad(st,top[0],top[1],top[2],top[3])
+	for i in range(4):
+		var j:=(i+1)%4
+		tile_quad(st,top[j],top[i],shoulder[i],shoulder[j])
+		tile_quad(st,shoulder[j],shoulder[i],bottom[i],bottom[j])
+	tile_quad(st,bottom[3],bottom[2],bottom[1],bottom[0])
+	st.generate_normals()
+	st.generate_tangents()
+	return st.commit()
 
 func broken_rock_mesh() -> ArrayMesh:
 	var st:=SurfaceTool.new()
@@ -398,15 +496,16 @@ func carved_rubble(p: Vector3,size: Vector3,side: float,variant: int,tilt: float
 func dark_rune(parent: Node3D,center: Vector3,r: float,flat: bool) -> void:
 	# Stone tablets and interrupted bronze inlays, not a luminous tube.
 	var count:=24 if flat else 32
+	if flat: center.y-=0.016
 	for i in range(count):
 		var a:=TAU*(float(i)+0.5)/float(count)
 		var pos:=Vector3(cos(a)*r,0,sin(a)*r) if flat else Vector3(cos(a)*r,sin(a)*r,0)
 		var rot:=Basis(Vector3.UP,-a-PI*0.5) if flat else Basis(Vector3.BACK,a-PI*0.5)
-		var size:=Vector3(TAU*r/float(count)*0.82,0.025,0.09) if flat else Vector3(TAU*r/float(count)*0.85,0.19,0.16)
+		var size:=Vector3(TAU*r/float(count)*0.90,0.014,0.065) if flat else Vector3(TAU*r/float(count)*0.85,0.19,0.16)
 		gold(parent,center+pos,size,rot)
 		if i%4==0:
-			var offset:=Vector3(0,0.012,0) if flat else Vector3(0,0,0.10)
-			var mark:=Vector3(0.12,0.030,0.12) if flat else Vector3(0.13,0.13,0.12)
+			var offset:=Vector3(0,0.004,0) if flat else Vector3(0,0,0.10)
+			var mark:=Vector3(0.10,0.016,0.10) if flat else Vector3(0.13,0.13,0.12)
 			cyan(parent,center+pos+offset,mark,rot)
 
 func gold(parent: Node3D,p: Vector3,size: Vector3,rot:=Basis.IDENTITY) -> void:
@@ -422,6 +521,9 @@ func ring(parent: Node3D,center: Vector3,r: float,width: float,flat: bool,lit: b
 		var pos:=Vector3(cos(a)*r,0,sin(a)*r) if flat else Vector3(cos(a)*r,sin(a)*r,0)
 		var rot:=Basis(Vector3.UP,-a-PI*0.5) if flat else Basis(Vector3.BACK,a-PI*0.5)
 		var size:=Vector3(arc*r/float(count)*1.06,0.025,width) if flat else Vector3(arc*r/float(count)*1.06,width,0.14)
+		if flat and (parent==lower or lower.is_ancestor_of(parent)):
+			size.y=0.013
+			pos.y-=0.016
 		if lit: cyan(parent,center+pos,size,rot)
 		else: gold(parent,center+pos,size,rot)
 
@@ -447,10 +549,27 @@ func path_segment(parent: Node3D,a: float,b: float,width: float,light: bool,soli
 	# base under the tiles in BOTH worlds: when inverted their coplanar top
 	# surfaces were seen from below as a flickering ceiling.
 	add_piece(parent,Vector3(0,-0.5525,center),Vector3(width,0.975,length),tint if light else DARK_BLACK)
-	for i in range(int(ceil(length/1.7))):
-		var z: float=a-(float(i)+0.5)*length/ceilf(length/1.7)
-		for k in range(3):
-			add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.035,z),Vector3(width/3.0-0.045,0.07,length/ceil(length/1.7)-0.035),tint if light else tint.lerp(DARK_EDGE,float((i*7+k*3)%5)*0.11),0.30)
+	if light:
+		for i in range(int(ceil(length/1.7))):
+			var z: float=a-(float(i)+0.5)*length/ceilf(length/1.7)
+			for k in range(3):
+				add_piece(parent,Vector3((float(k)-1)*width/3.0,-0.035,z),Vector3(width/3.0-0.045,0.07,length/ceil(length/1.7)-0.035),tint,0.30)
+	else:
+		# Central processional lane and narrower, staggered ornamental sides.
+		var row:=length/ceilf(length/1.8)
+		for lane in range(3):
+			var center_lane:=lane==1
+			var w:=width*0.50 if center_lane else width*0.25
+			var x:=0.0 if center_lane else (float(lane)-1.0)*width*0.375
+			var offset:=0.0 if center_lane else row*0.5
+			for i in range(int(ceil(length/row))+1):
+				var front:=minf(a,a+offset-float(i)*row)
+				var back:=maxf(b,a+offset-float(i+1)*row)
+				var span:=front-back
+				if span<0.12: continue
+				var tone:=DARK.lerp(DARK_EDGE,float((i*7+lane*3)%7)*0.044)
+				var pattern:=0.55 if not center_lane else (0.44 if i%4==1 else 0.30)
+				add_piece(parent,Vector3(x,-0.045,(front+back)*0.5),Vector3(w-0.027,0.09,span-0.028),tone,pattern,Basis.IDENTITY,7)
 	for side in [-1.0,1.0]:
 		add_piece(parent,Vector3(side*(width*0.5-0.13),0.11,center),Vector3(0.26,0.22,length),BRONZE if light else DARK_BLACK,0.30)
 		if light:
@@ -605,7 +724,7 @@ func build_lower() -> void:
 		block_angles.append(block.rotation)
 		add_piece(block,Vector3(0,-0.025,0),Vector3(4.8,0.87,length),DARK_EDGE)
 		add_piece(block,Vector3(0,-0.63,0),Vector3(3.9,0.42,length-0.55),DARK_BLACK)
-		add_piece(block,Vector3(0,0.425,0),Vector3(4.7,0.07,length-0.1),DARK,0.34)
+		add_piece(block,Vector3(0,0.415,0),Vector3(4.7,0.09,length-0.1),DARK,0.34,Basis.IDENTITY,7)
 		ring(block,Vector3(0,0.49,0),1.45,0.075,true)
 		dark_rune(block,Vector3(0,0.49,0),1.2,true)
 		for s in [-1.0,1.0]:
