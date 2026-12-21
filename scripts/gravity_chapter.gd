@@ -75,6 +75,12 @@ var engine_light: OmniLight3D
 var engine_core_mat: StandardMaterial3D
 var engine_awake:=false
 var engine_elapsed:=0.0
+var wake_age:=-1.0
+var wake_origin:=0.0
+var wake_direction:=-1.0
+var wake_energy:=0.0
+var core_wave_sent:=false
+var abyss_mist: Node3D
 var elapsed := 0.0
 var stage := 0
 var active := -1
@@ -105,6 +111,9 @@ func _ready() -> void:
 	ruin_mat.shader.code="""shader_type spatial;
 render_mode cull_back, diffuse_burley;
 uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
+uniform float wake_z=0.0;
+uniform float wake_amount=0.0;
+varying float world_z;
 varying vec3 local_normal;
 varying vec3 metric;
 varying vec4 stone_tint;
@@ -112,6 +121,7 @@ varying float finish;
 void vertex() {
 	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
 	local_normal=NORMAL; stone_tint=COLOR; finish=INSTANCE_CUSTOM.r;
+	world_z=(MODEL_MATRIX*vec4(VERTEX,1.0)).z;
 }
 void fragment() {
 	vec3 n=abs(local_normal);
@@ -137,6 +147,10 @@ void fragment() {
 	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:mix(0.84,0.97,grain);
 	METALLIC=finish>0.75?0.16:0.0;
 	EMISSION=col*0.018;
+	if(finish>0.75 && wake_amount>0.001) {
+		float wave=1.0-smoothstep(0.3,2.4,abs(world_z-wake_z));
+		EMISSION+=vec3(0.98,0.47,0.10)*wave*wake_amount;
+	}
 }"""
 	ruin_mat.set_shader_parameter("mineral_map",mineral_map)
 	# A separate tile material, with a baked fine stone relief and engraved
@@ -155,6 +169,9 @@ void fragment() {
 render_mode cull_back, diffuse_burley;
 uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
 uniform sampler2D stone_normal: hint_normal, filter_linear_mipmap, repeat_enable;
+uniform float wake_z=0.0;
+uniform float wake_amount=0.0;
+varying float world_z;
 varying vec3 local_normal;
 varying vec3 local_pos;
 varying vec3 metric;
@@ -166,6 +183,7 @@ void vertex() {
 	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
 	tint=COLOR;
 	pattern=INSTANCE_CUSTOM.r;
+	world_z=(MODEL_MATRIX*vec4(VERTEX,1.0)).z;
 }
 void fragment() {
 	vec2 p=metric.xz;
@@ -200,6 +218,10 @@ void fragment() {
 	METALLIC=carved*0.14;
 	AO=1.0-carved*0.20;
 	EMISSION=col*0.014;
+	if(wake_amount>0.001 && carved>0.0) {
+		float wave=1.0-smoothstep(0.25,2.2,abs(world_z-wake_z));
+		EMISSION+=vec3(0.94,0.45,0.11)*wave*wake_amount*carved*0.8;
+	}
 }"""
 	floor_mat.set_shader_parameter("mineral_map",mineral_map)
 	floor_mat.set_shader_parameter("stone_normal",normal_map)
@@ -281,6 +303,7 @@ void fragment() {
 	build_gravity_puzzle()
 	build_upper()
 	build_clouds()
+	build_abyss_mist(mineral_map)
 	flush_batches()
 	set_light(0.0)
 
@@ -326,6 +349,7 @@ func set_light(t: float) -> void:
 	# uses the lite stone shader until it becomes the active world.
 	sun.directional_shadow_max_distance=lerpf(43.0,125.0,t)
 	var distant:=t<0.5
+	if is_instance_valid(abyss_mist): abyss_mist.visible=t<0.8
 	if distant!=upper_distant_mode:
 		upper_distant_mode=distant
 		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -667,6 +691,26 @@ func temple(parent: Node3D,p: Vector3,w: float,h: float,d: float,light: bool,var
 		# Ruined lintels and displaced roof sections.
 		add_piece(parent,p+Vector3(w*0.25,h+2.7,0),Vector3(w*0.38,0.8,d*0.7),DARK_EDGE,0.0,Basis(Vector3.FORWARD,0.19))
 
+func shattered_side_arch(z: float,side: float,variation: int) -> void:
+	# Remains of a gallery arch in the recessed wall plane. The near edge
+	# stays behind the free-air band occupied by the moving fragments.
+	var radius:=2.55
+	for i in range(13):
+		if (variation%2==0 and i in [5,6,7]) or (variation%2==1 and i in [2,3,10]): continue
+		var a:=PI*(float(i)+0.5)/13.0
+		var pos:=Vector3(side*6.65,3.35+sin(a)*radius,z+cos(a)*radius)
+		var basis:=Basis(Vector3.RIGHT,-PI*0.5-a)
+		add_piece(lower,pos,Vector3(0.70,0.61,0.61),DARK_EDGE,0.0,basis)
+		add_piece(lower,pos-Vector3(side*0.37,0,0),Vector3(0.16,0.46,0.52),DARK_BLACK,0.30,basis)
+		if i%2==0:
+			gold(lower,pos-Vector3(side*0.47,0,0),Vector3(0.045,0.10,0.42),basis)
+	# The carved stone at the base retains its ancient geometric seal.
+	for edge in [-1.0,1.0]:
+		var p:=Vector3(side*6.65,2.95,z+edge*radius)
+		add_piece(lower,p,Vector3(0.95,0.55,0.94),DARK_EDGE,0.30)
+		var face:=p-Vector3(side*0.50,0,0)
+		gold(lower,face,Vector3(0.05,0.25,0.25),Basis(Vector3.RIGHT,PI*0.25))
+
 func build_lower() -> void:
 	path_segment(lower,3.0,-10.0,4.8,false)
 	path_segment(lower,-15.0,-26.0,4.8,false)
@@ -711,6 +755,9 @@ func build_lower() -> void:
 					debris(lower,pos,size*0.66,rotation)
 			if i%2==0 and side==(-1.0 if i%4==0 else 1.0):
 				illuminate(lower,Vector3(side*3.8,3.0,z),Color("#baa07b"),0.75,6.5)
+	# A few asymmetric ruined galleries, instead of identical repeating bays.
+	for i in range(4):
+		shattered_side_arch(-1.25-float(i)*9.5,-1.0 if i%2==0 else 1.0,i)
 	for i in range(2):
 		var z:=GAP_Z[i]
 		var length:=GAP_LENGTH[i]
@@ -889,6 +936,53 @@ func build_gravity_puzzle() -> void:
 	engine_light.light_energy=0.0
 	engine_light.omni_range=8.0
 
+func build_abyss_mist(mineral_map: Texture2D) -> void:
+	abyss_mist=Node3D.new()
+	abyss_mist.name="LowAbyssMist"
+	lower.add_child(abyss_mist)
+	var shader:=Shader.new()
+	shader.code="""shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+uniform sampler2D mist_texture: filter_linear_mipmap, repeat_enable;
+void fragment() {
+	vec2 p=UV*2.0-1.0;
+	float edge=(1.0-smoothstep(0.48,1.0,abs(p.x)))*(1.0-smoothstep(0.15,1.0,abs(p.y)));
+	float cloud=texture(mist_texture,UV*vec2(1.25,0.8)+vec2(TIME*0.009,TIME*0.003)).r;
+	float drift=smoothstep(0.24,0.79,cloud);
+	ALBEDO=mix(vec3(0.12,0.18,0.25),vec3(0.24,0.31,0.40),drift);
+	ALPHA=edge*drift*0.24;
+}"""
+	var mat:=ShaderMaterial.new()
+	mat.shader=shader
+	mat.set_shader_parameter("mist_texture",mineral_map)
+	for i in range(7):
+		var side:=-1.0 if i%2==0 else 1.0
+		var mist:=MeshInstance3D.new()
+		var quad:=QuadMesh.new()
+		quad.size=Vector2(19.0,5.8) if i<6 else Vector2(30.0,6.5)
+		mist.mesh=quad
+		mist.material_override=mat
+		mist.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		abyss_mist.add_child(mist)
+		mist.position=Vector3(side*(7.0+float(i%3)*1.8),-4.6-float(i%2)*1.2,-7.0-float(i)*9.0) if i<6 else Vector3(0,-5.8,-65.0)
+		mist.rotation_degrees=Vector3(-66.0,side*8.0,0.0)
+
+func wake_wave(local_z: float,strength: float=1.0,direction: float=-1.0) -> void:
+	wake_origin=global_position.z+local_z
+	wake_direction=direction
+	wake_energy=strength
+	wake_age=0.0
+
+func update_wake(delta: float) -> void:
+	if wake_age<0.0: return
+	wake_age+=delta
+	var amount:=wake_energy*smoothstep(0.0,0.14,wake_age)*(1.0-smoothstep(2.25,3.4,wake_age))
+	var z:=wake_origin+wake_direction*wake_age*14.0
+	for mat in [ruin_mat,floor_mat]:
+		mat.set_shader_parameter("wake_z",z)
+		mat.set_shader_parameter("wake_amount",amount)
+	if wake_age>=3.4: wake_age=-1.0
+
 func puzzle_available() -> bool:
 	return stage==1 and puzzle_index<3
 
@@ -903,6 +997,7 @@ func seat_block(i: int) -> void:
 	for side in [-1.0,1.0]:
 		lower_colliders.append(collision(Vector3(side*2.4,1,GAP_Z[i]),Vector3(0.25,4,GAP_LENGTH[i]),2))
 	stage+=1
+	wake_wave(GAP_Z[i]+1.0,0.92 if i==0 else 1.25)
 	active=-1
 
 func animate_awakening() -> void:
@@ -921,6 +1016,9 @@ func animate_awakening() -> void:
 		engine_parts[i].rotation=engine_angles[i].lerp(Vector3(0,0,a-PI*0.5),t)
 	var light_up:=smoothstep(5.0,6.5,age)
 	engine_core_mat.emission_energy_multiplier=light_up*1.8
+	if age>=5.35 and not core_wave_sent:
+		core_wave_sent=true
+		wake_wave(ENGINE_CENTER.z,1.3,1.0)
 	engine_light.light_energy=light_up*1.4*(1.0-retreat*0.65)
 	# The small control seal folds into the distant heart during assembly.
 	var join:=smoothstep(0.0,5.5,age)
@@ -1074,6 +1172,7 @@ func player_cinematic_position() -> Vector3:
 
 func advance(delta: float) -> void:
 	elapsed+=delta
+	update_wake(delta)
 	for i in range(floating.size()):
 		floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),0.32*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
 		floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),0.07*sin(elapsed*0.31+i))
@@ -1105,6 +1204,7 @@ func advance(delta: float) -> void:
 			wheel.rotation.z=float(puzzle_steps[puzzle_index])*PI*0.5
 			if puzzle_steps[puzzle_index]==PUZZLE_TARGETS[puzzle_index]:
 				puzzle_markers[puzzle_index].emission_energy_multiplier=1.65
+				wake_wave(GAP_Z[1]+3.0,0.66+float(puzzle_index)*0.20)
 				puzzle_index+=1
 				if puzzle_index==3:
 					active=4
