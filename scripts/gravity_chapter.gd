@@ -87,7 +87,15 @@ var engine_ends: Array[Vector3]=[]
 var engine_angles: Array[Vector3]=[]
 var engine_gimbals: Array[Node3D]=[]
 var engine_light: OmniLight3D
-var engine_core_mat: StandardMaterial3D
+var engine_core_mat: ShaderMaterial
+var engine_halo_mat: ShaderMaterial
+var engine_halo: MeshInstance3D
+var night_amount:=1.0
+var charge_front:=4.0
+var wake_serial:=0
+var dark_lamps: Array[OmniLight3D]=[]
+var lamp_base_energy: Array[float]=[]
+var lamp_base_color: Array[Color]=[]
 var engine_awake:=false
 var engine_elapsed:=0.0
 var wake_age:=-1.0
@@ -139,6 +147,11 @@ render_mode cull_back, diffuse_burley;
 uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
 uniform float wake_z=0.0;
 uniform float wake_amount=0.0;
+uniform float charge_limit=0.0;
+uniform float night_amount=0.0;
+uniform float sanctuary_glow=0.0;
+uniform float sanctuary_z=0.0;
+varying vec3 world_pos;
 varying float world_z;
 varying vec3 local_normal;
 varying vec3 metric;
@@ -147,7 +160,8 @@ varying float finish;
 void vertex() {
 	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
 	local_normal=NORMAL; stone_tint=COLOR; finish=INSTANCE_CUSTOM.r;
-	world_z=(MODEL_MATRIX*vec4(VERTEX,1.0)).z;
+	world_pos=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
+	world_z=world_pos.z;
 }
 void fragment() {
 	vec3 n=abs(local_normal);
@@ -180,9 +194,12 @@ void fragment() {
 	ALBEDO=col; AO=ao; ROUGHNESS=finish>0.75?0.76:(finish>0.40 && finish<0.50 ? 0.97 : mix(0.84,0.97,grain));
 	METALLIC=finish>0.75?0.16:0.0;
 	EMISSION=col*(finish>0.40 && finish<0.50 ? 0.027 : 0.018);
-	if(finish>0.75 && wake_amount>0.001) {
-		float wave=1.0-smoothstep(0.3,2.4,abs(world_z-wake_z));
-		EMISSION+=vec3(0.98,0.47,0.10)*wave*wake_amount;
+	if(finish>0.75) {
+		float lane=(1.0-smoothstep(7.0,9.0,abs(world_pos.x)))*(1.0-smoothstep(12.0,18.0,world_pos.y));
+		float charged=smoothstep(charge_limit-1.4,charge_limit+1.4,world_z);
+		float wave=(1.0-smoothstep(0.3,3.1,abs(world_z-wake_z)))*wake_amount;
+		float seal=(1.0-smoothstep(1.5,5.0,abs(world_z-sanctuary_z)))*sanctuary_glow;
+		EMISSION+=vec3(0.98,0.48,0.12)*lane*night_amount*(0.025+charged*0.22+wave*0.92+seal*0.75);
 	}
 }"""
 	ruin_mat.set_shader_parameter("mineral_map",mineral_map)
@@ -213,6 +230,11 @@ uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
 uniform sampler2D stone_normal: hint_normal, filter_linear_mipmap, repeat_enable;
 uniform float wake_z=0.0;
 uniform float wake_amount=0.0;
+uniform float charge_limit=0.0;
+uniform float night_amount=0.0;
+uniform float sanctuary_glow=0.0;
+uniform float sanctuary_z=0.0;
+varying vec3 world_pos;
 varying float world_z;
 varying vec3 local_normal;
 varying vec3 local_pos;
@@ -225,7 +247,8 @@ void vertex() {
 	metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
 	tint=COLOR;
 	pattern=INSTANCE_CUSTOM.r;
-	world_z=(MODEL_MATRIX*vec4(VERTEX,1.0)).z;
+	world_pos=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
+	world_z=world_pos.z;
 }
 void fragment() {
 	vec2 p=metric.xz;
@@ -260,9 +283,11 @@ void fragment() {
 	METALLIC=carved*0.14;
 	AO=1.0-carved*0.20;
 	EMISSION=col*0.014;
-	if(wake_amount>0.001 && carved>0.0) {
-		float wave=1.0-smoothstep(0.25,2.2,abs(world_z-wake_z));
-		EMISSION+=vec3(0.94,0.45,0.11)*wave*wake_amount*carved*0.8;
+	if(carved>0.0) {
+		float charged=smoothstep(charge_limit-1.4,charge_limit+1.4,world_z);
+		float wave=(1.0-smoothstep(0.25,3.0,abs(world_z-wake_z)))*wake_amount;
+		float seal=(1.0-smoothstep(1.5,5.0,abs(world_z-sanctuary_z)))*sanctuary_glow;
+		EMISSION+=vec3(0.94,0.45,0.11)*night_amount*carved*(charged*0.19+wave*0.8+seal*0.65);
 	}
 }"""
 	floor_mat.set_shader_parameter("mineral_map",mineral_map)
@@ -313,6 +338,7 @@ void fragment() {
 render_mode unshaded, cull_back, shadows_disabled;
 varying vec4 tint;
 varying float inlay;
+uniform float relic_charge=0.0;
 void vertex() {
 	tint=COLOR;
 	inlay=INSTANCE_CUSTOM.r;
@@ -320,7 +346,10 @@ void vertex() {
 void fragment() {
 	float shade=0.48+0.22*abs(NORMAL.z)+0.12*max(NORMAL.y,0.0);
 	ALBEDO=tint.rgb*shade;
-	if(inlay>0.75) ALBEDO=tint.rgb*0.85;
+	if(inlay>0.75) {
+		ALBEDO=tint.rgb*0.85;
+		EMISSION=vec3(0.95,0.42,0.09)*relic_charge*0.32;
+	}
 }"""
 	ember_mat=StandardMaterial3D.new()
 	ember_mat.albedo_color=Color("#ad8959")
@@ -351,6 +380,7 @@ void fragment() {
 	build_abyss_dressing()
 	flush_batches()
 	set_light(0.0)
+	update_wake(0.0)
 
 func build_lighting() -> void:
 	env=Environment.new()
@@ -381,7 +411,7 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_3=0.52
 
 func set_light(t: float) -> void:
-	env.ambient_light_energy=lerpf(0.27,0.72,t)
+	env.ambient_light_energy=lerpf(0.30,0.72,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
 	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
 	env.fog_density=lerpf(0.010,0.003,t)
@@ -389,7 +419,10 @@ func set_light(t: float) -> void:
 	sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),t)
 	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
 	sun.light_color=Color("#a4b4c8").lerp(Color("#ffe0ac"),t)
-	sun.light_energy=lerpf(0.54,1.65,t)
+	sun.light_energy=lerpf(0.51,1.65,t)
+	sun.shadow_opacity=lerpf(0.83,1.0,t)
+	sun.shadow_blur=lerpf(1.20,1.0,t)
+	night_amount=1.0-t
 	# The lower city only needs nearby detailed shadows. The inverted skyline
 	# uses the lite stone shader until it becomes the active world.
 	sun.directional_shadow_max_distance=lerpf(43.0,125.0,t)
@@ -727,6 +760,10 @@ func illuminate(parent: Node3D,p: Vector3,color: Color,energy: float,reach: floa
 	lamp.light_energy=energy
 	lamp.omni_range=reach
 	lamp.omni_attenuation=1.2
+	if parent==lower:
+		dark_lamps.append(lamp)
+		lamp_base_energy.append(energy)
+		lamp_base_color.append(color)
 
 func pillar(parent: Node3D,p: Vector3,h: float,w: float,light: bool) -> void:
 	var tint:=IVORY if light else DARK
@@ -1163,18 +1200,57 @@ func build_gravity_puzzle() -> void:
 	var stone:=SphereMesh.new()
 	stone.radius=1.02
 	stone.height=2.04
-	stone.radial_segments=12
-	stone.rings=6
+	stone.radial_segments=24
+	stone.rings=12
 	core.mesh=stone
 	core.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	engine_core_mat=StandardMaterial3D.new()
-	engine_core_mat.albedo_color=Color("#5f4d39")
-	engine_core_mat.roughness=0.6
-	engine_core_mat.emission_enabled=true
-	engine_core_mat.emission=Color("#efb65d")
-	engine_core_mat.emission_energy_multiplier=0.0
+	engine_core_mat=ShaderMaterial.new()
+	engine_core_mat.shader=Shader.new()
+	engine_core_mat.shader.code="""shader_type spatial;
+render_mode unshaded, cull_back, shadows_disabled;
+uniform float charge=0.0;
+varying vec3 local_dir;
+void vertex(){local_dir=normalize(VERTEX);}
+void fragment(){
+	vec3 d=normalize(local_dir);
+	float streams=0.5+0.5*sin(d.y*9.0+d.x*4.5+sin(d.z*7.0+TIME*0.46)*1.5-TIME*0.55);
+	float current=smoothstep(0.28,0.88,streams);
+	float face=clamp(dot(normalize(NORMAL),normalize(VIEW)),0.0,1.0);
+	vec3 edge=vec3(0.77,0.26,0.045);
+	vec3 heart=vec3(1.0,0.78,0.38);
+	vec3 radiance=mix(edge,heart,0.24+0.63*face)*mix(0.76,1.12,current);
+	ALBEDO=mix(vec3(0.15,0.105,0.065),radiance,charge);
+	EMISSION=radiance*charge*0.38;
+}"""
 	core.material_override=engine_core_mat
 	engine_root.add_child(core)
+	engine_halo=MeshInstance3D.new()
+	engine_halo.name="HeartRadiance"
+	var halo_quad:=QuadMesh.new()
+	halo_quad.size=Vector2(5.8,5.8)
+	engine_halo.mesh=halo_quad
+	engine_halo.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	engine_halo_mat=ShaderMaterial.new()
+	engine_halo_mat.shader=Shader.new()
+	engine_halo_mat.shader.code="""shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled, shadows_disabled;
+uniform float charge=0.0;
+void vertex(){
+	vec4 center=VIEW_MATRIX*MODEL_MATRIX[3];
+	POSITION=PROJECTION_MATRIX*(center+vec4(VERTEX.xy,0.0,0.0));
+}
+void fragment(){
+	float r=length(UV*2.0-1.0);
+	float aura=exp(-r*r*7.4)*(1.0-smoothstep(0.72,1.0,r));
+	vec3 tint=mix(vec3(1.0,0.65,0.20),vec3(0.70,0.24,0.035),r);
+	ALBEDO=tint;
+	ALPHA=aura*charge*0.36;
+}"""
+	engine_halo.material_override=engine_halo_mat
+	engine_halo.extra_cull_margin=3.0
+	engine_root.add_child(engine_halo)
+	engine_halo.hide()
+
 	engine_light=OmniLight3D.new()
 	engine_root.add_child(engine_light)
 	engine_light.light_color=Color("#f2bb70")
@@ -1274,16 +1350,45 @@ func wake_wave(local_z: float,strength: float=1.0,direction: float=-1.0) -> void
 	wake_direction=direction
 	wake_energy=strength
 	wake_age=0.0
+	wake_serial+=1
 
 func update_wake(delta: float) -> void:
-	if wake_age<0.0: return
-	wake_age+=delta
-	var amount:=wake_energy*smoothstep(0.0,0.14,wake_age)*(1.0-smoothstep(2.25,3.4,wake_age))
-	var z:=wake_origin+wake_direction*wake_age*14.0
+	var target:=4.0
+	if stage>=2: target=PLAZA_Z-5.0
+	elif stage==1: target=-15.0-float(puzzle_index)*9.0
+	charge_front=move_toward(charge_front,target,delta*11.0)
+	var amount:=0.0
+	var z:=wake_origin
+	if wake_age>=0.0:
+		wake_age+=delta
+		amount=wake_energy*smoothstep(0.0,0.14,wake_age)*(1.0-smoothstep(2.25,3.4,wake_age))
+		z=wake_origin+wake_direction*wake_age*14.0
+		if wake_age>=3.4: wake_age=-1.0
+	var seal:=0.0
+	if active==2 and not flipped:
+		seal=smoothstep(0.0,1.45,age)*(1.0-smoothstep(3.1,5.6,age))
 	for mat in [ruin_mat,floor_mat,fragment_mat]:
 		mat.set_shader_parameter("wake_z",z)
 		mat.set_shader_parameter("wake_amount",amount)
-	if wake_age>=3.4: wake_age=-1.0
+		mat.set_shader_parameter("charge_limit",global_position.z+charge_front)
+		mat.set_shader_parameter("night_amount",night_amount)
+		mat.set_shader_parameter("sanctuary_glow",seal)
+		mat.set_shader_parameter("sanctuary_z",global_position.z+PLAZA_Z)
+	var relic_charge:=night_amount*(0.13+float(puzzle_index)*0.19)
+	distant_relic_mat.set_shader_parameter("relic_charge",relic_charge)
+	for i in range(dark_lamps.size()):
+		var lamp:=dark_lamps[i]
+		var charge:=smoothstep(charge_front-3.0,charge_front+3.0,lamp.position.z)
+		var pulse:=amount*(1.0-smoothstep(0.5,5.5,abs(lamp.global_position.z-z)))
+		var warm:=clampf(charge+pulse+seal*0.6,0.0,1.0)
+		lamp.light_color=Color("#829bbd").lerp(lamp_base_color[i],warm)
+		lamp.light_energy=lamp_base_energy[i]*(0.78+0.32*warm)*night_amount
+
+func set_core_charge(charge: float) -> void:
+	var level:=charge*night_amount
+	engine_core_mat.set_shader_parameter("charge",level)
+	engine_halo_mat.set_shader_parameter("charge",level*(0.90+0.10*sin(elapsed*1.25)))
+	engine_halo.visible=level>0.01
 
 func puzzle_available() -> bool:
 	return stage==1 and puzzle_index<3
@@ -1317,7 +1422,7 @@ func animate_awakening() -> void:
 		var a:=TAU*(float(i)+0.5)/16.0
 		engine_parts[i].rotation=engine_angles[i].lerp(Vector3(0,0,a-PI*0.5),t)
 	var light_up:=smoothstep(5.0,6.5,age)
-	engine_core_mat.emission_energy_multiplier=light_up*1.8
+	set_core_charge(light_up)
 	if age>=5.35 and not core_wave_sent:
 		core_wave_sent=true
 		wake_wave(ENGINE_CENTER.z,1.3,1.0)
@@ -1544,6 +1649,7 @@ func begin(world_pos: Vector3) -> bool:
 		block_angles[active]=blocks[active].rotation
 	else:
 		flip_start=to_local(world_pos)
+		if not flipped: wake_wave(PLAZA_Z,0.85,1.0)
 		for c in lower_colliders: c.set_deferred("disabled",true)
 		for c in upper_colliders: c.set_deferred("disabled",true)
 	return true
@@ -1587,7 +1693,7 @@ func advance(delta: float) -> void:
 		engine_elapsed+=delta
 		engine_root.position=ENGINE_REST+Vector3(0.12*sin(engine_elapsed*0.22),0.28*sin(engine_elapsed*0.32),0)
 		engine_root.rotation=Vector3(0.08*sin(engine_elapsed*0.30),0.38+0.24*sin(engine_elapsed*0.22),engine_elapsed*0.045)
-		engine_core_mat.emission_energy_multiplier=1.85+0.22*sin(elapsed*1.2)
+		set_core_charge(0.90+0.10*sin(elapsed*1.2))
 		engine_light.light_energy=0.0
 		for i in range(engine_gimbals.size()):
 			engine_gimbals[i].rotation+=Vector3(0.16,-0.128,0.072)*delta
@@ -1630,10 +1736,14 @@ func advance(delta: float) -> void:
 		var light_mix:=smoothstep(2.0,5.9,age)
 		world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
 		set_light(1.0-light_mix if flipped else light_mix)
+		update_wake(0.0)
+		if engine_awake: set_core_charge(0.90+0.10*sin(elapsed*1.2))
 		if age>=FLIP_TIME:
 			flipped=not flipped
 			world_pivot.rotation.z=PI if flipped else 0.0
 			set_light(1.0 if flipped else 0.0)
+			update_wake(0.0)
+			if engine_awake: set_core_charge(0.90+0.10*sin(elapsed*1.2))
 			# Preserve previously solved stones; only the active world's
 			# floor and side rails are live. Do not re-close either gap.
 			for c in lower_colliders:

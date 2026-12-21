@@ -1180,6 +1180,7 @@ func gravity_step(delta: float) -> void:
 	var was_awakening:=gravity.awakening()
 	gravity.advance(delta)
 	scene_audio.set_dark_world(not gravity.flipped)
+	scene_audio.update_gravity_ambience(delta,gravity.night_amount,gravity.wake_serial,gravity.engine_awake)
 	if not was_awakening and gravity.awakening(): scene_audio.play_gate()
 	player.rotation.y=yaw
 	if was_cinematic:

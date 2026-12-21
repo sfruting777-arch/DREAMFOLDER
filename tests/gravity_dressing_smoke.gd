@@ -32,6 +32,8 @@ func run() -> void:
 	var dark_pitch: float=audio.foot.pitch_scale
 	if not verify(dark_sample==audio.STEPS[0],"dark world uses original stone footstep recording"): return
 	audio.reset_audio()
+	audio.update_gravity_ambience(1.5,chapter.night_amount,chapter.wake_serial,false)
+	if not verify(audio.abyss_air.playing and chapter.night_amount==1.0,"dark world activates its own quiet ambient layer"): return
 	var music=game.get_node("BackgroundMusic")
 	music._process(0.01)
 	if not verify(music.chapter_mix==1.0 and music.dark_mix==1.0 and music.volume_db<=-79.9 and (not music.playing or music.stream_paused) and music.dark_player.playing,"Chapter II starts exclusively with its own soundtrack"): return
@@ -94,6 +96,10 @@ func run() -> void:
 	chapter.advance(3.7)
 	await process_frame
 	if not verify(chapter.stage==1 and not chapter.block_colliders[0].disabled and chapter.gap_barriers[0].disabled,"first gap seats and enables its floor"): return
+	chapter.advance(1.5)
+	if not verify(chapter.charge_front< -10.0 and chapter.wake_serial>=1,"first crossing releases gold energy toward the rings"): return
+	audio.update_gravity_ambience(0.1,chapter.night_amount,chapter.wake_serial,false)
+	if not verify(audio.gravity_resonance.playing,"stone resonance accompanies the wake wave"): return
 	var ring_control: Vector3=chapter.to_global(Vector3(0,0.87,-24.0))
 	var expected_turns: Array[float]=[PI*0.5,-PI*0.5,PI]
 	for i in range(3):
@@ -109,6 +115,8 @@ func run() -> void:
 	chapter.advance(9.1)
 	await process_frame
 	if not verify(chapter.stage==2 and chapter.engine_awake and not chapter.block_colliders[1].disabled,"awakening unlocks second crossing"): return
+	chapter.advance(3.0)
+	if not verify(chapter.engine_halo.visible and chapter.engine_core_mat.get_shader_parameter("charge")>0.7 and chapter.charge_front<chapter.PLAZA_Z,"awakened heart radiates and whole route stays charged"): return
 	var seal: Vector3=chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))
 	if not verify(chapter.begin(seal),"sanctuary seal starts the flip"): return
 	chapter.advance(4.0)
@@ -117,6 +125,8 @@ func run() -> void:
 	await process_frame
 	if not verify(chapter.flipped and not art.visible and not chapter.cosmos_dome.visible and chapter.chapter_clouds[0].visible and chapter.lower_colliders[0].disabled and not chapter.upper_colliders[0].disabled,"light world has no new decor and correct floor"): return
 	game.gravity_step(0.0)
+	audio.update_gravity_ambience(2.0,chapter.night_amount,chapter.wake_serial,chapter.engine_awake)
+	if not verify(chapter.night_amount==0.0 and not chapter.engine_halo.visible and not audio.abyss_air.playing,"sunny world fades out the new night effects"): return
 	if not verify(is_equal_approx(audio.foot.volume_db,base_db),"sunny world restores normal footsteps"): return
 	music._process(2.0)
 	if not verify(music.dark_mix==0.0 and music.light_player.playing and music.volume_db<=-79.9,"light soundtrack preserved; chapter I stays silent"): return
@@ -129,6 +139,7 @@ func run() -> void:
 	game.gravity_step(0.0)
 	if not verify(is_equal_approx(audio.foot.volume_db,dark_db),"returning to night restores lower gain"): return
 	game.leave_gravity_chapter()
+	if not verify(not audio.abyss_air.playing and not audio.gravity_resonance.playing,"Chapter I is not affected by the new ambience"): return
 	if not verify(is_equal_approx(audio.foot.volume_db,base_db),"Chapter I original gain restored"): return
 	audio.update_steps(true,0.0)
 	audio.update_steps(true,0.05)
