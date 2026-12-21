@@ -1748,8 +1748,11 @@ func build_light_terraces() -> void:
 			build_terrace_stairs(side,TERRACE_OPENINGS[i],4.0 if i==0 else 3.6)
 		# Small inlaid central medallion reserves the garden/observatory focus.
 		var focal:=Vector3(xmid,y+0.024,-60.0)
-		ring(light_terraces,focal,2.7,0.065,true)
-		ring(light_terraces,focal,2.42,0.035,true)
+		# The fountain garden supplies its own full-width animated runic
+		# bands; keep the opposite terrace's original static circles.
+		if side>0.0:
+			ring(light_terraces,focal,2.7,0.065,true)
+			ring(light_terraces,focal,2.42,0.035,true)
 		for j in range(8):
 			var a:=TAU*float(j)/8.0
 			gold(light_terraces,focal+Vector3(cos(a)*2.56,0,sin(a)*2.56),Vector3(0.16,0.025,0.16),Basis(Vector3.UP,a+PI*0.25))

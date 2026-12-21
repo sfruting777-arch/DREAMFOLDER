@@ -584,36 +584,83 @@ void fragment(){
 	return mat
 
 func fountain_ring_light(center: Vector3) -> void:
+	# Match Chapter I's bright rune flash: a gold-white emissive front
+	# and an amber wake. Unlike the former thin additive overlay, the
+	# entire actual gold band responds, so the pulse is visible in sunlight.
 	var shader:=Shader.new()
 	shader.code="""shader_type spatial;
-render_mode unshaded,blend_add,depth_draw_never,cull_back,shadows_disabled;
+render_mode cull_back;
 uniform float flow_direction=1.0;
 uniform float phase_offset=0.0;
+uniform float pulse_speed=1.65;
+uniform float pulse_energy=3.2;
 varying vec2 ring_pos;
 void vertex(){ring_pos=VERTEX.xz;}
 void fragment(){
 	float angle=atan(ring_pos.y,ring_pos.x);
-	float phase=angle+TIME*0.53*flow_direction+phase_offset;
-	float wave=pow(max(0.0,0.5+0.5*cos(phase)),12.0);
-	float tail=pow(max(0.0,0.5+0.5*cos(phase-flow_direction*0.48)),7.0);
-	ALBEDO=vec3(1.0,0.76,0.30);
-	ALPHA=clamp(0.91*wave+0.25*tail,0.0,0.95);
+	float phase=angle+TIME*pulse_speed*flow_direction+phase_offset;
+	// Two fronts on each circle, always travelling rather than blinking.
+	float d=mod(phase+1.5707963,3.1415927)-1.5707963;
+	float head=1.0-smoothstep(0.08,0.27,abs(d));
+	float wake=smoothstep(-0.06,0.10,d*flow_direction)*(1.0-smoothstep(0.18,0.76,d*flow_direction));
+	float flash=head*1.50+wake*0.40;
+	vec3 resting_gold=vec3(0.38,0.19,0.052);
+	ALBEDO=mix(resting_gold,vec3(1.0,0.79,0.38),clamp(flash*0.8,0.0,1.0));
+	EMISSION=vec3(1.0,0.69,0.24)*(0.025+head*pulse_energy+wake*0.72);
+	ROUGHNESS=0.44;
+	METALLIC=0.34;
+	SPECULAR=0.48;
 }"""
-	# Both concentric golden inlays stay intact. Two slim animated highlights
-	# trace their radii with opposite angular velocities.
+	var aura_shader:=Shader.new()
+	aura_shader.code="""shader_type spatial;
+render_mode unshaded,blend_add,depth_draw_never,cull_disabled,shadows_disabled;
+uniform float flow_direction=1.0;
+uniform float phase_offset=0.0;
+uniform float pulse_speed=1.65;
+uniform float ring_radius=2.70;
+varying vec2 ring_pos;
+void vertex(){ring_pos=VERTEX.xz;}
+void fragment(){
+	float angle=atan(ring_pos.y,ring_pos.x);
+	float phase=angle+TIME*pulse_speed*flow_direction+phase_offset;
+	float d=mod(phase+1.5707963,3.1415927)-1.5707963;
+	float head=1.0-smoothstep(0.09,0.32,abs(d));
+	float wake=smoothstep(-0.05,0.08,d*flow_direction)*(1.0-smoothstep(0.16,0.76,d*flow_direction));
+	float edge=1.0-smoothstep(0.018,0.125,abs(length(ring_pos)-ring_radius));
+	ALBEDO=vec3(1.0,0.55,0.13);
+	ALPHA=edge*(head*0.43+wake*0.16);
+}"""
 	for i in range(2):
+		var direction:=1.0 if i==0 else -1.0
+		var phase:=0.0 if i==0 else PI*0.5
+		var radius:=2.7 if i==0 else 2.42
+		var width:=0.105 if i==0 else 0.078
 		var mat:=ShaderMaterial.new()
 		mat.shader=shader
-		mat.set_shader_parameter("flow_direction",1.0 if i==0 else -1.0)
-		mat.set_shader_parameter("phase_offset",0.0 if i==0 else PI)
-		var radius:=2.7 if i==0 else 2.42
-		var width:=0.040 if i==0 else 0.030
+		mat.set_shader_parameter("flow_direction",direction)
+		mat.set_shader_parameter("phase_offset",phase)
+		mat.set_shader_parameter("pulse_speed",1.65)
+		mat.set_shader_parameter("pulse_energy",3.2)
 		var torus:=TorusMesh.new()
 		torus.inner_radius=radius-width*0.5
 		torus.outer_radius=radius+width*0.5
 		torus.rings=96
-		torus.ring_segments=6
-		mesh_at("FountainGroundLight" if i==0 else "FountainInnerLight",torus,mat,center+Vector3.UP*0.060,false)
+		torus.ring_segments=8
+		var band:=mesh_at("FountainGroundLight" if i==0 else "FountainInnerLight",torus,mat,center+Vector3.UP*0.024,false)
+		band.scale.y=0.28
+		var aura:=ShaderMaterial.new()
+		aura.shader=aura_shader
+		aura.set_shader_parameter("flow_direction",direction)
+		aura.set_shader_parameter("phase_offset",phase)
+		aura.set_shader_parameter("pulse_speed",1.65)
+		aura.set_shader_parameter("ring_radius",radius)
+		var glow:=TorusMesh.new()
+		glow.inner_radius=radius-0.13
+		glow.outer_radius=radius+0.13
+		glow.rings=96
+		glow.ring_segments=6
+		var halo:=mesh_at("FountainOuterRuneHalo" if i==0 else "FountainInnerRuneHalo",glow,aura,center+Vector3.UP*0.009,false)
+		halo.scale.y=0.025
 
 func fountain_solar_motes(center: Vector3) -> void:
 	# Eighteen drifting points in one small billboard mesh. Their orbit
