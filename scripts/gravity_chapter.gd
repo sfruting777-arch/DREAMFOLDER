@@ -41,6 +41,9 @@ var sun: DirectionalLight3D
 var stone_mat: ShaderMaterial
 var cyan_mat: StandardMaterial3D
 var ruin_mat: ShaderMaterial
+var fragment_mat: ShaderMaterial
+var fragment_batches: Array[MultiMeshInstance3D]=[]
+var fragment_mesh: ArrayMesh
 var floor_mat: ShaderMaterial
 var floor_mesh: ArrayMesh
 var distant_relic_mat: ShaderMaterial
@@ -172,6 +175,15 @@ void fragment() {
 	}
 }"""
 	ruin_mat.set_shader_parameter("mineral_map",mineral_map)
+	# Detached masonry is shaded by its own normals, not the moving
+	# camera-dependent shadow atlas (the broad faces showed crawling triangles).
+	fragment_mat=ShaderMaterial.new()
+	fragment_mat.shader=Shader.new()
+	fragment_mat.shader.code=ruin_mat.shader.code.replace("cull_back, diffuse_burley;", "cull_back, diffuse_burley, shadows_disabled;").replace("ao*=1.0-crack*0.53;", "ao*=1.0-crack*0.22*(1.0-smoothstep(0.03,0.12,fwidth(vein)));").replace("ALBEDO=col; AO=ao;", "ALBEDO=col*0.90; AO=ao; SPECULAR=0.18;")
+	fragment_mat.set_shader_parameter("mineral_map",mineral_map)
+	var mesh_builder=preload("res://scripts/ancient_city.gd").new()
+	fragment_mesh=mesh_builder.beveled_box()
+	mesh_builder.free()
 	# A separate tile material, with a baked fine stone relief and engraved
 	# border marks. Two filtered texture reads, just like the wall material.
 	var detail:=FastNoiseLite.new()
@@ -370,6 +382,8 @@ func set_light(t: float) -> void:
 	# The lower city only needs nearby detailed shadows. The inverted skyline
 	# uses the lite stone shader until it becomes the active world.
 	sun.directional_shadow_max_distance=lerpf(43.0,125.0,t)
+	# Give the near path a larger share of the two dark-world shadow splits.
+	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	var distant:=t<0.5
 	if is_instance_valid(cosmos_dome):
 		cosmos_mat.set_shader_parameter("daylight",smoothstep(0.08,0.95,t))
@@ -395,16 +409,18 @@ func set_light(t: float) -> void:
 			mesh.material_override=upper_preview_mat if distant else stone_mat
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
-func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0) -> void:
+func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0,fragment: bool=false) -> void:
 	if parent==lower or lower.is_ancestor_of(parent):
 		if kind==0: kind=6 if finish>0.75 else 3
 		elif kind==1: kind=4
+	fragment=fragment or floating.has(parent)
 	var key:=str(parent.get_instance_id())+":"+str(kind)
+	if fragment: key+=":relief"
 	# Smaller spatial batches keep far-off masonry out of the camera/shadow passes.
 	if parent==lower or parent==upper:
 		key+=":"+str(floori(p.z/22.0))
 	if not batches.has(key):
-		batches[key]=[parent,kind,[]]
+		batches[key]=[parent,kind,[],fragment]
 	batches[key][2].append([Transform3D(rot.scaled_local(size),p),tint,finish])
 
 func flush_batches() -> void:
@@ -414,7 +430,10 @@ func flush_batches() -> void:
 		mm.use_colors=true
 		mm.use_custom_data=true
 		var kind: int=data[1]
-		if kind==2:
+		var detached: bool=data[3]
+		if detached and kind in [0,3,6]:
+			mm.mesh=fragment_mesh
+		elif kind==2:
 			var ball:=SphereMesh.new()
 			ball.radius=0.5
 			ball.height=1.0
@@ -442,6 +461,10 @@ func flush_batches() -> void:
 		if kind==2:
 			garden_batches.append(mesh)
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if detached:
+			mesh.material_override=fragment_mat
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			fragment_batches.append(mesh)
 		if kind==1 or kind==4 or kind==6 or floating.has(data[0]):
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if (data[0]==puzzle or puzzle.is_ancestor_of(data[0]) or data[0]==engine_root or engine_root.is_ancestor_of(data[0])):
@@ -522,7 +545,7 @@ func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
 			var dir:=Vector3(cos(a),0,sin(a))
 			add_piece(parent,dir*0.49*scale_factor,Vector3(0.16,1.82,0.11)*scale_factor,DARK_EDGE,0.30,Basis(Vector3.UP,PI*0.5-a))
 		for i in range(3):
-			add_piece(parent,Vector3(0,0.91+float(i)*0.19,0)*scale_factor,Vector3(1.22+0.16*float(i),0.20,1.22+0.16*float(i))*scale_factor,DARK_EDGE,0.30)
+			add_piece(parent,Vector3(0,0.98+float(i)*0.21,0)*scale_factor,Vector3(1.22+0.16*float(i),0.23,1.22+0.16*float(i))*scale_factor,DARK_EDGE,0.30)
 		debris(parent,Vector3(0,-1.05,0)*scale_factor,Vector3(1.03,0.65,0.95)*scale_factor,Vector3(0.10,0.16,0.14),DARK_BLACK)
 		gold(parent,Vector3(0,1.08,0.76)*scale_factor,Vector3(0.89,0.065,0.05)*scale_factor)
 	else:
@@ -542,6 +565,9 @@ func relic_fragment(parent: Node3D,scale_factor: float,variant: int) -> void:
 			add_piece(parent,pos,Vector3(0.28,0.15,0.13)*scale_factor,DARK_EDGE,0.30,rot)
 			gold(parent,pos+Vector3(0,0,0.08)*scale_factor,Vector3(0.25,0.042,0.045)*scale_factor,rot)
 		gold(parent,Vector3(-0.09,0.1,z/scale_factor+0.17)*scale_factor,Vector3(0.24,0.24,0.08)*scale_factor,Basis(Vector3.BACK,PI*0.25))
+
+func fragment_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0) -> void:
+	add_piece(parent,p,size,tint,finish,rot,kind,true)
 
 func carved_rubble(p: Vector3,size: Vector3,side: float,variant: int,tilt: float) -> void:
 	# A fragment of a wall panel or a stepped cornice rather than a random
@@ -564,29 +590,29 @@ func carved_rubble(p: Vector3,size: Vector3,side: float,variant: int,tilt: float
 	var h:=size.y
 	var d:=size.z
 	if variant%2==0:
-		add_piece(parent,p,size,DARK,0.30,basis)
-		add_piece(parent,p+basis*Vector3(0,0,d*0.51),Vector3(w*0.78,h*0.76,0.12),DARK_BLACK,0.30,basis)
+		fragment_piece(parent,p,size,DARK,0.30,basis)
+		fragment_piece(parent,p+basis*Vector3(0,0,d*0.51),Vector3(w*0.78,h*0.76,0.12),DARK_BLACK,0.30,basis)
 		for edge in [-1.0,1.0]:
-			add_piece(parent,p+basis*Vector3(0,edge*h*0.34,d*0.56),Vector3(w*0.83,0.13,0.14),DARK_EDGE,0.30,basis)
+			fragment_piece(parent,p+basis*Vector3(0,edge*h*0.34,d*0.51+0.075),Vector3(w*0.83,0.13,0.14),DARK_EDGE,0.30,basis)
 		# An interrupted diamond and worn bronze relief, distinct from puzzle runes.
 		var mark_size:=minf(w,h)*0.24
-		var face_z:=d*0.51+0.071
+		var face_z:=d*0.51+0.084
 		for stroke in range(3):
 			var a:=PI*0.25+float(stroke)*PI*0.5
 			var mark:=Vector3(cos(a)*mark_size*0.52,sin(a)*mark_size*0.52,face_z)
-			add_piece(parent,p+basis*mark,Vector3(mark_size*0.78,0.032,0.032),BRONZE.darkened(0.22),0.30,basis*Basis(Vector3.BACK,a+PI*0.5))
+			fragment_piece(parent,p+basis*mark,Vector3(mark_size*0.78,0.032,0.032),BRONZE.darkened(0.22),0.30,basis*Basis(Vector3.BACK,a+PI*0.5))
 		for chip in range(2):
 			var mark:=Vector3(-w*0.27+float(chip)*w*0.12,-h*0.17,face_z)
-			add_piece(parent,p+basis*mark,Vector3(w*0.08,0.028,0.026),DARK_EDGE,0.30,basis*Basis(Vector3.BACK,0.7))
+			fragment_piece(parent,p+basis*mark,Vector3(w*0.08,0.028,0.026),DARK_EDGE,0.30,basis*Basis(Vector3.BACK,0.7))
 		# The break is a coarse, irregular wedge on one edge.
-		add_piece(parent,p+basis*Vector3(w*0.48,-h*0.13,-d*0.04),Vector3(w*0.28,h*0.61,d*0.85),DARK_EDGE,0.33,basis,5)
+		fragment_piece(parent,p+basis*Vector3(w*0.48,-h*0.13,-d*0.04),Vector3(w*0.28,h*0.61,d*0.85),DARK_EDGE,0.33,basis,5)
 	else:
-		add_piece(parent,p,Vector3(w,h*0.72,d),DARK,0.30,basis)
+		fragment_piece(parent,p,Vector3(w,h*0.68,d),DARK,0.30,basis)
 		for j in range(3):
-			var f:=1.0+float(j)*0.12
-			add_piece(parent,p+basis*Vector3(0,h*(0.32+float(j)*0.09),0),Vector3(w*f,h*0.10,d*f),DARK_EDGE,0.30,basis)
+			var f:=1.10+float(j)*0.12
+			fragment_piece(parent,p+basis*Vector3(0,h*(0.37+float(j)*0.095),0),Vector3(w*f,h*0.11,d*f),DARK_EDGE,0.30,basis)
 		for j in range(3):
-			add_piece(parent,p+basis*Vector3(w*(float(j)-1.0)*0.27,0,d*0.50),Vector3(w*0.08,h*0.58,0.08),DARK_EDGE,0.30,basis)
+			fragment_piece(parent,p+basis*Vector3(w*(float(j)-1.0)*0.27,0,d*0.50),Vector3(w*0.08,h*0.58,0.08),DARK_EDGE,0.30,basis)
 
 func dark_rune(parent: Node3D,center: Vector3,r: float,flat: bool) -> void:
 	# Stone tablets and interrupted bronze inlays, not a luminous tube.
@@ -1025,7 +1051,7 @@ void fragment() {
 	float cloud=texture(mist_texture,UV*vec2(1.25,0.8)+vec2(TIME*0.009,TIME*0.003)).r;
 	float drift=smoothstep(0.23,0.80,cloud);
 	ALBEDO=mix(vec3(0.065,0.10,0.18),vec3(0.17,0.26,0.37),drift);
-	ALPHA=edge*drift*0.36*mist_strength;
+	ALPHA=edge*drift*0.42*mist_strength;
 }"""
 	var mat:=ShaderMaterial.new()
 	mat.shader=shader
@@ -1109,7 +1135,7 @@ func update_wake(delta: float) -> void:
 	wake_age+=delta
 	var amount:=wake_energy*smoothstep(0.0,0.14,wake_age)*(1.0-smoothstep(2.25,3.4,wake_age))
 	var z:=wake_origin+wake_direction*wake_age*14.0
-	for mat in [ruin_mat,floor_mat]:
+	for mat in [ruin_mat,floor_mat,fragment_mat]:
 		mat.set_shader_parameter("wake_z",z)
 		mat.set_shader_parameter("wake_amount",amount)
 	if wake_age>=3.4: wake_age=-1.0
@@ -1297,10 +1323,10 @@ void fragment(){
 	float detail=texture(haze_map,d.zy*1.65+d.x*0.28+vec2(-drift*0.5,drift*0.8)).r;
 	float plane=dot(d,vec3(0.43,0.80,0.42));
 	float band=exp(-plane*plane*5.0);
-	float wisps=smoothstep(0.30,0.78,wide*0.74+detail*0.26);
+	float wisps=smoothstep(0.20,0.72,wide*0.74+detail*0.26);
 	float haze=band*wisps;
-	vec3 night=vec3(0.003,0.006,0.016);
-	vec3 nebula=mix(vec3(0.018,0.032,0.063),vec3(0.027,0.046,0.070),detail);
+	vec3 night=vec3(0.025,0.036,0.065);
+	vec3 nebula=mix(vec3(0.070,0.110,0.175),vec3(0.095,0.145,0.205),detail);
 	float twinkle=0.92+0.08*sin(TIME*0.9+dot(d,vec3(91.0,63.0,127.0)));
 	vec3 stars=texture(star_map,uv).rgb*twinkle*(1.0-0.25*haze);
 	ALBEDO=night+nebula*haze+stars;

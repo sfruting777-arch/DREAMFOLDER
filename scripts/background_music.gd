@@ -12,6 +12,7 @@ var dark_player: AudioStreamPlayer
 var light_player: AudioStreamPlayer
 var chapter_mix:=0.0
 var chapter_was_active:=false
+var awaiting_gravity_start:=false
 var dark_mix:=0.0
 var credit_label: Label
 var credit_remaining:=0.0
@@ -24,8 +25,14 @@ func _ready() -> void:
 		return
 	music.loop = true
 	music.loop_offset = MUSIC_START
-	volume_db = linear_to_db(MUSIC_GAIN * 0.01)
-	play(MUSIC_START)
+	# On the developer's direct Chapter II launch, the child is ready
+	# before the parent creates gravity. Never start the Chapter I cue.
+	awaiting_gravity_start=bool(get_parent().get("start_in_gravity"))
+	volume_db=-80.0
+	if awaiting_gravity_start:
+		chapter_mix=1.0
+	else:
+		play(MUSIC_START)
 	dark_player=AudioStreamPlayer.new()
 	dark_player.name="DarkWorldSoundtrack"
 	dark_player.stream=DARK_MUSIC
@@ -84,10 +91,17 @@ func _process(delta: float) -> void:
 	if not is_instance_valid(dark_player) or not is_instance_valid(light_player): return
 	var chapter=get_parent().get("gravity")
 	var in_chapter:=is_instance_valid(chapter)
+	if awaiting_gravity_start:
+		if not in_chapter: return
+		awaiting_gravity_start=false
 	var target:=target_dark_mix()
 	if in_chapter and not chapter_was_active:
-		# Enter chapter II in its actual world, not through an unintended light cue.
+		# Once Chapter II is on screen, Chapter I must already be silent.
+		# Dark and light still crossfade during the actual world inversion.
 		dark_mix=target
+		chapter_mix=1.0
+		volume_db=-80.0
+		if playing: stream_paused=true
 	chapter_was_active=in_chapter
 	chapter_mix=move_toward(chapter_mix,1.0 if in_chapter else 0.0,delta*0.65)
 	if in_chapter:
@@ -98,9 +112,12 @@ func _process(delta: float) -> void:
 	var light_weight:=chapter_weight*cos(dark_mix*PI*0.5)
 	var original_weight:=cos(chapter_mix*PI*0.5)
 	if original_weight<0.0001:
-		stream_paused=true
-	elif stream_paused:
-		stream_paused=false
+		if playing: stream_paused=true
+	else:
+		if not playing:
+			volume_db=-80.0
+			play(MUSIC_START)
+		if stream_paused: stream_paused=false
 	var position_seconds := get_playback_position()
 	var remaining_seconds := stream.get_length() - position_seconds
 	var fade := clampf(minf((position_seconds - MUSIC_START) / INTRO_FADE, remaining_seconds / OUTRO_FADE), 0.0, 1.0)

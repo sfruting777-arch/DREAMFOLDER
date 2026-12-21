@@ -21,6 +21,12 @@ func run() -> void:
 	# Make the existing chapter clock deterministic; explicit calls below
 	# exercise the same fold state machine used by the player's actions.
 	game.set_physics_process(false)
+	var music=game.get_node("BackgroundMusic")
+	music._process(0.01)
+	if not verify(music.chapter_mix==1.0 and music.dark_mix==1.0 and music.volume_db<=-79.9 and (not music.playing or music.stream_paused) and music.dark_player.playing,"Chapter II starts exclusively with its own soundtrack"): return
+	if not verify(chapter.fragment_batches.size()>12 and "shadows_disabled" in chapter.fragment_mat.shader.code,"detached stone uses stable shading"): return
+	for batch in chapter.fragment_batches:
+		if not verify(batch.material_override==chapter.fragment_mat and batch.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"fragment avoids moving shadow maps"): return
 	var art: Node3D=chapter.abyss_dressing
 	var dust_count:=0
 	var skyline_count:=0
@@ -70,10 +76,21 @@ func run() -> void:
 	chapter.advance(4.1)
 	await process_frame
 	if not verify(chapter.flipped and not art.visible and not chapter.cosmos_dome.visible and chapter.chapter_clouds[0].visible and chapter.lower_colliders[0].disabled and not chapter.upper_colliders[0].disabled,"light world has no new decor and correct floor"): return
+	music._process(2.0)
+	if not verify(music.dark_mix==0.0 and music.light_player.playing and music.volume_db<=-79.9,"light soundtrack preserved; chapter I stays silent"): return
 	if not verify(chapter.begin(seal),"seal permits returning to dark world"): return
 	chapter.advance(8.1)
 	await process_frame
 	if not verify(not chapter.flipped and art.visible and chapter.cosmos_dome.visible and not chapter.chapter_clouds[0].visible and not chapter.block_colliders[1].disabled and chapter.upper_colliders[0].disabled,"dark world returns with solved gaps preserved"): return
+	# A cold launch has not played Chapter I at all. Returning to I must
+	# nevertheless start its track, and re-entering II must cut it immediately.
+	game.leave_gravity_chapter()
+	music._process(2.0)
+	if not verify(music.chapter_mix==0.0 and music.playing and not music.stream_paused,"return to Chapter I restores its soundtrack"): return
+	await process_frame
+	game.start_gravity_test()
+	music._process(0.01)
+	if not verify(music.chapter_mix==1.0 and music.volume_db<=-79.9 and (not music.playing or music.stream_paused),"entering Chapter II from Chapter I cuts the previous cue immediately"): return
 	game.queue_free()
 	await process_frame
 	await process_frame
