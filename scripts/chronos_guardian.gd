@@ -1,8 +1,10 @@
 extends Node3D
 # The personal guardian emerges beyond the back edge, flies above the
 # summit and lands once. No physics-driven animation or per-particle nodes.
-const MODEL=preload("res://assets/statues/chronos_guardian_original.glb")
+const MODEL=preload("res://assets/statues/chronos_oracle.glb")
 const STONE_SOUND=preload("res://assets/audio/sfx/gravity_stone_resonance.ogg")
+const SIGIL_MASK=preload("res://assets/statues/chronos_oracle_sigil.png")
+const SIGIL_POINT:=Vector3(0.0,0.279,0.269)
 const HEIGHT:=6.2
 const DUST_COUNT:=36
 # A dedicated visual layer means the sculptural light cannot recolor the garden.
@@ -19,9 +21,13 @@ var sound: AudioStreamPlayer3D
 var sculpture_key: OmniLight3D
 var landed:=false
 var elapsed:=0.0
+var sigil_materials: Array[BaseMaterial3D]=[]
+var sigil_charge:=0.0
+var key_offset:=KEY_OFFSET
 
-func setup(landing: Vector3,back_z: float) -> void:
-	name="ChronosGuardianArrival"
+func setup(landing: Vector3,back_z: float,side: float=1.0) -> void:
+	name="ChronosGuardianLeft" if side<0.0 else "ChronosGuardianRight"
+	key_offset=Vector3(-side*4.5,1.6,5.5)
 	target=landing
 	emerge=Vector3(landing.x,landing.y-10.0,back_z-6.0)
 	model=MODEL.instantiate() as Node3D
@@ -30,6 +36,7 @@ func setup(landing: Vector3,back_z: float) -> void:
 	var model_scale:=HEIGHT/0.999512
 	model.scale=Vector3.ONE*model_scale
 	model.position=emerge+Vector3.UP*(HEIGHT*0.5)
+	model.rotation.y=-side*0.26
 	# Use the untouched source geometry and original PBR textures. Retain
 	# normal-map detail, the narrow forehead symbol and sunlight self-shadow.
 	var meshes:=model.find_children("*","MeshInstance3D",true,false)
@@ -37,11 +44,21 @@ func setup(landing: Vector3,back_z: float) -> void:
 	for part in meshes:
 		var mesh:=part as MeshInstance3D
 		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		mesh.layers=mesh.layers|GUARDIAN_LIGHT_LAYER
+		mesh.layers=mesh.layers|(GUARDIAN_LIGHT_LAYER if side<0.0 else GUARDIAN_LIGHT_LAYER<<1)
 		for surface in range(mesh.mesh.get_surface_count()):
 			var mat:=mesh.get_active_material(surface) as BaseMaterial3D
 			if mat!=null:
+				# Duplicate only the lightweight material; both instances share
+				# the original mesh and every full-resolution texture.
+				mat=mat.duplicate() as BaseMaterial3D
 				mat.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				mat.emission_enabled=true
+				mat.emission_operator=BaseMaterial3D.EMISSION_OP_MULTIPLY
+				mat.emission=Color("#ffcf79")
+				mat.emission_texture=SIGIL_MASK
+				mat.emission_energy_multiplier=0.0
+				mesh.set_surface_override_material(surface,mat)
+				sigil_materials.append(mat)
 	# The first chapter has a much warmer side light. Add a restrained
 	# sculptural key on this model alone, without another shadow pass.
 	sculpture_key=OmniLight3D.new()
@@ -50,17 +67,17 @@ func setup(landing: Vector3,back_z: float) -> void:
 	sculpture_key.light_energy=1.4
 	sculpture_key.omni_range=14.0
 	sculpture_key.omni_attenuation=1.0
-	sculpture_key.light_cull_mask=GUARDIAN_LIGHT_LAYER
+	sculpture_key.light_cull_mask=GUARDIAN_LIGHT_LAYER if side<0.0 else GUARDIAN_LIGHT_LAYER<<1
 	sculpture_key.shadow_enabled=false
 	add_child(sculpture_key)
-	sculpture_key.position=model.position+KEY_OFFSET
+	sculpture_key.position=model.position+key_offset
 	sculpture_key.hide()
 	model.hide()
 	sound=AudioStreamPlayer3D.new()
 	sound.name="GuardianStoneImpact"
 	sound.stream=STONE_SOUND
 	sound.pitch_scale=0.65
-	sound.volume_db=-9.0
+	sound.volume_db=-12.0
 	sound.max_distance=45.0
 	sound.unit_size=12.0
 	add_child(sound)
@@ -108,7 +125,7 @@ func advance(t: float) -> void:
 	var foot:=emerge.lerp(elevated,lift).lerp(target+Vector3.UP*2.25,flight)
 	foot.y=lerpf(foot.y,target.y,fall)
 	model.position=foot+Vector3.UP*(HEIGHT*0.5)
-	sculpture_key.position=model.position+KEY_OFFSET
+	sculpture_key.position=model.position+key_offset
 	if elapsed>=IMPACT_AT and not landed:
 		landed=true
 		sound.play()
@@ -122,3 +139,11 @@ func advance(t: float) -> void:
 		var h:=0.20+dust_age*(0.25+0.22*cos(float(i)*7.1))
 		var size:=0.55+dust_age*(0.7+0.15*sin(float(i)*3.2))
 		dust.multimesh.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3.ONE*size),Vector3(cos(a)*r,h,sin(a)*r)))
+
+func forehead_world() -> Vector3:
+	return model.to_global(SIGIL_POINT)
+
+func set_charge(value: float) -> void:
+	sigil_charge=clampf(value,0.0,1.0)
+	for mat in sigil_materials:
+		mat.emission_energy_multiplier=3.2*sigil_charge

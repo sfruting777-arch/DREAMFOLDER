@@ -1196,17 +1196,36 @@ func update_chronos_camera(aspect: float) -> void:
 	var distance:=maxf(10.8, 4.6/(half_tan*maxf(aspect,0.25))+1.5)
 	var shot_pos:=target+Vector3(0,1.0,distance)
 	var glass_pose:=Transform3D(Basis.IDENTITY,shot_pos).looking_at(target)
-	var guardian_target:=gravity.to_global(gravity.GUARDIAN_LANDING+Vector3(0,3.7,-2.5))
-	var guardian_distance:=maxf(15.2,2.7/(half_tan*maxf(aspect,0.25))+2.0)
-	var guardian_pose:=Transform3D(Basis.IDENTITY,guardian_target+Vector3(0,2.2,guardian_distance)).looking_at(guardian_target)
+	# Wide centerline shot includes both oracles in portrait and landscape.
+	var guardian_target:=gravity.to_global(Vector3(0,gravity.FINALE_HEIGHT+6.7,gravity.FINALE_CENTER_Z-1.0))
+	var wide_fov:=80.0
+	var wide_tan:=tan(deg_to_rad(wide_fov*0.5))*0.90
+	var guardian_distance:=maxf(19.5,9.3/(wide_tan*maxf(aspect,0.25))+2.0)
+	var guardian_pose:=Transform3D(Basis.IDENTITY,guardian_target+Vector3(0,6.0,guardian_distance)).looking_at(guardian_target)
+	var rt:=t-glass.DURATION
 	var transfer:=smoothstep(glass.DURATION-0.15,glass.DURATION+1.3,t)
 	var pose:=glass_pose.interpolate_with(guardian_pose,transfer)
+	var shot_fov:=lerpf(fov,wide_fov,transfer)
+	# Pull back and tilt up for the real floating sun and both outgoing rays,
+	# then return to the oracles/clock as the second pair of rays is fired.
+	var solar_target:=gravity.to_global(Vector3(0,24.7,gravity.FINALE_CENTER_Z+9.0))
+	var solar_dist:=maxf(50.0,guardian_distance+5.0)
+	var solar_pose:=Transform3D(Basis.IDENTITY,solar_target+Vector3(0,1.2,solar_dist)).looking_at(solar_target)
+	var solar_mix:=smoothstep(9.6,10.9,rt)*(1.0-smoothstep(12.45,13.5,rt))
+	pose=pose.interpolate_with(solar_pose,solar_mix)
+	shot_fov=lerpf(shot_fov,72.0,solar_mix)
+	var book_target:=gravity.to_global(gravity.BOOK_LANDING+Vector3.UP*3.15)
+	var book_dist:=maxf(11.5,3.6/(half_tan*maxf(aspect,0.25))+1.5)
+	var book_pose:=Transform3D(Basis.IDENTITY,book_target+Vector3(0,2.5,book_dist)).looking_at(book_target)
+	var book_mix:=smoothstep(14.6,16.25,rt)
+	pose=pose.interpolate_with(book_pose,book_mix)
+	shot_fov=lerpf(shot_fov,fov,book_mix)
 	var intro:=smoothstep(0.0,1.05,t)
 	pose=chronos_intro_pose.interpolate_with(pose,intro)
 	var outro:=smoothstep(gravity.RITUAL_END-1.15,gravity.RITUAL_END,t)
 	pose=pose.interpolate_with(camera.global_transform,outro)
 	chronos_camera.global_transform=pose
-	chronos_camera.fov=lerpf(lerpf(chronos_intro_fov,fov,intro),camera.fov,outro)
+	chronos_camera.fov=lerpf(lerpf(chronos_intro_fov,shot_fov,intro),camera.fov,outro)
 	if not chronos_camera.current: chronos_camera.make_current()
 
 func update_gravity_camera(delta: float) -> void:

@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bhkqlnfpcq0yo"
-path="res://.godot/imported/chronos_guardian_original.glb-f9996da67c9787f0e8b4306712332d4c.scn"
+uid="uid://ce0e85m81djtv"
+path="res://.godot/imported/chronos_oracle.glb-0163b9ee83598f3198344fd89dfe15d0.scn"
 
 [deps]
 
-source_file="res://assets/statues/chronos_guardian_original.glb"
-dest_files=["res://.godot/imported/chronos_guardian_original.glb-f9996da67c9787f0e8b4306712332d4c.scn"]
+source_file="res://assets/statues/chronos_oracle.glb"
+dest_files=["res://.godot/imported/chronos_oracle.glb-0163b9ee83598f3198344fd89dfe15d0.scn"]
 
 [params]
 

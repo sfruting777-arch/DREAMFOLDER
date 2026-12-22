@@ -311,33 +311,55 @@ func run() -> void:
 	if not verify(absf(hourglass.rotor.rotation.z)>1.0 and sunny.is_busy() and sunny.flipped,"assembled clock rotates while the hero remains safely on the light platform"): return
 	sunny.advance(6.0)
 	if not verify(hourglass.finished and sunny.is_busy() and hourglass.rotor.position.y>=hourglass.REST_HEIGHT-0.01 and hourglass.corona.visible_instance_count==0,"clock parks above the ritual circle before guardian arrival"): return
-	var guardian=sunny.chronos_guardian
-	if not verify(not guardian.model.visible and not guardian.landed,"guardian remains hidden until after the clock parks"): return
-	if not verify(not guardian.sculpture_key.visible and guardian.sculpture_key.light_cull_mask==guardian.GUARDIAN_LIGHT_LAYER and not guardian.sculpture_key.shadow_enabled,"warm key is hidden until arrival, affects only the sculpture, and has no added shadow pass"): return
-	var guardian_meshes: Array[Node]=guardian.model.find_children("*","MeshInstance3D",true,false)
-	if guardian.model is MeshInstance3D: guardian_meshes.push_front(guardian.model)
-	if not verify(not guardian_meshes.is_empty(),"original guardian has imported meshes"): return
-	for part in guardian_meshes:
-		var mesh:=part as MeshInstance3D
-		if not verify(mesh.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON and (mesh.layers&guardian.GUARDIAN_LIGHT_LAYER)!=0,"guardian retains sunlight shadows and receives the isolated key"): return
-		for surface in range(mesh.mesh.get_surface_count()):
-			var mat:=mesh.get_active_material(surface) as BaseMaterial3D
-			if not verify(mat!=null and mat.albedo_texture!=null and mat.normal_texture!=null and mat.roughness_texture!=null,"guardian retains original PBR material maps"): return
-			for tex: Texture2D in [mat.albedo_texture,mat.normal_texture,mat.roughness_texture]:
-				if not verify(tex.get_width()==2048 and tex.get_height()==2048,"guardian uses original full-resolution 2048 textures"): return
-	if not verify(sunny.GUARDIAN_LANDING.x==0.0 and sunny.GUARDIAN_LANDING.z<sunny.FINALE_CENTER_Z-5.0 and sunny.GUARDIAN_LANDING.z>sunny.FINALE_BACK_Z+3.0 and hourglass.REST_HEIGHT-2.1>guardian.HEIGHT,"personal statue lands on the marked centerline behind the circle, beneath the raised hourglass"): return
+	var guardians: Array=sunny.chronos_guardians
+	var ritual=sunny.chronos_finale
+	if not verify(guardians.size()==2 and not ritual.book.visible and not ritual.portal_ready,"two guardians and a hidden book wait for the assembled clock"): return
+	if not verify(sunny.GUARDIAN_LEFT.x==-sunny.GUARDIAN_RIGHT.x and sunny.GUARDIAN_LEFT.z==sunny.GUARDIAN_RIGHT.z and sunny.BOOK_LANDING.x==0.0 and sunny.BOOK_LANDING.z<sunny.GUARDIAN_LEFT.z,"two marked side sites leave an unobstructed center aisle to the book"): return
+	for guardian in guardians:
+		if not verify(not guardian.model.visible and not guardian.landed and not guardian.sculpture_key.visible and not guardian.sculpture_key.shadow_enabled,"each guardian begins hidden with isolated lighting"): return
+		var meshes: Array[Node]=guardian.model.find_children("*","MeshInstance3D",true,false)
+		if guardian.model is MeshInstance3D: meshes.push_front(guardian.model)
+		if not verify(not meshes.is_empty(),"new oracle imported original geometry"): return
+		for part in meshes:
+			var mesh:=part as MeshInstance3D
+			for surface in range(mesh.mesh.get_surface_count()):
+				var mat:=mesh.get_active_material(surface) as BaseMaterial3D
+				if not verify(mat!=null and mat.albedo_texture!=null and mat.normal_texture!=null and mat.roughness_texture!=null and mat.emission_texture==guardian.SIGIL_MASK and mat.emission_energy_multiplier==0.0,"source PBR maps are unchanged and only the original sigil can emit"): return
+				for tex: Texture2D in [mat.albedo_texture,mat.normal_texture,mat.roughness_texture]:
+					if not verify(tex.get_width()==2048 and tex.get_height()==2048,"full original 2048 textures"): return
+	if not verify(guardians[0].sigil_materials[0]!=guardians[1].sigil_materials[0] and guardians[0].sigil_materials[0].albedo_texture==guardians[1].sigil_materials[0].albedo_texture,"separate charge state shares source textures"): return
 	sunny.advance(3.0)
 	preview.update_gravity_camera(0.016)
-	if not verify(guardian.model.visible and not guardian.landed and guardian.model.position.z<sunny.FINALE_BACK_Z,"guardian rises from behind the summit edge"): return
+	for guardian in guardians:
+		if not verify(guardian.model.visible and not guardian.landed and guardian.model.position.z<sunny.FINALE_BACK_Z,"each guardian rises behind the edge"): return
+		# Camera bounds use the true two-guardian wide shot in portrait.
+		preview.update_chronos_camera(0.46)
+		var local: Vector3=preview.chronos_camera.global_transform.affine_inverse()*guardian.model.global_position
+		var ht:=tan(deg_to_rad(preview.chronos_camera.fov*0.5))
+		if not verify(local.z<0 and absf(local.x)<-local.z*ht*0.46,"portrait shot contains both guardian centers"): return
 	sunny.advance(4.2)
-	if not verify(not guardian.landed and guardian.model.position.y>sunny.GUARDIAN_LANDING.y+guardian.HEIGHT*0.5,"guardian travels above the landing point before touching down"): return
 	sunny.advance(1.25)
-	if not verify(guardian.landed and guardian.model.position.is_equal_approx(sunny.GUARDIAN_LANDING+Vector3.UP*guardian.HEIGHT*0.5) and guardian.dust.multimesh.visible_instance_count==guardian.DUST_COUNT and guardian.sound.playing,"guardian lands exactly once with local impact sound and bounded dust"): return
+	for guardian in guardians:
+		if not verify(guardian.landed and guardian.model.position.is_equal_approx(guardian.target+Vector3.UP*guardian.HEIGHT*0.5) and guardian.sound.playing,"both statues land at their marked points with dust and sound"): return
 	await physics_frame
-	if not verify(is_instance_valid(sunny.guardian_collider) and not sunny.guardian_collider.disabled,"landed guardian has a walkable safety collision"): return
+	if not verify(sunny.guardian_colliders.size()==2 and not sunny.guardian_colliders[0].disabled and not sunny.guardian_colliders[1].disabled,"both statues have safe collisions"): return
+	sunny.advance(3.9)
+	if not verify(ritual.beams[0].visible and ritual.beams[1].visible and not ritual.beams[2].visible and not ritual.book.visible,"real sun fires the first two beams before the book or clock rays"): return
+	sunny.advance(2.0)
+	if not verify(ritual.beams[2].visible and ritual.beams[3].visible and guardians[0].sigil_charge>0.95 and guardians[1].sigil_charge>0.95 and hourglass.glow.emission_energy_multiplier>1.35,"both signs illuminate and transmit energy to the clock simultaneously"): return
+	# The ends are the actual transformed forehead positions, not arbitrary
+	# scene coordinates. Fully extended beams end at their target.
+	for i in range(2):
+		var ray: Node3D=ritual.beams[i]
+		var beam_end: Vector3=ray.global_position+ray.global_basis.y*ritual.beam_cores[i].scale.y*0.5
+		if not verify(beam_end.distance_to(guardians[i].forehead_world())<0.04,"sun ray terminates exactly on the modeled forehead sign"): return
+	sunny.advance(2.7)
+	if not verify(ritual.book.visible and not ritual.portal.visible and ritual.book.position.y<sunny.BOOK_LANDING.y,"closed book rises through the center from below the platform"): return
+	sunny.advance(4.0)
+	if not verify(ritual.portal.visible and not ritual.portal_ready,"book covers unfold into the luminous portal"): return
 	sunny.advance(3.0)
 	preview.update_gravity_camera(0.016)
-	if not verify(not sunny.is_busy() and guardian.dust.multimesh.visible_instance_count==0 and preview.camera.current and not preview.chronos_camera.current,"dust clears, camera and player control return once the ritual finishes"): return
+	if not verify(ritual.portal_ready and ritual.book.position.is_equal_approx(sunny.BOOK_LANDING) and not sunny.is_busy() and preview.camera.current and not preview.chronos_camera.current,"portal opens on the marked centerline and movement returns"): return
 	if not verify(not sunny.can_awaken_time(ritual_pos) and not sunny.begin(ritual_pos),"completed ritual cannot restart accidentally"): return
 	preview.player.global_position=original_position
 	preview.player.velocity=Vector3.ZERO

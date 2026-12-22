@@ -11,6 +11,7 @@ const SANCTUARY = preload("res://scripts/consciousness_sanctuary.gd")
 const GARDEN = preload("res://scripts/ascended_garden.gd")
 const HOURGLASS = preload("res://scripts/chronos_hourglass.gd")
 const CHRONOS_GUARDIAN = preload("res://scripts/chronos_guardian.gd")
+const CHRONOS_FINALE = preload("res://scripts/chronos_finale.gd")
 const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
 const DARK_EDGE := Color("#57585a")
@@ -63,9 +64,12 @@ const FINALE_HEIGHT:=4.08
 const FINALE_STAIRS:=24
 const FINALE_STAIR_WIDTH:=7.2
 const FINALE_WIDTH:=20.0
-# Centerline behind the far rim of the ritual circle (the marked spot).
-const GUARDIAN_LANDING:=Vector3(0.0,FINALE_HEIGHT,FINALE_CENTER_Z-5.6)
-const RITUAL_END:=HOURGLASS.DURATION+CHRONOS_GUARDIAN.DURATION
+# Mirrored oracle sites near the marked lateral rails. The central path
+# remains clear all the way to the book on the far edge.
+const GUARDIAN_LEFT:=Vector3(-6.9,FINALE_HEIGHT,FINALE_CENTER_Z-1.4)
+const GUARDIAN_RIGHT:=Vector3(6.9,FINALE_HEIGHT,FINALE_CENTER_Z-1.4)
+const BOOK_LANDING:=Vector3(0.0,FINALE_HEIGHT,FINALE_BACK_Z+2.0)
+const RITUAL_END:=HOURGLASS.DURATION+CHRONOS_FINALE.DURATION
 const ALLEY_RING_Z:=-79.0
 const ALLEY_RING_Y:=16.0
 var world_pivot: Node3D
@@ -128,8 +132,9 @@ var floating_rotations: Array[Vector3] = []
 var living_rings: Array[Node3D] = []
 var finale_root: Node3D
 var hourglass: HOURGLASS
-var chronos_guardian: CHRONOS_GUARDIAN
-var guardian_collider: CollisionShape3D
+var chronos_guardians: Array[CHRONOS_GUARDIAN]=[]
+var guardian_colliders: Array[CollisionShape3D]=[]
+var chronos_finale: CHRONOS_FINALE
 var finale_old_columns: Node3D
 var finale_colliders: Array[CollisionShape3D]=[]
 var altar: Node3D
@@ -2052,9 +2057,14 @@ func build_finale_vista() -> void:
 	finale_root.add_child(hourglass)
 	hourglass.position=center
 	hourglass.setup()
-	chronos_guardian=CHRONOS_GUARDIAN.new()
-	finale_root.add_child(chronos_guardian)
-	chronos_guardian.setup(GUARDIAN_LANDING,FINALE_BACK_Z)
+	for side in [-1.0,1.0]:
+		var guardian:=CHRONOS_GUARDIAN.new()
+		finale_root.add_child(guardian)
+		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,FINALE_BACK_Z,side)
+		chronos_guardians.append(guardian)
+	chronos_finale=CHRONOS_FINALE.new()
+	finale_root.add_child(chronos_finale)
+	chronos_finale.setup(BOOK_LANDING)
 	var depth:=FINALE_LANDING_Z-FINALE_BACK_Z
 	for tier in range(4):
 		var inset:=float(tier)*1.1
@@ -2491,10 +2501,24 @@ func advance(delta: float) -> void:
 	age+=delta
 	if active==5:
 		if hourglass.finished:
-			chronos_guardian.advance(age-HOURGLASS.DURATION)
-			if chronos_guardian.landed and not is_instance_valid(guardian_collider):
-				guardian_collider=finale_collision(GUARDIAN_LANDING+Vector3.UP*1.45,Vector3(3.36,2.9,4.22),2)
-				guardian_collider.set_deferred("disabled",false)
+			var ritual_time:=age-HOURGLASS.DURATION
+			var signs: Array[Vector3]=[]
+			var sigil_power:=smoothstep(CHRONOS_FINALE.SOLAR_ARRIVE-0.25,CHRONOS_FINALE.RETURN_START,ritual_time)
+			for guardian in chronos_guardians:
+				guardian.advance(ritual_time)
+				guardian.set_charge(sigil_power)
+				signs.append(guardian.forehead_world())
+			if chronos_guardians[0].landed and guardian_colliders.is_empty():
+				for site in [GUARDIAN_LEFT,GUARDIAN_RIGHT]:
+					var barrier:=finale_collision(site+Vector3.UP*1.45,Vector3(3.9,2.9,4.45),2)
+					guardian_colliders.append(barrier)
+					barrier.set_deferred("disabled",false)
+			var clock_world:=hourglass.rotor.global_position
+			chronos_finale.advance(ritual_time,engine_core.global_position,signs,clock_world)
+			var clock_power:=smoothstep(CHRONOS_FINALE.RETURN_START,CHRONOS_FINALE.RETURN_ARRIVE,ritual_time)
+			hourglass.glow.emission_energy_multiplier=1.35+2.2*clock_power*(1.0-smoothstep(CHRONOS_FINALE.BOOK_OPEN,CHRONOS_FINALE.BOOK_READY,ritual_time))
+			if ritual_time>=CHRONOS_FINALE.SOLAR_START and ritual_time<CHRONOS_FINALE.BOOK_READY:
+				set_core_charge(1.0)
 			if age>=RITUAL_END: active=-1
 		return
 	if active==3:
@@ -2584,7 +2608,12 @@ func checkpoint() -> Vector3:
 
 func hint_text(world_pos: Vector3) -> String:
 	if active==5:
-		if hourglass.finished: return "The guardian arrives..."
+		if hourglass.finished:
+			var t:=age-HOURGLASS.DURATION
+			if t<CHRONOS_FINALE.SOLAR_START: return "The guardians arrive..."
+			if t<CHRONOS_FINALE.RETURN_START: return "The sun awakens the oracles..."
+			if t<CHRONOS_FINALE.BOOK_RISE: return "The hourglass receives the light..."
+			return "The book of dreams unfolds..."
 		return "Time is awakening..." if not hourglass.joined else "Time remembers its course..."
 	if can_awaken_time(world_pos): return "Awaken the hourglass"
 	if active==2: return "Gravity is turning..."
@@ -2599,7 +2628,7 @@ func hint_text(world_pos: Vector3) -> String:
 	if flipped:
 		var p:=to_local(world_pos)
 		if p.z<FINALE_LANDING_Z:
-			if hourglass.finished: return "The guardian awaits..."
+			if hourglass.finished: return "The portal awaits..."
 			return "CHAPTER II  ·  THE SANCTUARY OF TIME"
 		if p.z<-82.0: return "Ascend to the sanctuary"
 		return "CHAPTER II  ·  THE INVERTED REALM"
