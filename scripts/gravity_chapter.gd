@@ -2385,7 +2385,12 @@ func can_awaken_time(world_pos: Vector3) -> bool:
 	if not flipped or active!=-1 or not is_instance_valid(hourglass) or hourglass.finished: return false
 	var p:=to_local(world_pos)
 	var offset:=Vector2(p.x,p.z-FINALE_CENTER_Z)
-	return absf(p.y-FINALE_HEIGHT-0.87)<0.85 and offset.y>=2.7 and offset.length()<=5.3
+	if absf(p.y-FINALE_HEIGHT-0.87)>=0.85 or offset.y<2.7: return false
+	# Keep the original safe casting area, but connect it to the final
+	# stair tread and the entire central approach to the ritual circle.
+	var tread:=(FINALE_START_Z-FINALE_LANDING_Z)/float(FINALE_STAIRS)
+	var on_approach:=p.z<=FINALE_LANDING_Z+tread+0.04 and absf(p.x)<=FINALE_STAIR_WIDTH*0.5-0.30
+	return on_approach or offset.length()<=5.3
 
 func can_act(world_pos: Vector3) -> bool:
 	if active!=-1: return false
