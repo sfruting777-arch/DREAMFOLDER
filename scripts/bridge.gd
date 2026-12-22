@@ -970,7 +970,8 @@ func update_fold_seal(available: bool) -> void:
 	# The gravity control belongs to the circle, not a particular camera
 	# direction. It remains tappable even while facing the opposite city.
 	var gravity_circle:=is_instance_valid(gravity) and gravity.stage>=2
-	fold_label.gravity_mode=gravity_circle
+	var time_control:=is_instance_valid(gravity) and gravity.can_awaken_time(player.global_position)
+	fold_label.gravity_mode=gravity_circle and not time_control
 	var puzzle_control:=is_instance_valid(gravity) and gravity.puzzle_available()
 	if puzzle_control or gravity_circle:
 		fold_label.gravity_to_light=not gravity.flipped
@@ -1116,7 +1117,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	gate_cast=false
 	fold_magic.reset_spell()
 	chapter_spell_bounds=fold_magic.particles.custom_aabb
-	fold_magic.particles.custom_aabb=AABB(Vector3(-12,-3,-475),Vector3(24,39,102))
+	fold_magic.particles.custom_aabb=AABB(Vector3(-12,-3,-505),Vector3(24,39,132))
 	scene_audio.reset_audio()
 	scene_audio.set_dark_world(not gravity.flipped)
 	player.global_position=gravity.checkpoint()

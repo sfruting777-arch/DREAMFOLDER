@@ -79,6 +79,12 @@ func run() -> void:
 	game.move_vector=Vector2(0,-1)
 	await steps(int(ceil(12.0 / game.WALK_SPEED * 60.0)))
 	if not verify(game.finished, "cross opened time gate to finish chapter"): return
+	# The real gate, not the debug launch, transfers the same hero to II.
+	game.move_vector=Vector2.ZERO
+	await steps(120)
+	if not verify(is_instance_valid(game.gravity) and game.gravity.stage==0 and not game.gravity.flipped and not game.gravity.engine_awake,"Chapter I gate transitions to the unsolved dark world of Chapter II"): return
+	if not verify(game.player.is_on_floor() and game.player.global_position.distance_to(game.gravity.checkpoint())<0.15,"same player safely arrives at the dark-world entrance"): return
+
 	game.reset_level()
 	await steps(30)
 	if not verify(not game.finished and not game.opened and not game.bridge_ready and not game.time_gate.opened and game.panel_collider.disabled and not game.gap_rails[0].disabled and not game.gap_rails[1].disabled and absf(game.hinge.position.y+6.3)<0.01 and game.player.is_on_floor(), "reset works"): return

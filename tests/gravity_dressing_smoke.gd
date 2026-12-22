@@ -270,6 +270,31 @@ func run() -> void:
 	if not verify(sunny.sky_garden.visible and sunny.cloud_sea.visible and sunny.distant_day_city.visible,"sunlit garden and distant cloud city are active"): return
 	if not verify(sunny.sky_garden.water_audio.playing and sunny.sky_garden.bird_audio.playing and sunny.sky_garden.water_audio.max_distance<12.0,"garden ambience plays only locally"): return
 	if not verify(sunny.sky_garden.get_node("Water").mesh!=null and sunny.sky_garden.get_node("FlowingJets").mesh!=null,"fountain has water and ten modeled jets"): return
+	# Actual finale spell uses the existing character casting animation and
+	# does not flip gravity or disturb the original puzzle/bridge state.
+	var hourglass=sunny.hourglass
+	var ritual_pos: Vector3=sunny.to_global(Vector3(0,sunny.FINALE_HEIGHT+0.87,sunny.FINALE_CENTER_Z+4.1))
+	if not verify(hourglass.halves.size()==2 and hourglass.grains.size()==2 and hourglass.halves[0].position.distance_to(hourglass.halves[1].position)>4.5 and not hourglass.connector.visible,"two sculpted crystal vessels float separately with moving golden grains"): return
+	var idle_position: Vector3=hourglass.halves[0].position
+	sunny.advance(0.5)
+	if not verify(hourglass.halves[0].position.distance_to(idle_position)>0.01,"unassembled hourglass halves gently levitate"): return
+	if not verify(not sunny.can_awaken_time(sunny.to_global(Vector3(0,sunny.FINALE_HEIGHT+0.87,sunny.FINALE_CENTER_Z))) and not sunny.can_awaken_time(preview.player.global_position),"ritual cannot be triggered underneath the mechanism or from another terrace"): return
+	preview.player.global_position=ritual_pos
+	preview.player.velocity=Vector3.ZERO
+	preview.request_action()
+	if not verify(sunny.active==5 and sunny.is_busy() and hourglass.running and preview.hero_state==preview.CAST_CLIP and preview.fold_magic.active and sunny.flipped,"actual magic action starts hourglass ritual without a gravity flip"): return
+	sunny.advance(2.4)
+	if not verify(hourglass.halves[0].position.distance_to(hourglass.halves[1].position)<4.5 and not hourglass.joined and hourglass.corona.visible_instance_count==64,"vessels approach with a bounded gold particle orbit"): return
+	sunny.advance(2.4)
+	if not verify(hourglass.joined and hourglass.connector.visible and hourglass.halves[0].position.is_equal_approx(Vector3.ZERO) and hourglass.halves[1].position.is_equal_approx(Vector3.ZERO),"both necks meet exactly before rapid rotation"): return
+	sunny.advance(2.0)
+	if not verify(absf(hourglass.rotor.rotation.z)>1.0 and sunny.is_busy() and sunny.flipped,"assembled clock rotates while the hero remains safely on the light platform"): return
+	sunny.advance(6.0)
+	if not verify(hourglass.finished and not sunny.is_busy() and hourglass.rotor.position.y>=hourglass.REST_HEIGHT-0.01 and hourglass.corona.visible_instance_count==0,"hourglass rises above the future portal and unlocks player movement"): return
+	if not verify(not sunny.can_awaken_time(ritual_pos) and not sunny.begin(ritual_pos),"completed ritual cannot restart accidentally"): return
+	preview.player.global_position=original_position
+	preview.player.velocity=Vector3.ZERO
+	preview.fold_magic.reset_spell()
 	var library=sunny.consciousness_sanctuary
 	if not verify(is_instance_valid(library) and library.is_visible_in_tree() and library.arch_count==4 and library.shelf_count==2 and library.shelf_book_count>40 and library.shelf_book_count<66,"right terrace keeps only two open-backed end bookcases"): return
 	if not verify(library.page_roots.size()==2 and library.has_node("StoneChronicle/ChapterOneRelief") and library.has_node("StoneChronicle/ChapterTwoRelief"),"stone chronicle visibly represents both chapters on separate pages"): return
@@ -445,6 +470,7 @@ func run() -> void:
 	await process_frame
 	if not verify(not sunny.light_terraces.visible and sunny.night_rail_caps.visible and sunny.terrace_colliders[0].disabled,"night restores the original overhead skyline and disables terrace collisions"): return
 	if not verify(not library.is_visible_in_tree(),"the entire consciousness sanctuary hides in the dark world"): return
+	if not verify(not hourglass.is_visible_in_tree() and hourglass.finished,"completed clock stays hidden and retains its state in the dark world"): return
 	if not verify(not sunny.finale_root.visible and sunny.finale_old_columns.visible,"finale stage vanishes and original skyline returns in darkness"): return
 	for c in sunny.finale_colliders:
 		if not verify(c.disabled,"finale colliders deactivate on return to darkness"): return

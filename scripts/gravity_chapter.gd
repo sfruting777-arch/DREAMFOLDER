@@ -9,6 +9,7 @@ const SOLAR_SEAL = preload("res://scripts/ascended_seal.gd")
 const ISLAND_GROVES = preload("res://scripts/ascended_groves.gd")
 const SANCTUARY = preload("res://scripts/consciousness_sanctuary.gd")
 const GARDEN = preload("res://scripts/ascended_garden.gd")
+const HOURGLASS = preload("res://scripts/chronos_hourglass.gd")
 const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
 const DARK_EDGE := Color("#57585a")
@@ -122,6 +123,7 @@ var floating_origins: Array[Vector3] = []
 var floating_rotations: Array[Vector3] = []
 var living_rings: Array[Node3D] = []
 var finale_root: Node3D
+var hourglass: HOURGLASS
 var finale_old_columns: Node3D
 var finale_colliders: Array[CollisionShape3D]=[]
 var altar: Node3D
@@ -2040,6 +2042,10 @@ func build_finale_vista() -> void:
 	# Floating foundation and open, square-tiled summit. Leave the middle
 	# clear for the hourglass, guardian and book portal, not a roof.
 	var center:=Vector3(0,FINALE_HEIGHT,FINALE_CENTER_Z)
+	hourglass=HOURGLASS.new()
+	finale_root.add_child(hourglass)
+	hourglass.position=center
+	hourglass.setup()
 	var depth:=FINALE_LANDING_Z-FINALE_BACK_Z
 	for tier in range(4):
 		var inset:=float(tier)*1.1
@@ -2375,8 +2381,15 @@ func build_clouds() -> void:
 		cloud.position=Vector3(cos(angle)*radius,-16.5-float(i%3)*2.4,-62.0+sin(angle)*radius)
 		cloud.extra_cull_margin=35.0
 
+func can_awaken_time(world_pos: Vector3) -> bool:
+	if not flipped or active!=-1 or not is_instance_valid(hourglass) or hourglass.finished: return false
+	var p:=to_local(world_pos)
+	var offset:=Vector2(p.x,p.z-FINALE_CENTER_Z)
+	return absf(p.y-FINALE_HEIGHT-0.87)<0.85 and offset.y>=2.7 and offset.length()<=5.3
+
 func can_act(world_pos: Vector3) -> bool:
 	if active!=-1: return false
+	if can_awaken_time(world_pos): return true
 	var p:=to_local(world_pos)
 	if stage<2:
 		if absf(p.x)>2.1: return false
@@ -2386,12 +2399,18 @@ func can_act(world_pos: Vector3) -> bool:
 	return Vector2(p.x,p.z-PLAZA_Z).length()<=2.8 and absf(p.y-0.87)<0.8
 
 func action_anchor() -> Vector3:
+	if active==5: return to_global(Vector3(0,FINALE_HEIGHT+HOURGLASS.WORK_HEIGHT,FINALE_CENTER_Z))
 	if stage==1: return to_global(Vector3(0,2.2,-27.0))
 	if stage==0: return to_global(Vector3(0,1.7,GAP_Z[0]+GAP_LENGTH[0]*0.5-0.2))
 	return to_global(Vector3(0,2.5,PLAZA_Z-2.6))
 
 func begin(world_pos: Vector3) -> bool:
 	if not can_act(world_pos): return false
+	if can_awaken_time(world_pos):
+		if not hourglass.begin(): return false
+		active=5
+		age=0.0
+		return true
 	active=mini(stage,2)
 	age=0.0
 	if active==1:
@@ -2427,6 +2446,7 @@ func player_cinematic_position() -> Vector3:
 
 func advance(delta: float) -> void:
 	elapsed+=delta
+	if flipped and is_instance_valid(hourglass): hourglass.advance(delta)
 	if is_instance_valid(sky_garden): sky_garden.advance(delta)
 	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(delta)
 	if is_instance_valid(island_groves): island_groves.advance(delta)
@@ -2455,6 +2475,9 @@ func advance(delta: float) -> void:
 			engine_gimbals[i].rotation+=Vector3(0.16,-0.128,0.072)*delta
 	if active<0: return
 	age+=delta
+	if active==5:
+		if hourglass.finished: active=-1
+		return
 	if active==3:
 		var wheel:=puzzle_rings[puzzle_index]
 		var turn:=float(PUZZLE_TURNS[puzzle_index])*PI*0.5
@@ -2541,6 +2564,8 @@ func checkpoint() -> Vector3:
 	return to_global(Vector3(0,0.87,z))
 
 func hint_text(world_pos: Vector3) -> String:
+	if active==5: return "Time is awakening..." if not hourglass.joined else "Time remembers its course..."
+	if can_awaken_time(world_pos): return "Awaken the hourglass"
 	if active==2: return "Gravity is turning..."
 	if active==4: return "The ancient engine awakens..."
 	if active==3: return "The seal is turning..."
@@ -2552,7 +2577,9 @@ func hint_text(world_pos: Vector3) -> String:
 		return "Bind the floating stone" if stage<2 else ("Return to the Fallen world" if flipped else "Ascend to the world of Light")
 	if flipped:
 		var p:=to_local(world_pos)
-		if p.z<FINALE_LANDING_Z: return "CHAPTER II  ·  THE SANCTUARY OF TIME"
+		if p.z<FINALE_LANDING_Z:
+			if hourglass.finished: return "The guardian awaits..."
+			return "CHAPTER II  ·  THE SANCTUARY OF TIME"
 		if p.z<-82.0: return "Ascend to the sanctuary"
 		return "CHAPTER II  ·  THE INVERTED REALM"
 	return "Follow the ancient passage" if stage<2 else "Reach the gravity sanctuary"
