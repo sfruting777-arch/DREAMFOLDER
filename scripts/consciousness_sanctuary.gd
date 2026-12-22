@@ -5,6 +5,10 @@ extends Node3D
 const GARDEN=preload("res://scripts/ascended_garden.gd")
 const FLOOR:=-0.90
 const CENTER:=Vector3(12.8,FLOOR,-60.0)
+const FOLIO_TURN_RATE:=0.24
+const FOLIO_TURN_START:=0.72
+const FOLIO_PHASE_OFFSET:=0.31
+const FOLIO_PAGE_CELLS:=119.0
 var materials: Dictionary={}
 var static_parts: Dictionary={}
 var floating_books: Array[Node3D]=[]
@@ -25,6 +29,7 @@ var rounded_spines: Dictionary={}
 var folio_gold: StandardMaterial3D
 var chronicle_art: Array[MeshInstance3D]=[]
 var turning_leaves: Array[Node3D]=[]
+var reading_materials: Array[ShaderMaterial]=[]
 var rune_materials: Array[ShaderMaterial]=[]
 var halo_nodes: Array[Node3D]=[]
 var glyph_motes: MultiMeshInstance3D
@@ -113,6 +118,8 @@ func page_material() -> ShaderMaterial:
 	m.shader=Shader.new()
 	m.shader.code="""shader_type spatial;
 render_mode cull_disabled;
+uniform float reading_cursor=-10.0;
+uniform float reading_page_offset=0.0;
 float rnd(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 void fragment(){
 	vec2 uv=UV;
@@ -135,6 +142,14 @@ void fragment(){
 	float diamond=1.-smoothstep(.003,.008,abs(abs(emblem.x)+abs(emblem.y)-.050));
 	ALBEDO=mix(parchment,vec3(.35,.21,.095),clamp(script*.92+frame*.65+inner*.42,0.,1.));
 	ALBEDO=mix(ALBEDO,vec3(.62,.31,.08),max(medallion,diamond));
+	// Row-major reading order, left page first. Only actual ink lights up;
+	// the parchment, blank cells and decorative frame stay untouched.
+	float letter_index=reading_page_offset+cell.y*17.0+cell.x;
+	float age=reading_cursor-letter_index;
+	float sweep=smoothstep(-1.8,-.25,age)*(1.0-smoothstep(1.5,7.5,age));
+	float reading_glow=script*sweep;
+	ALBEDO=mix(ALBEDO,vec3(.96,.59,.13),reading_glow);
+	EMISSION=vec3(1.0,.52,.095)*reading_glow*1.55;
 	ROUGHNESS=.9;
 }"""
 	return m
@@ -393,10 +408,26 @@ func ancient_monument(z: float,index: int,collider: Callable) -> void:
 	mote_centers.append(center+Vector3.UP*1.13)
 	collider.call(center+Vector3.UP*0.54,Vector3(1.36,1.08,1.40),2)
 
-func paper_plane(parent: Node3D,p: Vector3,size: Vector2) -> void:
+func paper_plane(parent: Node3D,p: Vector3,size: Vector2,reading_page: int=-1) -> void:
 	var plane:=PlaneMesh.new()
 	plane.size=size
-	mesh(parent,"IlluminatedManuscript",plane,"aged_page",p)
+	var paper:=mesh(parent,"IlluminatedManuscript",plane,"aged_page",p)
+	# Eight page instances share one shader; each book has its own phase.
+	# The turning leaf keeps the unlit parchment material.
+	if reading_page>=0:
+		var m:=materials["aged_page"].duplicate() as ShaderMaterial
+		m.set_shader_parameter("reading_page_offset",float(reading_page)*FOLIO_PAGE_CELLS)
+		paper.material_override=m
+		reading_materials.append(m)
+
+func folio_turn_phase(index: int) -> float:
+	return fposmod(clock*FOLIO_TURN_RATE+float(index)*FOLIO_PHASE_OFFSET,1.0)
+
+func reading_cursor_for_phase(turn: float) -> float:
+	# Start before the first glyph and let the last glow fully fade before
+	# the unchanged page-turn phase begins.
+	if turn>=FOLIO_TURN_START: return -10.0
+	return lerpf(-6.0,2.0*FOLIO_PAGE_CELLS+8.0,turn/FOLIO_TURN_START)
 
 func small_book(parent: Node3D) -> Array:
 	var spine: Dictionary={}
@@ -421,7 +452,7 @@ func small_book(parent: Node3D) -> Array:
 			piece(parts,"folio_gold",pos+Vector3(0,0.0,z),Vector3(0.48,0.025,0.021))
 		piece(parts,"folio_gold",pos+Vector3(side*0.237,0.0,0),Vector3(0.021,0.025,0.61))
 		flush(wing,parts)
-		paper_plane(wing,pos+Vector3(0,0.083,0),Vector2(0.437,0.577))
+		paper_plane(wing,pos+Vector3(0,0.083,0),Vector2(0.437,0.577),0 if side<0.0 else 1)
 		wings.append(wing)
 	# A separate very thin leaf occasionally lifts and turns across the spine.
 	var leaf:=Node3D.new()
@@ -803,8 +834,11 @@ func advance(delta: float) -> void:
 		for j in range(2):
 			var side: float=-1.0 if j==0 else 1.0
 			folio_wings[i][j].rotation.z=side*(0.20+0.16*sin(clock*1.65+float(i)*1.2+float(j)*0.13))
-		var turn:=fposmod(clock*0.24+float(i)*0.31,1.0)
-		var active:=turn>0.72
+		var turn:=folio_turn_phase(i)
+		var cursor:=reading_cursor_for_phase(turn)
+		for page in range(2):
+			reading_materials[i*2+page].set_shader_parameter("reading_cursor",cursor)
+		var active:=turn>FOLIO_TURN_START
 		if active and not turning_leaves[i].visible and day_level>0.80 and i<page_audio.size():
 			var a:=page_audio[i]
 			var d:=visitor_pos.distance_to(a.position)
@@ -813,7 +847,7 @@ func advance(delta: float) -> void:
 				a.volume_db=-21.0+linear_to_db(gain)
 				a.play()
 		turning_leaves[i].visible=active
-		turning_leaves[i].rotation.z=lerpf(0.25,PI-0.25,smoothstep(0.72,1.0,turn))
+		turning_leaves[i].rotation.z=lerpf(0.25,PI-0.25,smoothstep(FOLIO_TURN_START,1.0,turn))
 	for i in range(rune_materials.size()):
 		rune_materials[i].set_shader_parameter("time_phase",clock*1.65+float(i)*0.68)
 	for i in range(halo_nodes.size()):

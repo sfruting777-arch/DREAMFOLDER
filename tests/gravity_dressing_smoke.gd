@@ -290,6 +290,31 @@ func run() -> void:
 	if not verify(library.machinery_audio[0].playing and not library.machinery_audio[1].playing,"only a nearby mechanism emits the local resonance"): return
 	sunny.update_light_seal(library.to_global(Vector3(0,0,-60)),1.0)
 	if not verify(library.chronicle_presence<0.01 and not library.machinery_audio[0].playing,"departing archive fades Chronicle and stops distant audio"): return
+	# Read the actual ink in row-major order without altering the original
+	# 4.1667-second cycle or the last 28 percent reserved for the turn.
+	if not verify(library.reading_materials.size()==8 and library.FOLIO_TURN_RATE==0.24 and library.FOLIO_TURN_START==0.72 and library.FOLIO_PHASE_OFFSET==0.31,"all four books have two independently timed pages and unchanged turn timing"): return
+	var saved_clock: float=library.clock
+	for i in range(4):
+		var left: ShaderMaterial=library.reading_materials[i*2]
+		var right: ShaderMaterial=library.reading_materials[i*2+1]
+		if not verify(left!=right and left.shader==right.shader and float(left.get_shader_parameter("reading_page_offset"))==0.0 and float(right.get_shader_parameter("reading_page_offset"))==119.0,"left page reads first, then right, sharing a single ink shader"): return
+		if not verify("cell.y*17.0+cell.x" in left.shader.code and "script*sweep" in left.shader.code,"gold emission follows individual visible glyphs in row order"): return
+		for phase: float in [0.18,0.50,0.719,0.85]:
+			library.clock=(phase+2.0-float(i)*0.31)/0.24
+			library.advance(0.0)
+			var cursor: float=left.get_shader_parameter("reading_cursor")
+			if not verify(absf(cursor-float(right.get_shader_parameter("reading_cursor")))<0.001 and absf(cursor-library.reading_cursor_for_phase(phase))<0.001,"both physical pages track their own book reading clock"): return
+			if not verify(library.turning_leaves[i].visible==(phase>0.72) and absf(library.turning_leaves[i].rotation.z-lerpf(0.25,PI-0.25,smoothstep(0.72,1.0,phase)))<0.001,"reading preserves original leaf visibility and rotation timing"): return
+			if phase==0.18:
+				if not verify(cursor>0.0 and cursor<119.0,"reading sweep starts on the left page"): return
+			elif phase==0.50:
+				if not verify(cursor>119.0 and cursor<238.0,"reading sweep proceeds onto the right page"): return
+			elif phase==0.719:
+				if not verify(cursor>244.5,"last glyph fades just before page turn"): return
+			else:
+				if not verify(cursor==-10.0,"ink glow is off during page turn"): return
+	library.clock=saved_clock
+	library.advance(0.0)
 	var before_breath: float=library.folio_gold.emission_energy_multiplier
 	library.advance(0.016)
 	if not verify(absf(library.folio_gold.emission_energy_multiplier-before_breath)<0.04,"folio gilding fades smoothly frame to frame without flashing"): return
