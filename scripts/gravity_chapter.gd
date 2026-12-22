@@ -10,6 +10,7 @@ const ISLAND_GROVES = preload("res://scripts/ascended_groves.gd")
 const SANCTUARY = preload("res://scripts/consciousness_sanctuary.gd")
 const GARDEN = preload("res://scripts/ascended_garden.gd")
 const HOURGLASS = preload("res://scripts/chronos_hourglass.gd")
+const CHRONOS_GUARDIAN = preload("res://scripts/chronos_guardian.gd")
 const DUST_SHADER = preload("res://shaders/abyss_dust.gdshader")
 const DARK := Color("#45464a")
 const DARK_EDGE := Color("#57585a")
@@ -62,6 +63,9 @@ const FINALE_HEIGHT:=4.08
 const FINALE_STAIRS:=24
 const FINALE_STAIR_WIDTH:=7.2
 const FINALE_WIDTH:=20.0
+# Centerline behind the far rim of the ritual circle (the marked spot).
+const GUARDIAN_LANDING:=Vector3(0.0,FINALE_HEIGHT,FINALE_CENTER_Z-5.6)
+const RITUAL_END:=HOURGLASS.DURATION+CHRONOS_GUARDIAN.DURATION
 const ALLEY_RING_Z:=-79.0
 const ALLEY_RING_Y:=16.0
 var world_pivot: Node3D
@@ -124,6 +128,8 @@ var floating_rotations: Array[Vector3] = []
 var living_rings: Array[Node3D] = []
 var finale_root: Node3D
 var hourglass: HOURGLASS
+var chronos_guardian: CHRONOS_GUARDIAN
+var guardian_collider: CollisionShape3D
 var finale_old_columns: Node3D
 var finale_colliders: Array[CollisionShape3D]=[]
 var altar: Node3D
@@ -2046,6 +2052,9 @@ func build_finale_vista() -> void:
 	finale_root.add_child(hourglass)
 	hourglass.position=center
 	hourglass.setup()
+	chronos_guardian=CHRONOS_GUARDIAN.new()
+	finale_root.add_child(chronos_guardian)
+	chronos_guardian.setup(GUARDIAN_LANDING,FINALE_BACK_Z)
 	var depth:=FINALE_LANDING_Z-FINALE_BACK_Z
 	for tier in range(4):
 		var inset:=float(tier)*1.1
@@ -2481,7 +2490,12 @@ func advance(delta: float) -> void:
 	if active<0: return
 	age+=delta
 	if active==5:
-		if hourglass.finished: active=-1
+		if hourglass.finished:
+			chronos_guardian.advance(age-HOURGLASS.DURATION)
+			if chronos_guardian.landed and not is_instance_valid(guardian_collider):
+				guardian_collider=finale_collision(GUARDIAN_LANDING+Vector3.UP*1.45,Vector3(3.36,2.9,4.22),2)
+				guardian_collider.set_deferred("disabled",false)
+			if age>=RITUAL_END: active=-1
 		return
 	if active==3:
 		var wheel:=puzzle_rings[puzzle_index]
@@ -2569,7 +2583,9 @@ func checkpoint() -> Vector3:
 	return to_global(Vector3(0,0.87,z))
 
 func hint_text(world_pos: Vector3) -> String:
-	if active==5: return "Time is awakening..." if not hourglass.joined else "Time remembers its course..."
+	if active==5:
+		if hourglass.finished: return "The guardian arrives..."
+		return "Time is awakening..." if not hourglass.joined else "Time remembers its course..."
 	if can_awaken_time(world_pos): return "Awaken the hourglass"
 	if active==2: return "Gravity is turning..."
 	if active==4: return "The ancient engine awakens..."

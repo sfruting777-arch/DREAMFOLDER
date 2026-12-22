@@ -45,6 +45,9 @@ var stone: ShaderMaterial
 var dark_stone: ShaderMaterial
 var player: CharacterBody3D
 var camera: Camera3D
+var chronos_camera: Camera3D
+var chronos_intro_pose:=Transform3D.IDENTITY
+var chronos_intro_fov:=72.0
 var camera_pivot: Node3D
 var hero: Node3D
 var hero_animation: AnimationPlayer
@@ -404,6 +407,10 @@ func build_player() -> void:
 	camera.fov = 72
 	camera.far = 850.0
 	camera.current = true
+	chronos_camera=Camera3D.new()
+	chronos_camera.name="ChronosCinematicCamera"
+	chronos_camera.far=camera.far
+	add_child(chronos_camera)
 	reset_player()
 
 # Edit local copies of imported clips; preserve the source rig and other moves.
@@ -744,6 +751,10 @@ func can_open_gate() -> bool:
 func request_action() -> void:
 	if is_instance_valid(gravity):
 		if gravity.begin(player.global_position):
+			if gravity.active==5:
+				chronos_intro_pose=camera.global_transform
+				chronos_intro_fov=camera.fov
+				clear_touch_state()
 			player.velocity=Vector3.ZERO
 			var target:=gravity.action_anchor()-player.global_position
 			hero_facing=atan2(target.x,target.z)
@@ -971,7 +982,10 @@ func update_fold_seal(available: bool) -> void:
 	# direction. It remains tappable even while facing the opposite city.
 	var gravity_circle:=is_instance_valid(gravity) and gravity.stage>=2
 	var time_control:=is_instance_valid(gravity) and gravity.can_awaken_time(player.global_position)
-	fold_label.gravity_mode=gravity_circle and not time_control
+	# Retain the currently drawn glyph during its fade-out. Replacing it
+	# as soon as can_act becomes false flashes the inversion seal for a frame.
+	if available:
+		fold_label.gravity_mode=gravity_circle and not time_control
 	var puzzle_control:=is_instance_valid(gravity) and gravity.puzzle_available()
 	if puzzle_control or gravity_circle:
 		fold_label.gravity_to_light=not gravity.flipped
@@ -1063,7 +1077,7 @@ func _input(event: InputEvent) -> void:
 			look(event.relative,0.0035)
 
 func look(relative: Vector2, sensitivity: float) -> void:
-	if is_instance_valid(gravity) and gravity.cinematic(): return
+	if is_instance_valid(gravity) and (gravity.cinematic() or gravity.active==5): return
 	yaw -= relative.x*sensitivity
 	pitch=clampf(pitch-relative.y*sensitivity,-1.22,1.15)
 
@@ -1103,7 +1117,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 			original_world=child
 			original_environment=child.environment
 			child.environment=null
-		elif child is Node3D and child!=player and child!=fold_magic and child.visible:
+		elif child is Node3D and child!=player and child!=fold_magic and child!=chronos_camera and child.visible:
 			chapter_hidden.append(child)
 			chapter_process_modes.append(child.process_mode)
 			child.hide()
@@ -1115,6 +1129,9 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	if light_preview and not gravity.prepare_light_preview():
 		push_warning("Light preview could not reach the solved sanctuary.")
 	gate_cast=false
+	fold_label.hide()
+	fold_label.reveal=0.0
+	fold_label.set_available(false)
 	fold_magic.reset_spell()
 	chapter_spell_bounds=fold_magic.particles.custom_aabb
 	fold_magic.particles.custom_aabb=AABB(Vector3(-12,-3,-505),Vector3(24,39,132))
@@ -1141,6 +1158,10 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	gravity_loading=false
 
 func leave_gravity_chapter() -> void:
+	camera.make_current()
+	fold_label.hide()
+	fold_label.reveal=0.0
+	fold_label.set_available(false)
 	for child in gravity.get_children():
 		if child is WorldEnvironment: child.environment=null
 	gravity.hide()
@@ -1161,6 +1182,33 @@ func leave_gravity_chapter() -> void:
 	chapter_one_button.hide()
 	fold_label.gravity_mode=false
 
+# A separate, fixed world-space camera keeps the vessels framed even when
+# the spell is cast from either side of the last stair.
+func update_chronos_camera(aspect: float) -> void:
+	if gravity.active!=5:
+		if chronos_camera.current: camera.make_current()
+		return
+	var t:=gravity.age
+	var glass:=gravity.hourglass
+	var target:=glass.to_global(Vector3(0,glass.rotor.position.y,0))
+	var fov:=62.0
+	var half_tan:=tan(deg_to_rad(fov*0.5))*0.82
+	var distance:=maxf(10.8, 4.6/(half_tan*maxf(aspect,0.25))+1.5)
+	var shot_pos:=target+Vector3(0,1.0,distance)
+	var glass_pose:=Transform3D(Basis.IDENTITY,shot_pos).looking_at(target)
+	var guardian_target:=gravity.to_global(gravity.GUARDIAN_LANDING+Vector3(0,3.7,-2.5))
+	var guardian_distance:=maxf(15.2,2.7/(half_tan*maxf(aspect,0.25))+2.0)
+	var guardian_pose:=Transform3D(Basis.IDENTITY,guardian_target+Vector3(0,2.2,guardian_distance)).looking_at(guardian_target)
+	var transfer:=smoothstep(glass.DURATION-0.15,glass.DURATION+1.3,t)
+	var pose:=glass_pose.interpolate_with(guardian_pose,transfer)
+	var intro:=smoothstep(0.0,1.05,t)
+	pose=chronos_intro_pose.interpolate_with(pose,intro)
+	var outro:=smoothstep(gravity.RITUAL_END-1.15,gravity.RITUAL_END,t)
+	pose=pose.interpolate_with(camera.global_transform,outro)
+	chronos_camera.global_transform=pose
+	chronos_camera.fov=lerpf(lerpf(chronos_intro_fov,fov,intro),camera.fov,outro)
+	if not chronos_camera.current: chronos_camera.make_current()
+
 func update_gravity_camera(delta: float) -> void:
 	var blend:=gravity.cinematic_blend()
 	var view_size:=get_viewport().get_visible_rect().size
@@ -1179,11 +1227,14 @@ func update_gravity_camera(delta: float) -> void:
 		if not hit.is_empty(): desired=maxf(0.25,start.distance_to(hit.position)-0.18)
 	if blend>0.0 or desired<camera.position.z: camera.position.z=desired
 	else: camera.position.z=lerpf(camera.position.z,desired,minf(delta*10.0,1.0))
+	update_chronos_camera(aspect)
 
 func gravity_step(delta: float) -> void:
 	var was_cinematic:=gravity.cinematic()
 	var was_awakening:=gravity.awakening()
+	var was_chronos:=gravity.active==5
 	gravity.advance(delta)
+	if was_chronos and gravity.active!=5: clear_touch_state()
 	scene_audio.set_dark_world(not gravity.flipped)
 	scene_audio.update_gravity_ambience(delta,gravity.night_amount,gravity.wake_serial,gravity.engine_awake)
 	if not was_awakening and gravity.awakening(): scene_audio.play_gate()

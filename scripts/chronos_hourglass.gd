@@ -4,7 +4,7 @@ extends Node3D
 # extra lights are required for the moving mechanism.
 const DURATION:=12.5
 const JOIN_AT:=4.8
-const REST_HEIGHT:=7.5
+const REST_HEIGHT:=11.8
 const WORK_HEIGHT:=4.0
 const COUNT:=36
 var rotor: Node3D

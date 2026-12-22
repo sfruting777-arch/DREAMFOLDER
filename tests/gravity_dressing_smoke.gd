@@ -292,14 +292,40 @@ func run() -> void:
 	if not verify(preview.fold_label.available and not preview.fold_label.gravity_mode,"normal magic button appears on the last stair"): return
 	preview.request_action()
 	if not verify(sunny.active==5 and sunny.is_busy() and hourglass.running and preview.hero_state==preview.CAST_CLIP and preview.fold_magic.active and sunny.flipped,"actual magic action starts hourglass ritual without a gravity flip"): return
+	preview.fold_label.reveal=1.0
+	preview.update_fold_seal(false)
+	if not verify(not preview.fold_label.available and not preview.fold_label.gravity_mode,"casting retains the normal magic glyph throughout its fade"): return
+	var locked_yaw: float=preview.yaw
+	var locked_pitch: float=preview.pitch
+	preview.look(Vector2(200,100),0.02)
+	if not verify(preview.yaw==locked_yaw and preview.pitch==locked_pitch,"ritual rejects camera drag input"): return
 	sunny.advance(2.4)
+	preview.update_gravity_camera(0.016)
+	if not verify(preview.chronos_camera.current and not preview.camera.current,"cinematic camera takes over during vessel assembly"): return
+	for half in hourglass.halves:
+		if not verify(not preview.chronos_camera.is_position_behind(half.global_position) and root.get_visible_rect().has_point(preview.chronos_camera.unproject_position(half.global_position)),"both vessels are on screen during assembly"): return
 	if not verify(hourglass.halves[0].position.distance_to(hourglass.halves[1].position)<4.5 and not hourglass.joined and hourglass.corona.visible_instance_count==64,"vessels approach with a bounded gold particle orbit"): return
 	sunny.advance(2.4)
 	if not verify(hourglass.joined and hourglass.connector.visible and hourglass.halves[0].position.is_equal_approx(Vector3.ZERO) and hourglass.halves[1].position.is_equal_approx(Vector3.ZERO),"both necks meet exactly before rapid rotation"): return
 	sunny.advance(2.0)
 	if not verify(absf(hourglass.rotor.rotation.z)>1.0 and sunny.is_busy() and sunny.flipped,"assembled clock rotates while the hero remains safely on the light platform"): return
 	sunny.advance(6.0)
-	if not verify(hourglass.finished and not sunny.is_busy() and hourglass.rotor.position.y>=hourglass.REST_HEIGHT-0.01 and hourglass.corona.visible_instance_count==0,"hourglass rises above the future portal and unlocks player movement"): return
+	if not verify(hourglass.finished and sunny.is_busy() and hourglass.rotor.position.y>=hourglass.REST_HEIGHT-0.01 and hourglass.corona.visible_instance_count==0,"clock parks above the ritual circle before guardian arrival"): return
+	var guardian=sunny.chronos_guardian
+	if not verify(not guardian.model.visible and not guardian.landed,"guardian remains hidden until after the clock parks"): return
+	if not verify(sunny.GUARDIAN_LANDING.x==0.0 and sunny.GUARDIAN_LANDING.z<sunny.FINALE_CENTER_Z-5.0 and sunny.GUARDIAN_LANDING.z>sunny.FINALE_BACK_Z+3.0 and hourglass.REST_HEIGHT-2.1>guardian.HEIGHT,"personal statue lands on the marked centerline behind the circle, beneath the raised hourglass"): return
+	sunny.advance(3.0)
+	preview.update_gravity_camera(0.016)
+	if not verify(guardian.model.visible and not guardian.landed and guardian.model.position.z<sunny.FINALE_BACK_Z,"guardian rises from behind the summit edge"): return
+	sunny.advance(4.2)
+	if not verify(not guardian.landed and guardian.model.position.y>sunny.GUARDIAN_LANDING.y+guardian.HEIGHT*0.5,"guardian travels above the landing point before touching down"): return
+	sunny.advance(1.25)
+	if not verify(guardian.landed and guardian.model.position.is_equal_approx(sunny.GUARDIAN_LANDING+Vector3.UP*guardian.HEIGHT*0.5) and guardian.dust.multimesh.visible_instance_count==guardian.DUST_COUNT and guardian.sound.playing,"guardian lands exactly once with local impact sound and bounded dust"): return
+	await physics_frame
+	if not verify(is_instance_valid(sunny.guardian_collider) and not sunny.guardian_collider.disabled,"landed guardian has a walkable safety collision"): return
+	sunny.advance(3.0)
+	preview.update_gravity_camera(0.016)
+	if not verify(not sunny.is_busy() and guardian.dust.multimesh.visible_instance_count==0 and preview.camera.current and not preview.chronos_camera.current,"dust clears, camera and player control return once the ritual finishes"): return
 	if not verify(not sunny.can_awaken_time(ritual_pos) and not sunny.begin(ritual_pos),"completed ritual cannot restart accidentally"): return
 	preview.player.global_position=original_position
 	preview.player.velocity=Vector3.ZERO
