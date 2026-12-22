@@ -1,6 +1,6 @@
 extends Node3D
-# The personal guardian emerges beyond the back edge, flies above the
-# summit and lands once. No physics-driven animation or per-particle nodes.
+# Each guardian rises on its own vertical axis, then settles once.
+# No physics-driven animation or per-particle nodes.
 const MODEL=preload("res://assets/statues/chronos_oracle.glb")
 const STONE_SOUND=preload("res://assets/audio/sfx/gravity_stone_resonance.ogg")
 const SIGIL_MASK=preload("res://assets/statues/chronos_oracle_sigil.png")
@@ -25,18 +25,18 @@ var sigil_materials: Array[BaseMaterial3D]=[]
 var sigil_charge:=0.0
 var key_offset:=KEY_OFFSET
 
-func setup(landing: Vector3,back_z: float,side: float=1.0) -> void:
+func setup(landing: Vector3,side: float=1.0) -> void:
 	name="ChronosGuardianLeft" if side<0.0 else "ChronosGuardianRight"
-	key_offset=Vector3(-side*4.5,1.6,5.5)
+	key_offset=Vector3(-side*5.5,1.6,side*4.5)
 	target=landing
-	emerge=Vector3(landing.x,landing.y-10.0,back_z-6.0)
+	emerge=landing-Vector3.UP*10.0
 	model=MODEL.instantiate() as Node3D
 	model.name="PersonalGuardian"
 	add_child(model)
 	var model_scale:=HEIGHT/0.999512
 	model.scale=Vector3.ONE*model_scale
 	model.position=emerge+Vector3.UP*(HEIGHT*0.5)
-	model.rotation.y=-side*0.26
+	model.rotation.y=-side*PI*0.5
 	# Use the untouched source geometry and original PBR textures. Retain
 	# normal-map detail, the narrow forehead symbol and sunlight self-shadow.
 	var meshes:=model.find_children("*","MeshInstance3D",true,false)
@@ -118,11 +118,9 @@ func advance(t: float) -> void:
 	elapsed=clampf(t,0.0,DURATION)
 	model.visible=elapsed>=0.65
 	sculpture_key.visible=model.visible
-	var lift:=smoothstep(0.65,4.75,elapsed)
-	var flight:=smoothstep(4.75,7.15,elapsed)
+	var lift:=smoothstep(0.65,7.15,elapsed)
 	var fall:=pow(clampf((elapsed-7.15)/(IMPACT_AT-7.15),0.0,1.0),2.2)
-	var elevated:=Vector3(emerge.x,target.y+2.25,emerge.z)
-	var foot:=emerge.lerp(elevated,lift).lerp(target+Vector3.UP*2.25,flight)
+	var foot:=emerge.lerp(target+Vector3.UP*2.25,lift)
 	foot.y=lerpf(foot.y,target.y,fall)
 	model.position=foot+Vector3.UP*(HEIGHT*0.5)
 	sculpture_key.position=model.position+key_offset

@@ -302,6 +302,9 @@ func run() -> void:
 	sunny.advance(2.4)
 	preview.update_gravity_camera(0.016)
 	if not verify(preview.chronos_camera.current and not preview.camera.current,"cinematic camera takes over during vessel assembly"): return
+	for ring_root in sunny.living_rings:
+		var band: MeshInstance3D=ring_root.get_child(0)
+		if not verify((band.layers & preview.chronos_camera.cull_mask)==0 and (band.layers & preview.camera.cull_mask)!=0,"orbit bands excluded only from cinematic camera"): return
 	for half in hourglass.halves:
 		if not verify(not preview.chronos_camera.is_position_behind(half.global_position) and root.get_visible_rect().has_point(preview.chronos_camera.unproject_position(half.global_position)),"both vessels are on screen during assembly"): return
 	if not verify(hourglass.halves[0].position.distance_to(hourglass.halves[1].position)<4.5 and not hourglass.joined and hourglass.corona.visible_instance_count==64,"vessels approach with a bounded gold particle orbit"): return
@@ -317,6 +320,7 @@ func run() -> void:
 	if not verify(sunny.GUARDIAN_LEFT.x==-sunny.GUARDIAN_RIGHT.x and sunny.GUARDIAN_LEFT.z==sunny.GUARDIAN_RIGHT.z and sunny.BOOK_LANDING.x==0.0 and sunny.BOOK_LANDING.z<sunny.GUARDIAN_LEFT.z,"two marked side sites leave an unobstructed center aisle to the book"): return
 	for guardian in guardians:
 		if not verify(not guardian.model.visible and not guardian.landed and not guardian.sculpture_key.visible and not guardian.sculpture_key.shadow_enabled,"each guardian begins hidden with isolated lighting"): return
+		if not verify((guardian.model.basis.z.normalized()).is_equal_approx(Vector3.RIGHT if guardian.target.x<0.0 else Vector3.LEFT),"guardian faces directly into the center aisle"): return
 		var meshes: Array[Node]=guardian.model.find_children("*","MeshInstance3D",true,false)
 		if guardian.model is MeshInstance3D: meshes.push_front(guardian.model)
 		if not verify(not meshes.is_empty(),"new oracle imported original geometry"): return
@@ -331,7 +335,7 @@ func run() -> void:
 	sunny.advance(3.0)
 	preview.update_gravity_camera(0.016)
 	for guardian in guardians:
-		if not verify(guardian.model.visible and not guardian.landed and guardian.model.position.z<sunny.FINALE_BACK_Z,"each guardian rises behind the edge"): return
+		if not verify(guardian.model.visible and not guardian.landed and is_equal_approx(guardian.model.position.z,guardian.target.z) and is_equal_approx(guardian.model.position.x,guardian.target.x) and guardian.model.position.y<guardian.target.y+guardian.HEIGHT*0.5,"each guardian rises vertically beneath its landing site"): return
 		# Camera bounds use the true two-guardian wide shot in portrait.
 		preview.update_chronos_camera(0.46)
 		var local: Vector3=preview.chronos_camera.global_transform.affine_inverse()*guardian.model.global_position
@@ -354,7 +358,7 @@ func run() -> void:
 		var beam_end: Vector3=ray.global_position+ray.global_basis.y*ritual.beam_cores[i].scale.y*0.5
 		if not verify(beam_end.distance_to(guardians[i].forehead_world())<0.04,"sun ray terminates exactly on the modeled forehead sign"): return
 	sunny.advance(2.7)
-	if not verify(ritual.book.visible and not ritual.portal.visible and ritual.book.position.y<sunny.BOOK_LANDING.y,"closed book rises through the center from below the platform"): return
+	if not verify(ritual.book.visible and not ritual.portal.visible and ritual.book.position.y<sunny.BOOK_LANDING.y and ritual.closed_pages.visible and is_equal_approx(ritual.book.rotation.y,PI*0.5) and is_equal_approx(ritual.covers[0].rotation.y,PI*0.5) and is_equal_approx(ritual.covers[1].rotation.y,-PI*0.5),"closed book rises through the center from below the platform"): return
 	sunny.advance(4.0)
 	if not verify(ritual.portal.visible and not ritual.portal_ready,"book covers unfold into the luminous portal"): return
 	sunny.advance(3.0)

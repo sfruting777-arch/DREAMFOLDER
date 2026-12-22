@@ -17,6 +17,7 @@ var beam_cores: Array[MeshInstance3D]=[]
 var beam_halos: Array[MeshInstance3D]=[]
 var book: Node3D
 var covers: Array[Node3D]=[]
+var closed_pages: MeshInstance3D
 var portal: MeshInstance3D
 var portal_mat: ShaderMaterial
 var book_target:=Vector3.ZERO
@@ -121,7 +122,7 @@ func make_book() -> void:
 		wing.name="LeftCover" if side<0.0 else "RightCover"
 		book.add_child(wing)
 		covers.append(wing)
-		wing.position.x=0.15*side
+		wing.position.x=0.31*side
 		box(wing,Vector3(side*1.48,2.7,-0.12),Vector3(2.95,5.18,0.26),leather)
 		box(wing,Vector3(side*1.48,2.7,0.105),Vector3(2.74,4.95,0.23),page)
 		box(wing,Vector3(side*1.48,2.7,-0.26),Vector3(2.64,4.86,0.055),dark)
@@ -131,9 +132,17 @@ func make_book() -> void:
 			box(wing,Vector3(side*xx,2.7,0.25),Vector3(0.10,4.95,0.11),gold)
 		for k in range(5):
 			box(wing,Vector3(side*2.86,2.7,-0.005+0.045*k),Vector3(0.032,4.78,0.012),gold)
+		for yy in [0.32,5.08]:
+			box(wing,Vector3(side*1.48,yy,-0.302),Vector3(2.48,0.07,0.035),gold)
+		for xx in [0.27,2.69]:
+			box(wing,Vector3(side*xx,2.7,-0.302),Vector3(0.07,4.72,0.035),gold)
 		for k in range(3):
 			box(wing,Vector3(side*1.48,0.53+k*0.16,-0.30),Vector3(2.45,0.027,0.035),gold)
-		wing.rotation.y=-side*1.45
+		wing.rotation.y=-side*PI*0.5
+	# Fill the meeting page edges whilst the two covers are parallel.
+	closed_pages=box(book,Vector3(0,2.7,1.48),Vector3(0.20,4.95,2.74),page)
+	# Show the broad closed front cover, not the fore-edge, on arrival.
+	book.rotation.y=PI*0.5
 	portal=MeshInstance3D.new()
 	portal.name="OpenDreamPortal"
 	var quad:=QuadMesh.new()
@@ -205,11 +214,19 @@ func advance(t: float,solar_world: Vector3,signs: Array[Vector3],clock_world: Ve
 		opening_sound.play()
 	book.visible=t>=BOOK_RISE
 	var lift:=smoothstep(BOOK_RISE,BOOK_SEAT,t)
-	book.position=book_target-Vector3.UP*7.6*(1.0-lift)
-	var opening:=smoothstep(BOOK_OPEN,BOOK_READY,t)
+	var turn:=smoothstep(BOOK_OPEN,BOOK_OPEN+0.75,t)
+	var opening:=smoothstep(BOOK_OPEN+0.65,BOOK_READY,t)
+	var fold_angle:=lerpf(PI*0.5,0.0,opening)
+	book.rotation.y=lerpf(PI*0.5,0.0,turn)
+	# Compensate for the spine pivot so the shut volume rises centered.
+	var center_offset:=Basis(Vector3.UP,book.rotation.y)*Vector3(0,0,1.48*sin(fold_angle))
+	book.position=book_target-Vector3.UP*7.6*(1.0-lift)-center_offset
+	closed_pages.visible=opening<0.20
+	closed_pages.scale.x=maxf(0.01,1.0-opening*5.0)
 	for i in range(2):
 		var side: float=-1.0 if i==0 else 1.0
-		covers[i].rotation.y=-side*lerpf(1.45,0.0,opening)
+		covers[i].position.x=side*lerpf(0.31,0.15,opening)
+		covers[i].rotation.y=-side*fold_angle
 	portal.visible=opening>0.10
 	portal_mat.set_shader_parameter("reveal",opening)
 	portal_ready=t>=BOOK_READY

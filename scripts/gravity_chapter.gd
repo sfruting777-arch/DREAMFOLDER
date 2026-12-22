@@ -66,10 +66,11 @@ const FINALE_STAIR_WIDTH:=7.2
 const FINALE_WIDTH:=20.0
 # Mirrored oracle sites near the marked lateral rails. The central path
 # remains clear all the way to the book on the far edge.
-const GUARDIAN_LEFT:=Vector3(-6.9,FINALE_HEIGHT,FINALE_CENTER_Z-1.4)
-const GUARDIAN_RIGHT:=Vector3(6.9,FINALE_HEIGHT,FINALE_CENTER_Z-1.4)
+const GUARDIAN_LEFT:=Vector3(-6.9,FINALE_HEIGHT,FINALE_CENTER_Z)
+const GUARDIAN_RIGHT:=Vector3(6.9,FINALE_HEIGHT,FINALE_CENTER_Z)
 const BOOK_LANDING:=Vector3(0.0,FINALE_HEIGHT,FINALE_BACK_Z+2.0)
 const RITUAL_END:=HOURGLASS.DURATION+CHRONOS_FINALE.DURATION
+const ORBIT_CINEMATIC_EXCLUSION_LAYER:=1<<10
 const ALLEY_RING_Z:=-79.0
 const ALLEY_RING_Y:=16.0
 var world_pivot: Node3D
@@ -2060,7 +2061,7 @@ func build_finale_vista() -> void:
 	for side in [-1.0,1.0]:
 		var guardian:=CHRONOS_GUARDIAN.new()
 		finale_root.add_child(guardian)
-		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,FINALE_BACK_Z,side)
+		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side)
 		chronos_guardians.append(guardian)
 	chronos_finale=CHRONOS_FINALE.new()
 	finale_root.add_child(chronos_finale)
@@ -2196,6 +2197,7 @@ void fragment() {
 		band.mesh=torus
 		band.material_override=band_mat
 		band.rotation.x=PI*0.5
+		band.layers=ORBIT_CINEMATIC_EXCLUSION_LAYER
 		band.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		relic.add_child(band)
 	# An arrival seal matching the lower one, but with a warm intact inlay.
@@ -2510,7 +2512,7 @@ func advance(delta: float) -> void:
 				signs.append(guardian.forehead_world())
 			if chronos_guardians[0].landed and guardian_colliders.is_empty():
 				for site in [GUARDIAN_LEFT,GUARDIAN_RIGHT]:
-					var barrier:=finale_collision(site+Vector3.UP*1.45,Vector3(3.9,2.9,4.45),2)
+					var barrier:=finale_collision(site+Vector3.UP*1.45,Vector3(4.45,2.9,3.9),2)
 					guardian_colliders.append(barrier)
 					barrier.set_deferred("disabled",false)
 			var clock_world:=hourglass.rotor.global_position

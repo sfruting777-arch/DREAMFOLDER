@@ -410,6 +410,7 @@ func build_player() -> void:
 	chronos_camera=Camera3D.new()
 	chronos_camera.name="ChronosCinematicCamera"
 	chronos_camera.far=camera.far
+	chronos_camera.cull_mask=camera.cull_mask & ~GRAVITY_CHAPTER.ORBIT_CINEMATIC_EXCLUSION_LAYER
 	add_child(chronos_camera)
 	reset_player()
 
@@ -1197,7 +1198,7 @@ func update_chronos_camera(aspect: float) -> void:
 	var shot_pos:=target+Vector3(0,1.0,distance)
 	var glass_pose:=Transform3D(Basis.IDENTITY,shot_pos).looking_at(target)
 	# Wide centerline shot includes both oracles in portrait and landscape.
-	var guardian_target:=gravity.to_global(Vector3(0,gravity.FINALE_HEIGHT+6.7,gravity.FINALE_CENTER_Z-1.0))
+	var guardian_target:=gravity.to_global(Vector3(0,gravity.FINALE_HEIGHT+6.7,gravity.FINALE_CENTER_Z))
 	var wide_fov:=80.0
 	var wide_tan:=tan(deg_to_rad(wide_fov*0.5))*0.90
 	var guardian_distance:=maxf(19.5,9.3/(wide_tan*maxf(aspect,0.25))+2.0)
