@@ -313,6 +313,18 @@ func run() -> void:
 	if not verify(hourglass.finished and sunny.is_busy() and hourglass.rotor.position.y>=hourglass.REST_HEIGHT-0.01 and hourglass.corona.visible_instance_count==0,"clock parks above the ritual circle before guardian arrival"): return
 	var guardian=sunny.chronos_guardian
 	if not verify(not guardian.model.visible and not guardian.landed,"guardian remains hidden until after the clock parks"): return
+	if not verify(not guardian.sculpture_key.visible and guardian.sculpture_key.light_cull_mask==guardian.GUARDIAN_LIGHT_LAYER and not guardian.sculpture_key.shadow_enabled,"warm key is hidden until arrival, affects only the sculpture, and has no added shadow pass"): return
+	var guardian_meshes: Array[Node]=guardian.model.find_children("*","MeshInstance3D",true,false)
+	if guardian.model is MeshInstance3D: guardian_meshes.push_front(guardian.model)
+	if not verify(not guardian_meshes.is_empty(),"original guardian has imported meshes"): return
+	for part in guardian_meshes:
+		var mesh:=part as MeshInstance3D
+		if not verify(mesh.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON and (mesh.layers&guardian.GUARDIAN_LIGHT_LAYER)!=0,"guardian retains sunlight shadows and receives the isolated key"): return
+		for surface in range(mesh.mesh.get_surface_count()):
+			var mat:=mesh.get_active_material(surface) as BaseMaterial3D
+			if not verify(mat!=null and mat.albedo_texture!=null and mat.normal_texture!=null and mat.roughness_texture!=null,"guardian retains original PBR material maps"): return
+			for tex: Texture2D in [mat.albedo_texture,mat.normal_texture,mat.roughness_texture]:
+				if not verify(tex.get_width()==2048 and tex.get_height()==2048,"guardian uses original full-resolution 2048 textures"): return
 	if not verify(sunny.GUARDIAN_LANDING.x==0.0 and sunny.GUARDIAN_LANDING.z<sunny.FINALE_CENTER_Z-5.0 and sunny.GUARDIAN_LANDING.z>sunny.FINALE_BACK_Z+3.0 and hourglass.REST_HEIGHT-2.1>guardian.HEIGHT,"personal statue lands on the marked centerline behind the circle, beneath the raised hourglass"): return
 	sunny.advance(3.0)
 	preview.update_gravity_camera(0.016)

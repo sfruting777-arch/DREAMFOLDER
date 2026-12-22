@@ -1,10 +1,13 @@
 extends Node3D
 # The personal guardian emerges beyond the back edge, flies above the
 # summit and lands once. No physics-driven animation or per-particle nodes.
-const MODEL=preload("res://assets/statues/chronos_guardian.glb")
+const MODEL=preload("res://assets/statues/chronos_guardian_original.glb")
 const STONE_SOUND=preload("res://assets/audio/sfx/gravity_stone_resonance.ogg")
 const HEIGHT:=6.2
 const DUST_COUNT:=36
+# A dedicated visual layer means the sculptural light cannot recolor the garden.
+const GUARDIAN_LIGHT_LAYER:=1<<5
+const KEY_OFFSET:=Vector3(4.5,1.6,5.5)
 const IMPACT_AT:=8.3
 const DURATION:=10.8
 var model: Node3D
@@ -13,6 +16,7 @@ var emerge:=Vector3.ZERO
 var dust: MultiMeshInstance3D
 var dust_mat: ShaderMaterial
 var sound: AudioStreamPlayer3D
+var sculpture_key: OmniLight3D
 var landed:=false
 var elapsed:=0.0
 
@@ -26,10 +30,31 @@ func setup(landing: Vector3,back_z: float) -> void:
 	var model_scale:=HEIGHT/0.999512
 	model.scale=Vector3.ONE*model_scale
 	model.position=emerge+Vector3.UP*(HEIGHT*0.5)
-	# Match the original sculpture's +Z-facing imported pose. Static stone
-	# needs no additional shadow pass in the compatibility renderer.
-	for mesh in model.find_children("*","MeshInstance3D",true,false):
-		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Use the untouched source geometry and original PBR textures. Retain
+	# normal-map detail, the narrow forehead symbol and sunlight self-shadow.
+	var meshes:=model.find_children("*","MeshInstance3D",true,false)
+	if model is MeshInstance3D: meshes.push_front(model)
+	for part in meshes:
+		var mesh:=part as MeshInstance3D
+		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mesh.layers=mesh.layers|GUARDIAN_LIGHT_LAYER
+		for surface in range(mesh.mesh.get_surface_count()):
+			var mat:=mesh.get_active_material(surface) as BaseMaterial3D
+			if mat!=null:
+				mat.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# The first chapter has a much warmer side light. Add a restrained
+	# sculptural key on this model alone, without another shadow pass.
+	sculpture_key=OmniLight3D.new()
+	sculpture_key.name="GuardianWarmKey"
+	sculpture_key.light_color=Color("#ffce91")
+	sculpture_key.light_energy=1.4
+	sculpture_key.omni_range=14.0
+	sculpture_key.omni_attenuation=1.0
+	sculpture_key.light_cull_mask=GUARDIAN_LIGHT_LAYER
+	sculpture_key.shadow_enabled=false
+	add_child(sculpture_key)
+	sculpture_key.position=model.position+KEY_OFFSET
+	sculpture_key.hide()
 	model.hide()
 	sound=AudioStreamPlayer3D.new()
 	sound.name="GuardianStoneImpact"
@@ -75,6 +100,7 @@ void fragment(){
 func advance(t: float) -> void:
 	elapsed=clampf(t,0.0,DURATION)
 	model.visible=elapsed>=0.65
+	sculpture_key.visible=model.visible
 	var lift:=smoothstep(0.65,4.75,elapsed)
 	var flight:=smoothstep(4.75,7.15,elapsed)
 	var fall:=pow(clampf((elapsed-7.15)/(IMPACT_AT-7.15),0.0,1.0),2.2)
@@ -82,6 +108,7 @@ func advance(t: float) -> void:
 	var foot:=emerge.lerp(elevated,lift).lerp(target+Vector3.UP*2.25,flight)
 	foot.y=lerpf(foot.y,target.y,fall)
 	model.position=foot+Vector3.UP*(HEIGHT*0.5)
+	sculpture_key.position=model.position+KEY_OFFSET
 	if elapsed>=IMPACT_AT and not landed:
 		landed=true
 		sound.play()
