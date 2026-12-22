@@ -13,6 +13,7 @@ func verify(ok: bool, label: String) -> bool:
 
 func run() -> void:
 	var game=load("res://scenes/bridge.tscn").instantiate()
+	game.start_in_gravity=true
 	game.start_in_light_preview=false
 	root.add_child(game)
 	await physics_frame
@@ -170,8 +171,10 @@ func run() -> void:
 	game.queue_free()
 	await process_frame
 	await process_frame
-	# New default dev entry starts in the actual solved light world.
+	# Explicit dev entry starts in the actual solved light world.
 	var preview=load("res://scenes/bridge.tscn").instantiate()
+	preview.start_in_gravity=true
+	preview.start_in_light_preview=true
 	root.add_child(preview)
 	await physics_frame
 	await physics_frame
@@ -188,6 +191,13 @@ func run() -> void:
 	if not verify(sunny.light_terraces.visible and not sunny.night_rail_caps.visible and sunny.terrace_colliders.size()>=20,"daylight exposes only the new walkable terraces"): return
 	for mesh in sunny.light_terraces.get_children():
 		if not verify(mesh.material_override==sunny.ascended_stone_mat,"all terrace batches use the new matte daylight stone"): return
+	var arch_count:=0
+	for detail in sunny.day_detail_roots:
+		if detail.has_node("ContinuousEnamelAndGold"):
+			arch_count+=1
+			var strip: MeshInstance3D=detail.get_node("ContinuousEnamelAndGold")
+			if not verify(detail.visible and strip.mesh.surface_get_array_len(0)==48*3*2*6 and strip.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"arch has continuous teal and gold bands on both sides, no extra shadows"): return
+	if not verify(arch_count==2,"both promenade arches decorated"): return
 	var space: PhysicsDirectSpaceState3D=preview.get_world_3d().direct_space_state
 	if not verify(sunny.finale_root.visible and not sunny.finale_old_columns.visible and sunny.finale_colliders.size()>=9,"daylight opens the finale ascent and replaces the dangling end columns"): return
 	for c in sunny.finale_colliders:
@@ -530,8 +540,9 @@ func run() -> void:
 		if not verify(space.intersect_ray(bypass).is_empty(),"two walkable passages bypass the fountain"): return
 	var preview_seal: Vector3=sunny.to_global(Vector3(0,0.87,sunny.PLAZA_Z))
 	if not verify(sunny.light_seal.visible and not sunny.night_seal.visible and sunny.light_seal.has_node("SolarMosaic"),"daylight has its own decorated solar portal"): return
-	if not verify(sunny.day_detail_roots.size()==20,"all sixteen temples and both terrace sides have daylight-only cascades"): return
-	for detail in sunny.day_detail_roots:
+	var cascade_roots: Array=sunny.day_detail_roots.filter(func(detail): return detail.has_node("EdgeCascade"))
+	if not verify(cascade_roots.size()==20,"all sixteen temples and both terrace sides have daylight-only cascades"): return
+	for detail in cascade_roots:
 		var cascade: MeshInstance3D=detail.get_node("EdgeCascade")
 		if not verify(detail.visible and cascade.mesh is ArrayMesh and cascade.material_override==sunny.cascade_material and cascade.mesh.get_aabb().size.y>=6.3-0.01,"each lower edge has a shared animated water curtain"): return
 	if not verify(sunny.temple_crystals.size()==16,"all sixteen nearby temple crowns have floating sun crystals"): return

@@ -1,13 +1,15 @@
-# DREAMFOLDER — Chapter I: Bridge of Memories
+# DREAMFOLDER — Chapters I & II
 
 Playable Godot 4 prototype for Xogot Jam 5 (FOLDABLE).
 Open project.godot in Godot/Xogot, then run the main scene.
 
 - Desktop: WASD / arrows to walk, mouse to look (click to capture, Esc releases); F lowers the bridge when nearby; R resets.
 - Touch: drag left half to walk, drag right half to look; approach the gap and swipe the fold control down (or tap it) to lower the bridge. Reset button restores the scene.
-- Cross the gap and reach the end to finish the prototype.
+- Begin in Chapter I: Bridge of Memories. Fold the bridge, awaken the Gates of Time, and walk through the opened portal.
+- Chapter II begins in the unsolved dark world. Solve its crossings and rings, flip the world into daylight, and ascend to the final hourglass and book portal.
+- Reset restarts the current chapter; the I button in Chapter II returns to Chapter I. Direct chapter preview is opt-in for development only.
 
-Current version: original procedural placeholder sculptures, stylized procedural stone and cloud sea, sunset sky, one interactive bridge hinge, collision and respawn. First-person camera chosen to test scale and touch. This is not the final art pass: no book or later chapters yet. Web export and device FPS must be tested separately.
+Third-person mobile adventure with procedural architecture, original guardian models, interactive fold magic, gravity worlds and a cinematic finale. Device FPS must be tested separately.
 
 ## Music
 

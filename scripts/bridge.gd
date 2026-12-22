@@ -30,9 +30,9 @@ var portal_fade: ColorRect
 var exit_fade := 0.0
 var gravity: GRAVITY_CHAPTER
 var gravity_loading := false
-@export var start_in_gravity := true
+@export var start_in_gravity := false
 # Temporary artwork preview. Only the direct developer entry uses this.
-@export var start_in_light_preview := true
+@export var start_in_light_preview := false
 var chapter_one_button: Button
 var original_world: WorldEnvironment
 var original_environment: Environment
@@ -720,7 +720,7 @@ func start_gravity_test(light_preview: bool=false) -> void:
 func reset_current_chapter() -> void:
 	var was_gravity:=is_instance_valid(gravity)
 	reset_level()
-	if was_gravity: start_gravity_test.call_deferred(start_in_light_preview)
+	if was_gravity: start_gravity_test.call_deferred(start_in_gravity and start_in_light_preview)
 
 func reset_level() -> void:
 	if is_instance_valid(gravity):

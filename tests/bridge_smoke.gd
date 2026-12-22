@@ -17,7 +17,7 @@ func verify(condition: bool, description: String) -> bool:
 
 func run() -> void:
 	var game = load("res://scenes/bridge.tscn").instantiate()
-	game.start_in_gravity=false
+	if not verify(not game.start_in_gravity and not game.start_in_light_preview,"production scene starts in Chapter I without a preview skip"): return
 	root.add_child(game)
 	await steps(30)
 	if not verify(game.player.is_on_floor(), "spawn on deck"): return
@@ -85,6 +85,31 @@ func run() -> void:
 	if not verify(is_instance_valid(game.gravity) and game.gravity.stage==0 and not game.gravity.flipped and not game.gravity.engine_awake,"Chapter I gate transitions to the unsolved dark world of Chapter II"): return
 	if not verify(game.player.is_on_floor() and game.player.global_position.distance_to(game.gravity.checkpoint())<0.15,"same player safely arrives at the dark-world entrance"): return
 
+	# Continue from the actual gate-created chapter, using the same hero
+	# action handler at every puzzle site. Travel positions are sampled.
+	game.set_physics_process(false)
+	var chapter=game.gravity
+	game.player.global_position=chapter.to_global(Vector3(0,0.87,-8.0))
+	game.request_action()
+	chapter.advance(chapter.BLOCK_TIME+0.05)
+	if not verify(chapter.stage==1,"continuous run: first dark-world crossing opens"): return
+	game.player.global_position=chapter.to_global(Vector3(0,0.87,-24.0))
+	for i in range(3):
+		game.request_action()
+		chapter.advance(chapter.RING_TIME+0.05)
+	chapter.advance(chapter.AWAKEN_TIME+0.05)
+	if not verify(chapter.stage==2 and chapter.engine_awake,"continuous run: three rings awaken the solar heart"): return
+	game.player.global_position=chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))
+	game.request_action()
+	chapter.advance(chapter.FLIP_TIME+0.05)
+	if not verify(chapter.flipped and chapter.stage==3,"continuous run: dark world becomes daylight"): return
+	game.player.global_position=chapter.to_global(Vector3(0,chapter.FINALE_HEIGHT+0.87,chapter.FINALE_LANDING_Z))
+	game.request_action()
+	if not verify(chapter.active==5,"continuous run: finale starts after the real Chapter I portal"): return
+	chapter.advance(chapter.HOURGLASS.DURATION+0.1)
+	chapter.advance(chapter.RITUAL_END-chapter.HOURGLASS.DURATION+0.1)
+	if not verify(chapter.hourglass.finished and chapter.chronos_finale.portal_ready and not chapter.is_busy(),"continuous run: Chapter II final book portal opens"): return
+	game.set_physics_process(true)
 	game.reset_level()
 	await steps(30)
 	if not verify(not game.finished and not game.opened and not game.bridge_ready and not game.time_gate.opened and game.panel_collider.disabled and not game.gap_rails[0].disabled and not game.gap_rails[1].disabled and absf(game.hinge.position.y+6.3)<0.01 and game.player.is_on_floor(), "reset works"): return

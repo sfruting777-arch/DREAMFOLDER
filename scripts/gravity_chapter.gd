@@ -1941,6 +1941,43 @@ func temple_crystal(parent: Node3D,p: Vector3) -> void:
 	parent.add_child(crystal)
 	temple_crystals.append(crystal)
 
+# Continuous face inlays avoid coplanar joints and keep the arch stone intact.
+func enrich_sun_arch(z: float) -> void:
+	var detail:=day_detail(upper,"SolarArchInlay")
+	var enamel:=Color("#3e8490")
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side: float in [-1.0,1.0]:
+		for spec in [[4.39,4.44,GOLD],[4.44,4.76,enamel],[4.76,4.81,GOLD]]:
+			for i in range(48):
+				var a:=PI*float(i)/48.0
+				var b:=PI*float(i+1)/48.0
+				var points: Array[Vector3]=[
+					Vector3(cos(a)*spec[0],5.1+sin(a)*spec[0],side*0.535),
+					Vector3(cos(b)*spec[0],5.1+sin(b)*spec[0],side*0.535),
+					Vector3(cos(b)*spec[1],5.1+sin(b)*spec[1],side*0.535),
+					Vector3(cos(a)*spec[1],5.1+sin(a)*spec[1],side*0.535)]
+				for k in ([0,1,2,0,2,3] if side>0.0 else [0,2,1,0,3,2]):
+					st.set_normal(Vector3(0,0,side))
+					st.set_color(spec[2])
+					st.add_vertex(points[k])
+		for i in range(11):
+			var a:=PI*(float(i)+0.5)/11.0
+			var pos:=Vector3(cos(a)*4.6,5.1+sin(a)*4.6,z+side*0.57)
+			gold(detail,pos,Vector3(0.15,0.15,0.045),Basis(Vector3.BACK,a-PI*0.25))
+	var strip:=MeshInstance3D.new()
+	strip.name="ContinuousEnamelAndGold"
+	strip.mesh=st.commit()
+	var mat:=StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo=true
+	mat.roughness=0.56
+	mat.metallic=0.12
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	strip.material_override=mat
+	strip.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	detail.add_child(strip)
+	strip.position.z=z
+
 func enrich_sun_temple(parent: Node3D,p: Vector3,w: float,h: float,d: float) -> void:
 	var detail:=day_detail(parent,"SolarTempleDetails")
 	var enamel:=Color("#3e8490")
@@ -2212,7 +2249,8 @@ void fragment() {
 			var a:=PI*(float(i)+0.5)/21.0
 			var p:=Vector3(cos(a)*4.6,5.1+sin(a)*4.6,z)
 			add_piece(upper,p,Vector3(0.77,0.75,1.0),PALE,0.0,Basis(Vector3.BACK,a-PI*0.5))
-		ring(upper,Vector3(0,5.1,z+0.52),4.6,0.12,false,false,PI)
+		ring(night_rail_caps,Vector3(0,5.1,z+0.52),4.6,0.12,false,false,PI)
+		enrich_sun_arch(z)
 	# Entire swept bounds clear the stone arch (including its gold trim).
 	# Continuous metal bands also avoid overlapping segmented ring faces.
 	var band_mat:=StandardMaterial3D.new()
