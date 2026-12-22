@@ -71,6 +71,7 @@ const GUARDIAN_RIGHT:=Vector3(6.9,FINALE_HEIGHT,FINALE_CENTER_Z)
 const BOOK_LANDING:=Vector3(0.0,FINALE_HEIGHT,FINALE_BACK_Z+2.0)
 const RITUAL_END:=HOURGLASS.DURATION+CHRONOS_FINALE.DURATION
 const ORBIT_CINEMATIC_EXCLUSION_LAYER:=1<<10
+const SHOW_FREE_ORBITS:=false # Temporary FPS A/B test; restore true to re-enable.
 const ALLEY_RING_Z:=-79.0
 const ALLEY_RING_Y:=16.0
 var world_pivot: Node3D
@@ -2263,6 +2264,7 @@ void fragment() {
 		upper.add_child(relic)
 		relic.position=Vector3(0,ALLEY_RING_Y+float(i)*0.6,ALLEY_RING_Z)
 		living_rings.append(relic)
+		relic.visible=SHOW_FREE_ORBITS
 		var r:=3.6+float(i)*1.05
 		var torus:=TorusMesh.new()
 		torus.inner_radius=r-0.07
@@ -2558,7 +2560,7 @@ func advance(delta: float) -> void:
 		var lift:=0.53 if relief else 0.32
 		floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),lift*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
 		floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),(0.18 if relief else 0.07)*sin(elapsed*0.31+i))
-	for i in range(living_rings.size()):
+	for i in range(living_rings.size() if SHOW_FREE_ORBITS else 0):
 		living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
 	for i in range(blocks.size()):
 		if i>=stage and i!=active and not (i==1 and active==4):

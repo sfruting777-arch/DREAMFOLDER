@@ -68,16 +68,16 @@ func run() -> void:
 	await steps(int(ceil(17.0 / game.WALK_SPEED * 60.0)))
 	if not verify(game.player.position.z < -43 and game.player.is_on_floor(), "cross folded bridge"): return
 	if not verify(not game.fold_magic.active and game.fold_magic.particles.visible_instance_count == 0, "spell completes and particles are hidden"): return
-	await steps(int(ceil(30.0 / game.WALK_SPEED * 60.0)))
+	await steps(int(ceil(20.0 / game.WALK_SPEED * 60.0)))
 	game.move_vector=Vector2.ZERO
 	await steps(20)
-	if not verify(game.can_open_gate() and not game.time_gate.opened, "approach sealed time gate"): return
+	if not verify(game.can_open_gate() and game.fold_label.available and not game.time_gate.opened and absf(game.player.position.z+65.1)<2.1, "portal action available on the last floor medallion"): return
 	game.request_action()
 	if not verify(game.time_gate.opening and game.hero_state==game.CAST_CLIP, "gate reuses original cast animation"): return
 	await steps(int(ceil(game.time_gate.DURATION*60.0))+24)
 	if not verify(game.time_gate.opened and game.time_gate.blocker.disabled, "gate opens and releases passage"): return
 	game.move_vector=Vector2(0,-1)
-	await steps(int(ceil(12.0 / game.WALK_SPEED * 60.0)))
+	await steps(int(ceil(22.0 / game.WALK_SPEED * 60.0)))
 	if not verify(game.finished, "cross opened time gate to finish chapter"): return
 	# The real gate, not the debug launch, transfers the same hero to II.
 	game.move_vector=Vector2.ZERO

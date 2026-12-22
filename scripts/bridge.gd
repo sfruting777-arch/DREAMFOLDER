@@ -747,7 +747,7 @@ func can_fold() -> bool:
 	return player.position.z < -24.0 and player.position.z > -43.0
 
 func can_open_gate() -> bool:
-	return bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z < -72.0 and player.position.z > -80.0 and absf(player.position.x)<3.5
+	return bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z <= RUNE_STEP.CENTERS[3]+2.1 and player.position.z > -80.0 and absf(player.position.x)<3.5
 
 func request_action() -> void:
 	if is_instance_valid(gravity):
@@ -1348,7 +1348,7 @@ func _physics_process(delta: float) -> void:
 	update_fold_seal(fold_available or can_open_gate())
 	if finished: hint.text="CHAPTER I COMPLETE"
 	elif time_gate.opening: hint.text="Space is folding..." if time_gate.age<time_gate.SETTLED_AT else "Time is unfolding..."
-	elif time_gate.opened and player.position.z < -72.0: hint.text="Enter the Gates of Time"
+	elif time_gate.opened and player.position.z <= RUNE_STEP.CENTERS[3]+2.1: hint.text="Enter the Gates of Time"
 	elif can_open_gate(): hint.text="Awaken the Gates of Time"
 	elif fold_available: hint.text="Fold the bridge to continue"
 	elif opened and not bridge_ready: hint.text="Space is unfolding..."

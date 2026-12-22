@@ -206,6 +206,7 @@ func run() -> void:
 	for i in range(sunny.living_rings.size()):
 		var pivot: Node3D=sunny.living_rings[i]
 		var band: MeshInstance3D=pivot.get_child(0)
+		if not verify(not pivot.visible and not sunny.SHOW_FREE_ORBITS,"thin decorative orbits are disabled for the FPS comparison"): return
 		var r: float=band.mesh.outer_radius
 		if not verify(band.mesh is TorusMesh and pivot.position.y-r>10.5,"entire rotating ring envelope is safely above the arch"): return
 		for j in range(i):
