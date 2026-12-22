@@ -189,6 +189,64 @@ func run() -> void:
 	for mesh in sunny.light_terraces.get_children():
 		if not verify(mesh.material_override==sunny.ascended_stone_mat,"all terrace batches use the new matte daylight stone"): return
 	var space: PhysicsDirectSpaceState3D=preview.get_world_3d().direct_space_state
+	if not verify(sunny.finale_root.visible and not sunny.finale_old_columns.visible and sunny.finale_colliders.size()>=10,"daylight opens the finale ascent and replaces the dangling end columns"): return
+	for c in sunny.finale_colliders:
+		if not verify(not c.disabled and sunny.upper_colliders.has(c),"finale uses the existing light-world collision switching"): return
+	for i in range(sunny.living_rings.size()):
+		var pivot: Node3D=sunny.living_rings[i]
+		var band: MeshInstance3D=pivot.get_child(0)
+		var r: float=band.mesh.outer_radius
+		if not verify(band.mesh is TorusMesh and pivot.position.y-r>10.5,"entire rotating ring envelope is safely above the arch"): return
+		for j in range(i):
+			var other: Node3D=sunny.living_rings[j]
+			var other_band: MeshInstance3D=other.get_child(0)
+			if not verify(band.mesh.inner_radius-other_band.mesh.outer_radius>pivot.position.distance_to(other.position),"nested free orbits cannot intersect while rotating"): return
+	for f: float in [0.02,0.15,0.35,0.55,0.75,0.95,0.99]:
+		var z: float=lerpf(sunny.FINALE_START_Z,sunny.FINALE_LANDING_Z,f)
+		var p:=Vector3(0,sunny.FINALE_HEIGHT*f,z)
+		var ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(p+Vector3.UP*2.0),sunny.to_global(p-Vector3.UP*2.0),1)
+		var hit:=space.intersect_ray(ray)
+		if not verify(not hit.is_empty() and absf(sunny.to_local(hit.position).y-p.y)<0.025 and hit.normal.y>0.95,"finale steps have a continuous traversable uphill collision surface"): return
+	for z: float in [-85.95,-86.0,-100.4,-100.45,sunny.FINALE_CENTER_Z,-120.2]:
+		var expected: float=clampf((sunny.FINALE_START_Z-z)/(sunny.FINALE_START_Z-sunny.FINALE_LANDING_Z),0.0,1.0)*sunny.FINALE_HEIGHT
+		var ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(0,expected+1.0,z)),sunny.to_global(Vector3(0,expected-1.0,z)),1)
+		var hit:=space.intersect_ray(ray)
+		if not verify(not hit.is_empty() and absf(sunny.to_local(hit.position).y-expected)<0.04,"promenade, staircase and summit join without a floor gap"): return
+	var entry:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(0,0.8,-85.5)),sunny.to_global(Vector3(0,0.8,-86.5)),2)
+	if not verify(space.intersect_ray(entry).is_empty(),"the former promenade end barrier no longer blocks entry"): return
+	for side: float in [-1.0,1.0]:
+		for sample in [Vector3(0,2.85,-93.2),Vector3(0,sunny.FINALE_HEIGHT+0.8,sunny.FINALE_CENTER_Z)]:
+			var edge: float=4.5 if sample.z>-100.4 else 11.0
+			var ray:=PhysicsRayQueryParameters3D.create(sunny.to_global(sample),sunny.to_global(sample+Vector3(side*edge,0,0)),2)
+			if not verify(not space.intersect_ray(ray).is_empty(),"side guards prevent falls from the grand stairs and stage"): return
+	var last_edge:=PhysicsRayQueryParameters3D.create(sunny.to_global(Vector3(0,sunny.FINALE_HEIGHT+0.8,-119.5)),sunny.to_global(Vector3(0,sunny.FINALE_HEIGHT+0.8,-121.0)),2)
+	if not verify(not space.intersect_ray(last_edge).is_empty(),"rear summit edge remains closed until the future portal"): return
+	# Drive the actual player with normal touch movement over both joins.
+	var original_position: Vector3=preview.player.global_position
+	var original_yaw: float=preview.yaw
+	var original_move: Vector2=preview.move_vector
+	preview.player.global_position=sunny.to_global(Vector3(0,0.87,-85.4))
+	preview.player.velocity=Vector3.ZERO
+	preview.yaw=0.0
+	preview.move_vector=Vector2(0,-1)
+	for i in range(750):
+		await physics_frame
+		preview.gravity_step(1.0/60.0)
+	var arrival: Vector3=sunny.to_local(preview.player.global_position)
+	if not verify(arrival.z<sunny.FINALE_LANDING_Z-0.5 and absf(arrival.y-(sunny.FINALE_HEIGHT+0.87))<0.12 and preview.player.is_on_floor(),"actual hero walks from the promenade onto the summit without jumping"): return
+	preview.move_vector=Vector2(0,1)
+	for i in range(750):
+		await physics_frame
+		preview.gravity_step(1.0/60.0)
+	var returned: Vector3=sunny.to_local(preview.player.global_position)
+	if not verify(returned.z>sunny.FINALE_START_Z+0.1 and absf(returned.y-0.87)<0.12 and preview.player.is_on_floor(),"actual hero can safely return downhill to the promenade"): return
+	preview.player.global_position=original_position
+	preview.player.velocity=Vector3.ZERO
+	preview.yaw=original_yaw
+	preview.move_vector=original_move
+	await physics_frame
+
+
 	for side: float in [-1.0,1.0]:
 		for i in range(sunny.TERRACE_OPENINGS.size()):
 			var z: float=sunny.TERRACE_OPENINGS[i]
@@ -362,6 +420,9 @@ func run() -> void:
 	await process_frame
 	if not verify(not sunny.light_terraces.visible and sunny.night_rail_caps.visible and sunny.terrace_colliders[0].disabled,"night restores the original overhead skyline and disables terrace collisions"): return
 	if not verify(not library.is_visible_in_tree(),"the entire consciousness sanctuary hides in the dark world"): return
+	if not verify(not sunny.finale_root.visible and sunny.finale_old_columns.visible,"finale stage vanishes and original skyline returns in darkness"): return
+	for c in sunny.finale_colliders:
+		if not verify(c.disabled,"finale colliders deactivate on return to darkness"): return
 	for a in library.machinery_audio+library.page_audio:
 		if not verify(not a.playing,"archive sound is silenced in the dark world"): return
 	if not verify(not sunny.light_seal.visible and sunny.night_seal.visible,"night restores the original portal ornament"): return

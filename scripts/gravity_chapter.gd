@@ -53,6 +53,16 @@ const TERRACE_OUTER:=17.6
 const TERRACE_FRONT:=-49.4
 const TERRACE_BACK:=-73.6
 const TERRACE_Y:=-0.90
+const FINALE_START_Z:=-86.0
+const FINALE_LANDING_Z:=-100.4
+const FINALE_BACK_Z:=-120.4
+const FINALE_CENTER_Z:=-110.4
+const FINALE_HEIGHT:=4.08
+const FINALE_STAIRS:=24
+const FINALE_STAIR_WIDTH:=7.2
+const FINALE_WIDTH:=20.0
+const ALLEY_RING_Z:=-79.0
+const ALLEY_RING_Y:=16.0
 var world_pivot: Node3D
 var lower: Node3D
 var upper: Node3D
@@ -111,6 +121,9 @@ var floating: Array[Node3D] = []
 var floating_origins: Array[Vector3] = []
 var floating_rotations: Array[Vector3] = []
 var living_rings: Array[Node3D] = []
+var finale_root: Node3D
+var finale_old_columns: Node3D
+var finale_colliders: Array[CollisionShape3D]=[]
 var altar: Node3D
 var puzzle: Node3D
 var puzzle_rings: Array[Node3D]=[]
@@ -597,6 +610,8 @@ func set_light(t: float) -> void:
 	# Give the near path a larger share of the two dark-world shadow splits.
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
+	if is_instance_valid(finale_old_columns): finale_old_columns.visible=t<=0.56
+	if is_instance_valid(finale_root): finale_root.visible=t>0.56
 	if is_instance_valid(sky_garden): sky_garden.set_day(t)
 	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.set_day(t)
 	if is_instance_valid(light_seal): light_seal.visible=t>0.56
@@ -1969,6 +1984,104 @@ func update_light_seal(world_pos: Vector3,delta: float) -> void:
 	if is_instance_valid(light_seal):
 		light_seal.set_presence(flipped and (can_act(world_pos) or active==2),delta)
 
+# Light-only ceremonial ascent and a clear stage for the next iteration.
+func finale_collision(p: Vector3,size: Vector3,layer: int=1,angle: float=0.0) -> CollisionShape3D:
+	var shape:=collision(p,size,layer,true)
+	(shape.get_parent() as StaticBody3D).rotation.x=angle
+	upper_colliders.append(shape)
+	finale_colliders.append(shape)
+	return shape
+
+func finale_rail(a: Vector3,b: Vector3) -> void:
+	var delta:=b-a
+	var mid:=(a+b)*0.5
+	var length:=delta.length()
+	var rot:=Basis(Vector3.UP,-atan2(delta.z,delta.x))
+	add_piece(finale_root,mid+Vector3.UP*0.18,Vector3(length,0.36,0.26),IVORY,0.35,rot)
+	gold(finale_root,mid+Vector3.UP*0.38,Vector3(length,0.045,0.18),rot)
+	var count:=maxi(1,ceili(length/2.3))
+	for i in range(count):
+		var p:=a.lerp(b,(float(i)+0.5)/float(count))
+		add_piece(finale_root,p+Vector3.UP*0.43,Vector3(0.24,0.78,0.24),PALE,0.35)
+		gold(finale_root,p+Vector3.UP*0.85,Vector3(0.32,0.055,0.32))
+	var size:=Vector3(length,4.0,0.25) if absf(delta.x)>absf(delta.z) else Vector3(0.25,4.0,length)
+	finale_collision(mid+Vector3.UP, size,2)
+
+func build_finale_vista() -> void:
+	finale_root=Node3D.new()
+	finale_root.name="ChronosAscent"
+	upper.add_child(finale_root)
+	var run:=FINALE_START_Z-FINALE_LANDING_Z
+	var tread:=run/float(FINALE_STAIRS)
+	var rise:=FINALE_HEIGHT/float(FINALE_STAIRS)
+	var zm:=(FINALE_START_Z+FINALE_LANDING_Z)*0.5
+	var angle:=atan(FINALE_HEIGHT/run)
+	var rot:=Basis(Vector3.RIGHT,angle)
+	var normal:=rot*Vector3.UP
+	var length:=sqrt(run*run+FINALE_HEIGHT*FINALE_HEIGHT)
+	# Visual treads have a recessed single-body nosing; the actual walkable
+	# surface meets both level floors exactly, with no jump required.
+	add_piece(finale_root,Vector3(0,FINALE_HEIGHT*0.5,zm)-normal*0.84,Vector3(FINALE_STAIR_WIDTH,1.05,length),IVORY,0.0,rot)
+	for i in range(FINALE_STAIRS):
+		var y:=rise*(float(i)+0.5)
+		var z:=FINALE_START_Z-tread*(float(i)+0.5)
+		add_piece(finale_root,Vector3(0,y-0.31,z),Vector3(tread-0.012,0.62,FINALE_STAIR_WIDTH-0.12),IVORY.lerp(PALE,0.28+float(i%3)*0.06),0.68,Basis(Vector3.UP,-PI*0.5))
+	finale_collision(Vector3(0,FINALE_HEIGHT*0.5,zm)-normal*0.15,Vector3(FINALE_STAIR_WIDTH,0.30,length),1,angle)
+	for side in [-1.0,1.0]:
+		var x:float=side*(FINALE_STAIR_WIDTH*0.5-0.13)
+		add_piece(finale_root,Vector3(x,FINALE_HEIGHT*0.5,zm)+normal*0.30,Vector3(0.26,0.60,length),IVORY,0.35,rot)
+		gold(finale_root,Vector3(x,FINALE_HEIGHT*0.5,zm)+normal*0.62,Vector3(0.17,0.045,length-0.02),rot)
+		finale_collision(Vector3(x,FINALE_HEIGHT*0.5,zm)+normal,Vector3(0.25,4.0,length),2,angle)
+		for i in range(6):
+			var f:=(float(i)+0.5)/6.0
+			var p:=Vector3(x,FINALE_HEIGHT*f,lerpf(FINALE_START_Z,FINALE_LANDING_Z,f))
+			add_piece(finale_root,p+Vector3.UP*0.48,Vector3(0.30,0.91,0.30),PALE,0.35)
+			gold(finale_root,p+Vector3.UP*0.965,Vector3(0.37,0.06,0.37))
+	# Floating foundation and open, square-tiled summit. Leave the middle
+	# clear for the hourglass, guardian and book portal, not a roof.
+	var center:=Vector3(0,FINALE_HEIGHT,FINALE_CENTER_Z)
+	var depth:=FINALE_LANDING_Z-FINALE_BACK_Z
+	for tier in range(4):
+		var inset:=float(tier)*1.1
+		add_piece(finale_root,center+Vector3.DOWN*(0.68+float(tier)*1.05),Vector3(FINALE_WIDTH-inset,1.20 if tier==0 else 1.05,depth-inset),IVORY,0.0)
+	for i in range(10):
+		for j in range(10):
+			var p:=center+Vector3((float(j)-4.5)*FINALE_WIDTH/10.0,-0.045,(float(i)-4.5)*depth/10.0)
+			add_piece(finale_root,p,Vector3(FINALE_WIDTH/10.0-0.018,0.09,depth/10.0-0.018),IVORY.lerp(PALE,float((i*7+j*3)%5)*0.055),0.44 if j in [3,4,5,6] else 0.54,Basis.IDENTITY,10)
+	finale_collision(center+Vector3.DOWN*0.52,Vector3(FINALE_WIDTH,1.04,depth))
+	for side in [-1.0,1.0]:
+		var x:float=side*FINALE_WIDTH*0.5
+		finale_rail(Vector3(x,FINALE_HEIGHT,FINALE_LANDING_Z),Vector3(x,FINALE_HEIGHT,FINALE_BACK_Z))
+		finale_rail(Vector3(side*FINALE_STAIR_WIDTH*0.5,FINALE_HEIGHT,FINALE_LANDING_Z),Vector3(x,FINALE_HEIGHT,FINALE_LANDING_Z))
+		var p:=Vector3(side*6.8,FINALE_HEIGHT,FINALE_LANDING_Z-1.8)
+		pillar(finale_root,p,5.5,0.86,true)
+		gold(finale_root,p+Vector3.UP*5.75,Vector3(1.4,0.13,1.4))
+		finale_collision(p+Vector3.UP*2.65,Vector3(1.4,5.3,1.4),2)
+	finale_rail(Vector3(-FINALE_WIDTH*0.5,FINALE_HEIGHT,FINALE_BACK_Z),Vector3(FINALE_WIDTH*0.5,FINALE_HEIGHT,FINALE_BACK_Z))
+	# Low, separated inlays sketch the future ritual circle; no opaque
+	# monument, particles, interaction or portal until the finale is agreed.
+	var inlay:=StandardMaterial3D.new()
+	inlay.albedo_color=GOLD
+	inlay.metallic=0.42
+	inlay.roughness=0.55
+	for spec in [Vector2(5.0,0.09),Vector2(4.65,0.055)]:
+		var torus:=TorusMesh.new()
+		torus.inner_radius=spec.x-spec.y*0.5
+		torus.outer_radius=spec.x+spec.y*0.5
+		torus.rings=100
+		torus.ring_segments=6
+		var band:=MeshInstance3D.new()
+		band.mesh=torus
+		band.material_override=inlay
+		band.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		finale_root.add_child(band)
+		band.position=center+Vector3.UP*0.028
+		band.scale.y=0.24
+	for i in range(8):
+		var a:=TAU*float(i)/8.0
+		var p:=center+Vector3(cos(a)*4.82,0.031,sin(a)*4.82)
+		gold(finale_root,p,Vector3(0.18,0.035,0.18),Basis(Vector3.UP,-a+PI*0.25))
+
 func build_upper() -> void:
 	night_rail_caps=Node3D.new()
 	night_rail_caps.name="NightPromenadeRails"
@@ -1995,7 +2108,7 @@ void fragment() {
 	path_segment(upper,-46.0,-56.0,8.0,true)
 	path_segment(upper,-56.0,-86.0,7.2,true)
 	upper_colliders.append(collision(Vector3(0,1,-46.0),Vector3(8.3,4,0.26),2,true))
-	upper_colliders.append(collision(Vector3(0,1,-86.0),Vector3(7.5,4,0.26),2,true))
+	build_finale_vista()
 	for i in range(8):
 		for side in [-1.0,1.0]:
 			var x: float=side*(9.5+float(i%3)*5.5)
@@ -2020,11 +2133,15 @@ void fragment() {
 			# Floating terraced foundations support the gardens.
 			for k in range(3):
 				add_piece(temple_parent,Vector3(x,-4.6-float(k)*1.4,z),Vector3(11.5-float(k)*2.4,1.35,10.4-float(k)*2.0),IVORY)
+	finale_old_columns=Node3D.new()
+	finale_old_columns.name="InvertedTerminalColumns"
+	upper.add_child(finale_old_columns)
 	for i in range(5):
 		var z:=-62.0-float(i)*7.3
+		var support:=finale_old_columns if i==4 else upper
 		for side in [-1.0,1.0]:
-			pillar(upper,Vector3(side*4.6,-0.2,z),5.5,0.8,true)
-			gold(upper,Vector3(side*4.6,5.55,z),Vector3(1.3,0.15,1.3))
+			pillar(support,Vector3(side*4.6,-0.2,z),5.5,0.8,true)
+			gold(support,Vector3(side*4.6,5.55,z),Vector3(1.3,0.15,1.3))
 	# Tall, intact arches announce the Ascended promenade.
 	for z in [-62.0,-76.6]:
 		for i in range(21):
@@ -2032,12 +2149,30 @@ void fragment() {
 			var p:=Vector3(cos(a)*4.6,5.1+sin(a)*4.6,z)
 			add_piece(upper,p,Vector3(0.77,0.75,1.0),PALE,0.0,Basis(Vector3.BACK,a-PI*0.5))
 		ring(upper,Vector3(0,5.1,z+0.52),4.6,0.12,false,false,PI)
+	# Entire swept bounds clear the stone arch (including its gold trim).
+	# Continuous metal bands also avoid overlapping segmented ring faces.
+	var band_mat:=StandardMaterial3D.new()
+	band_mat.albedo_color=GOLD
+	band_mat.metallic=0.62
+	band_mat.roughness=0.38
 	for i in range(3):
 		var relic:=Node3D.new()
+		relic.name="FreeOrbit%d" % i
 		upper.add_child(relic)
-		relic.position=Vector3(0,9.8+float(i)*0.6,-79.0)
+		relic.position=Vector3(0,ALLEY_RING_Y+float(i)*0.6,ALLEY_RING_Z)
 		living_rings.append(relic)
-		ring(relic,Vector3.ZERO,3.6+float(i)*1.05,0.14,false)
+		var r:=3.6+float(i)*1.05
+		var torus:=TorusMesh.new()
+		torus.inner_radius=r-0.07
+		torus.outer_radius=r+0.07
+		torus.rings=96
+		torus.ring_segments=8
+		var band:=MeshInstance3D.new()
+		band.mesh=torus
+		band.material_override=band_mat
+		band.rotation.x=PI*0.5
+		band.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		relic.add_child(band)
 	# An arrival seal matching the lower one, but with a warm intact inlay.
 	night_seal=Node3D.new()
 	night_seal.name="DormantArrivalSeal"
@@ -2416,7 +2551,10 @@ func hint_text(world_pos: Vector3) -> String:
 	if can_act(world_pos):
 		return "Bind the floating stone" if stage<2 else ("Return to the Fallen world" if flipped else "Ascend to the world of Light")
 	if flipped:
-		return "CHAPTER II  ·  THE INVERTED REALM" if to_local(world_pos).z>-82.0 else "The city awaits..."
+		var p:=to_local(world_pos)
+		if p.z<FINALE_LANDING_Z: return "CHAPTER II  ·  THE SANCTUARY OF TIME"
+		if p.z<-82.0: return "Ascend to the sanctuary"
+		return "CHAPTER II  ·  THE INVERTED REALM"
 	return "Follow the ancient passage" if stage<2 else "Reach the gravity sanctuary"
 
 
