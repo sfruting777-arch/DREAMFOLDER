@@ -1,5 +1,5 @@
 extends Node3D
-# Each guardian rises on its own vertical axis, then settles once.
+# Rise outside the lateral rail, glide over it, then settle on the summit.
 # No physics-driven animation or per-particle nodes.
 const MODEL=preload("res://assets/statues/chronos_oracle.glb")
 const STONE_SOUND=preload("res://assets/audio/sfx/gravity_stone_resonance.ogg")
@@ -25,11 +25,11 @@ var sigil_materials: Array[BaseMaterial3D]=[]
 var sigil_charge:=0.0
 var key_offset:=KEY_OFFSET
 
-func setup(landing: Vector3,side: float=1.0) -> void:
+func setup(landing: Vector3,side: float=1.0,edge_x: float=10.0) -> void:
 	name="ChronosGuardianLeft" if side<0.0 else "ChronosGuardianRight"
 	key_offset=Vector3(-side*5.5,1.6,side*4.5)
 	target=landing
-	emerge=landing-Vector3.UP*10.0
+	emerge=Vector3(side*(edge_x+3.5),landing.y-10.0,landing.z)
 	model=MODEL.instantiate() as Node3D
 	model.name="PersonalGuardian"
 	add_child(model)
@@ -54,7 +54,7 @@ func setup(landing: Vector3,side: float=1.0) -> void:
 				mat.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 				mat.emission_enabled=true
 				mat.emission_operator=BaseMaterial3D.EMISSION_OP_MULTIPLY
-				mat.emission=Color("#ffcf79")
+				mat.emission=Color("#ff9d24")
 				mat.emission_texture=SIGIL_MASK
 				mat.emission_energy_multiplier=0.0
 				mesh.set_surface_override_material(surface,mat)
@@ -118,11 +118,7 @@ func advance(t: float) -> void:
 	elapsed=clampf(t,0.0,DURATION)
 	model.visible=elapsed>=0.65
 	sculpture_key.visible=model.visible
-	var lift:=smoothstep(0.65,7.15,elapsed)
-	var fall:=pow(clampf((elapsed-7.15)/(IMPACT_AT-7.15),0.0,1.0),2.2)
-	var foot:=emerge.lerp(target+Vector3.UP*2.25,lift)
-	foot.y=lerpf(foot.y,target.y,fall)
-	model.position=foot+Vector3.UP*(HEIGHT*0.5)
+	model.position=foot_at(elapsed)+Vector3.UP*(HEIGHT*0.5)
 	sculpture_key.position=model.position+key_offset
 	if elapsed>=IMPACT_AT and not landed:
 		landed=true
@@ -138,10 +134,22 @@ func advance(t: float) -> void:
 		var size:=0.55+dust_age*(0.7+0.15*sin(float(i)*3.2))
 		dust.multimesh.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3.ONE*size),Vector3(cos(a)*r,h,sin(a)*r)))
 
+func foot_at(t: float) -> Vector3:
+	var lift:=smoothstep(0.65,4.75,t)
+	var glide:=smoothstep(4.75,7.15,t)
+	var fall:=pow(clampf((t-7.15)/(IMPACT_AT-7.15),0.0,1.0),2.2)
+	var raised:=Vector3(emerge.x,target.y+2.65,emerge.z)
+	var foot:=emerge.lerp(raised,lift).lerp(target+Vector3.UP*2.65,glide)
+	foot.y=lerpf(foot.y,target.y,fall)
+	return foot
+
 func forehead_world() -> Vector3:
 	return model.to_global(SIGIL_POINT)
 
-func set_charge(value: float) -> void:
+func set_charge(value: float,clock: float=0.0,settle: float=0.0) -> void:
 	sigil_charge=clampf(value,0.0,1.0)
+	# Avoid clipping the gold into white in the filmic tonemapper.
+	var pulse:=0.36+0.19*sin(clock*TAU/3.2)
+	var energy:=sigil_charge*lerpf(0.95,pulse,settle)
 	for mat in sigil_materials:
-		mat.emission_energy_multiplier=3.2*sigil_charge
+		mat.emission_energy_multiplier=energy

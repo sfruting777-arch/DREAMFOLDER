@@ -114,6 +114,11 @@ var terrace_colliders: Array[CollisionShape3D]=[]
 var terrace_visual_records: Array=[]
 var upper_distant_batches: Array[MultiMeshInstance3D]=[]
 var upper_distant_mode:=false
+var lower_skyline_mat: ShaderMaterial
+var lower_skyline_batches: Array=[]
+var lower_skyline_mode:=false
+var summit_budget:=false
+var summit_distant_batches: Array[MultiMeshInstance3D]=[]
 var shared_rock: ArrayMesh
 var rock_variants: Array[ArrayMesh]=[]
 var garden_batches: Array[MultiMeshInstance3D]=[]
@@ -394,6 +399,12 @@ void fragment() {
 	ALBEDO=tint.rgb*vec3(0.69,0.79,0.92)*shade*(0.88+grain*0.20)*seam;
 }"""
 	upper_preview_mat.set_shader_parameter("mineral_map",mineral_map)
+	# One filtered mineral sample and coarse seams for distant day masonry.
+	# Keep the actual geometry and colors, with sunlight but no shadow sampling.
+	lower_skyline_mat=ShaderMaterial.new()
+	lower_skyline_mat.shader=Shader.new()
+	lower_skyline_mat.shader.code=upper_preview_mat.shader.code.replace("unshaded, cull_back, shadows_disabled","cull_back, shadows_disabled").replace("tint.rgb*vec3(0.69,0.79,0.92)*shade*(0.88+grain*0.20)*seam","tint.rgb*(0.82+grain*0.20)*seam; ROUGHNESS=0.91; SPECULAR=0.12")
+	lower_skyline_mat.set_shader_parameter("mineral_map",mineral_map)
 	# A separate daylight material: filtered mineral grain, matte ivory
 	# rather than harsh derivative-based relief and reflective-looking walls.
 	ascended_stone_mat=ShaderMaterial.new()
@@ -600,6 +611,14 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_3=0.52
 
 func set_light(t: float) -> void:
+	if t<0.95 and summit_budget: set_summit_budget(false)
+	var skyline:=t>0.90
+	if skyline!=lower_skyline_mode:
+		lower_skyline_mode=skyline
+		for record in lower_skyline_batches:
+			var mesh: MultiMeshInstance3D=record[0]
+			mesh.material_override=lower_skyline_mat if skyline else record[1]
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if skyline else record[2]
 	env.ambient_light_energy=lerpf(0.30,0.50,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
 	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
@@ -620,7 +639,7 @@ func set_light(t: float) -> void:
 	night_amount=1.0-t
 	# The lower city only needs nearby detailed shadows. The inverted skyline
 	# uses the lite stone shader until it becomes the active world.
-	sun.directional_shadow_max_distance=lerpf(43.0,85.0,t)
+	sun.directional_shadow_max_distance=55.0 if summit_budget else lerpf(43.0,85.0,t)
 	# Give the near path a larger share of the two dark-world shadow splits.
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
@@ -728,6 +747,8 @@ func flush_batches() -> void:
 		if kind in [0,10] and (data[0]==upper or upper.is_ancestor_of(data[0])):
 			upper_distant_batches.append(mesh)
 		data[0].add_child(mesh)
+		if (data[0]==lower or lower.is_ancestor_of(data[0])) and mesh.material_override in [ruin_mat,fragment_mat,floor_mat]:
+			lower_skyline_batches.append([mesh,mesh.material_override,mesh.cast_shadow])
 	batches.clear()
 
 func tile_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3) -> void:
@@ -1993,7 +2014,28 @@ func build_terrace_cascades() -> void:
 				append_curtain(st,edge,6.3,false)
 		finish_curtain(inner,st)
 
+func set_summit_budget(enabled: bool) -> void:
+	if enabled==summit_budget: return
+	summit_budget=enabled
+	sun.directional_shadow_max_distance=55.0 if enabled else lerpf(43.0,85.0,1.0-night_amount)
+	if enabled:
+		# Only entire batches at least 25m behind the summit entrance.
+		# Never replace the arches nearby, the ritual, or the player's floor.
+		for mesh in upper_distant_batches:
+			var bounds: AABB=mesh.global_transform*mesh.multimesh.get_aabb()
+			if bounds.position.z>global_position.z-75.0:
+				summit_distant_batches.append(mesh)
+				mesh.material_override=lower_skyline_mat
+				mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	else:
+		for mesh in summit_distant_batches:
+			mesh.material_override=ascended_stone_mat if not upper_distant_mode else upper_preview_mat
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not upper_distant_mode else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		summit_distant_batches.clear()
+
 func update_light_seal(world_pos: Vector3,delta: float) -> void:
+	var z:=to_local(world_pos).z
+	set_summit_budget(flipped and active!=2 and z<(FINALE_LANDING_Z+2.0 if not summit_budget else FINALE_LANDING_Z+5.0))
 	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.update_presence(world_pos,delta)
 	if is_instance_valid(light_seal):
 		light_seal.set_presence(flipped and (can_act(world_pos) or active==2),delta)
@@ -2061,11 +2103,11 @@ func build_finale_vista() -> void:
 	for side in [-1.0,1.0]:
 		var guardian:=CHRONOS_GUARDIAN.new()
 		finale_root.add_child(guardian)
-		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side)
+		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5)
 		chronos_guardians.append(guardian)
 	chronos_finale=CHRONOS_FINALE.new()
 	finale_root.add_child(chronos_finale)
-	chronos_finale.setup(BOOK_LANDING)
+	chronos_finale.setup(BOOK_LANDING,FINALE_BACK_Z)
 	var depth:=FINALE_LANDING_Z-FINALE_BACK_Z
 	for tier in range(4):
 		var inset:=float(tier)*1.1
@@ -2079,10 +2121,6 @@ func build_finale_vista() -> void:
 		var x:float=side*FINALE_WIDTH*0.5
 		finale_rail(Vector3(x,FINALE_HEIGHT,FINALE_LANDING_Z),Vector3(x,FINALE_HEIGHT,FINALE_BACK_Z))
 		finale_rail(Vector3(side*FINALE_STAIR_WIDTH*0.5,FINALE_HEIGHT,FINALE_LANDING_Z),Vector3(x,FINALE_HEIGHT,FINALE_LANDING_Z))
-		var p:=Vector3(side*6.8,FINALE_HEIGHT,FINALE_LANDING_Z-1.8)
-		pillar(finale_root,p,5.5,0.86,true)
-		gold(finale_root,p+Vector3.UP*5.75,Vector3(1.4,0.13,1.4))
-		finale_collision(p+Vector3.UP*2.65,Vector3(1.4,5.3,1.4),2)
 	finale_rail(Vector3(-FINALE_WIDTH*0.5,FINALE_HEIGHT,FINALE_BACK_Z),Vector3(FINALE_WIDTH*0.5,FINALE_HEIGHT,FINALE_BACK_Z))
 	# Low, separated inlays sketch the future ritual circle; no opaque
 	# monument, particles, interaction or portal until the finale is agreed.
@@ -2499,7 +2537,11 @@ func advance(delta: float) -> void:
 		engine_light.light_energy=0.0
 		for i in range(engine_gimbals.size()):
 			engine_gimbals[i].rotation+=Vector3(0.16,-0.128,0.072)*delta
-	if active<0: return
+	if active<0:
+		if flipped and is_instance_valid(chronos_finale) and chronos_finale.portal_ready:
+			for guardian in chronos_guardians:
+				guardian.set_charge(1.0,elapsed,1.0)
+		return
 	age+=delta
 	if active==5:
 		if hourglass.finished:
@@ -2508,7 +2550,7 @@ func advance(delta: float) -> void:
 			var sigil_power:=smoothstep(CHRONOS_FINALE.SOLAR_ARRIVE-0.25,CHRONOS_FINALE.RETURN_START,ritual_time)
 			for guardian in chronos_guardians:
 				guardian.advance(ritual_time)
-				guardian.set_charge(sigil_power)
+				guardian.set_charge(sigil_power,elapsed,smoothstep(CHRONOS_FINALE.BOOK_OPEN,CHRONOS_FINALE.BOOK_READY,ritual_time))
 				signs.append(guardian.forehead_world())
 			if chronos_guardians[0].landed and guardian_colliders.is_empty():
 				for site in [GUARDIAN_LEFT,GUARDIAN_RIGHT]:

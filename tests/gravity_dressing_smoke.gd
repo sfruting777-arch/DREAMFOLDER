@@ -189,8 +189,9 @@ func run() -> void:
 	for mesh in sunny.light_terraces.get_children():
 		if not verify(mesh.material_override==sunny.ascended_stone_mat,"all terrace batches use the new matte daylight stone"): return
 	var space: PhysicsDirectSpaceState3D=preview.get_world_3d().direct_space_state
-	if not verify(sunny.finale_root.visible and not sunny.finale_old_columns.visible and sunny.finale_colliders.size()>=10,"daylight opens the finale ascent and replaces the dangling end columns"): return
+	if not verify(sunny.finale_root.visible and not sunny.finale_old_columns.visible and sunny.finale_colliders.size()>=9,"daylight opens the finale ascent and replaces the dangling end columns"): return
 	for c in sunny.finale_colliders:
+		if not verify(not (absf(absf(c.global_position.x)-6.8)<0.05 and absf(sunny.to_local(c.global_position).z-(sunny.FINALE_LANDING_Z-1.8))<0.05),"removed summit columns have no invisible collision"): return
 		if not verify(not c.disabled and sunny.upper_colliders.has(c),"finale uses the existing light-world collision switching"): return
 	for i in range(sunny.living_rings.size()):
 		var pivot: Node3D=sunny.living_rings[i]
@@ -314,6 +315,14 @@ func run() -> void:
 	if not verify(absf(hourglass.rotor.rotation.z)>1.0 and sunny.is_busy() and sunny.flipped,"assembled clock rotates while the hero remains safely on the light platform"): return
 	sunny.advance(6.0)
 	if not verify(hourglass.finished and sunny.is_busy() and hourglass.rotor.position.y>=hourglass.REST_HEIGHT-0.01 and hourglass.corona.visible_instance_count==0,"clock parks above the ritual circle before guardian arrival"): return
+	# Reduced distant lighting is reversible and never affects the source meshes.
+	if not verify(sunny.lower_skyline_mode and sunny.lower_skyline_batches.size()>10,"inactive overhead city uses the light skyline budget"): return
+	for record in sunny.lower_skyline_batches:
+		if not verify(record[0].material_override==sunny.lower_skyline_mat and record[0].cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"distant masonry preserves its mesh but skips shadow rendering"): return
+	sunny.update_light_seal(sunny.to_global(Vector3(0,sunny.FINALE_HEIGHT+0.87,sunny.FINALE_CENTER_Z)),0.0)
+	if not verify(sunny.summit_budget and sunny.sun.directional_shadow_max_distance==55.0 and not sunny.summit_distant_batches.is_empty(),"summit reduces distant shadow and shader cost"): return
+	sunny.update_light_seal(sunny.to_global(Vector3(0,0.87,-65)),0.0)
+	if not verify(not sunny.summit_budget and sunny.sun.directional_shadow_max_distance==85.0 and sunny.summit_distant_batches.is_empty(),"leaving summit restores full daylight detail"): return
 	var guardians: Array=sunny.chronos_guardians
 	var ritual=sunny.chronos_finale
 	if not verify(guardians.size()==2 and not ritual.book.visible and not ritual.portal_ready,"two guardians and a hidden book wait for the assembled clock"): return
@@ -335,7 +344,12 @@ func run() -> void:
 	sunny.advance(3.0)
 	preview.update_gravity_camera(0.016)
 	for guardian in guardians:
-		if not verify(guardian.model.visible and not guardian.landed and is_equal_approx(guardian.model.position.z,guardian.target.z) and is_equal_approx(guardian.model.position.x,guardian.target.x) and guardian.model.position.y<guardian.target.y+guardian.HEIGHT*0.5,"each guardian rises vertically beneath its landing site"): return
+		if not verify(guardian.model.visible and not guardian.landed and is_equal_approx(guardian.model.position.z,guardian.target.z) and absf(guardian.model.position.x)>sunny.FINALE_WIDTH*0.5+2.5,"each guardian rises outside the lateral rail"): return
+		for i in range(101):
+			var foot: Vector3=guardian.foot_at(guardian.IMPACT_AT*float(i)/100.0)
+			if not verify(absf(foot.x)>sunny.FINALE_WIDTH*0.5+2.4 or foot.y>=sunny.FINALE_HEIGHT-0.001,"statue never enters platform from beneath"): return
+			if absf(absf(foot.x)-sunny.FINALE_WIDTH*0.5)<2.5:
+				if not verify(foot.y>=sunny.FINALE_HEIGHT+1.0,"statue base clears lateral railing"): return
 		# Camera bounds use the true two-guardian wide shot in portrait.
 		preview.update_chronos_camera(0.46)
 		var local: Vector3=preview.chronos_camera.global_transform.affine_inverse()*guardian.model.global_position
@@ -358,12 +372,21 @@ func run() -> void:
 		var beam_end: Vector3=ray.global_position+ray.global_basis.y*ritual.beam_cores[i].scale.y*0.5
 		if not verify(beam_end.distance_to(guardians[i].forehead_world())<0.04,"sun ray terminates exactly on the modeled forehead sign"): return
 	sunny.advance(2.7)
-	if not verify(ritual.book.visible and not ritual.portal.visible and ritual.book.position.y<sunny.BOOK_LANDING.y and ritual.closed_pages.visible and is_equal_approx(ritual.book.rotation.y,PI*0.5) and is_equal_approx(ritual.covers[0].rotation.y,PI*0.5) and is_equal_approx(ritual.covers[1].rotation.y,-PI*0.5),"closed book rises through the center from below the platform"): return
+	if not verify(ritual.book.visible and not ritual.portal.visible and ritual.closed_pages.visible and is_equal_approx(ritual.book.rotation.y,PI*0.5) and is_equal_approx(ritual.covers[0].rotation.y,PI*0.5) and is_equal_approx(ritual.covers[1].rotation.y,-PI*0.5),"book arrives completely closed"): return
+	for i in range(101):
+		var foot: Vector3=ritual.book_foot_at(lerpf(ritual.BOOK_RISE,ritual.BOOK_SEAT,float(i)/100.0))
+		if not verify(foot.z<sunny.FINALE_BACK_Z-0.6 or foot.y>=sunny.FINALE_HEIGHT-0.001,"closed book never passes through platform"): return
+		if absf(foot.z-sunny.FINALE_BACK_Z)<0.6:
+			if not verify(foot.y>=sunny.FINALE_HEIGHT+1.0,"closed book clears rear railing"): return
 	sunny.advance(4.0)
 	if not verify(ritual.portal.visible and not ritual.portal_ready,"book covers unfold into the luminous portal"): return
 	sunny.advance(3.0)
 	preview.update_gravity_camera(0.016)
 	if not verify(ritual.portal_ready and ritual.book.position.is_equal_approx(sunny.BOOK_LANDING) and not sunny.is_busy() and preview.camera.current and not preview.chronos_camera.current,"portal opens on the marked centerline and movement returns"): return
+	var gold_before: float=guardians[0].sigil_materials[0].emission_energy_multiplier
+	sunny.advance(0.8)
+	var gold_after: float=guardians[0].sigil_materials[0].emission_energy_multiplier
+	if not verify(gold_after>=0.16 and gold_after<=0.56 and not is_equal_approx(gold_before,gold_after) and guardians[0].sigil_materials[0].emission.b<0.2,"after ritual, original forehead sigil remains warm gold and pulses"): return
 	if not verify(not sunny.can_awaken_time(ritual_pos) and not sunny.begin(ritual_pos),"completed ritual cannot restart accidentally"): return
 	preview.player.global_position=original_position
 	preview.player.velocity=Vector3.ZERO

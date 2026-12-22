@@ -1199,11 +1199,13 @@ func update_chronos_camera(aspect: float) -> void:
 	var glass_pose:=Transform3D(Basis.IDENTITY,shot_pos).looking_at(target)
 	# Wide centerline shot includes both oracles in portrait and landscape.
 	var guardian_target:=gravity.to_global(Vector3(0,gravity.FINALE_HEIGHT+6.7,gravity.FINALE_CENTER_Z))
-	var wide_fov:=80.0
-	var wide_tan:=tan(deg_to_rad(wide_fov*0.5))*0.90
-	var guardian_distance:=maxf(19.5,9.3/(wide_tan*maxf(aspect,0.25))+2.0)
-	var guardian_pose:=Transform3D(Basis.IDENTITY,guardian_target+Vector3(0,6.0,guardian_distance)).looking_at(guardian_target)
 	var rt:=t-glass.DURATION
+	var arrival:=1.0-smoothstep(4.75,8.3,rt)
+	var wide_fov:=lerpf(80.0,91.0,arrival)
+	var wide_tan:=tan(deg_to_rad(wide_fov*0.5))*0.90
+	var guardian_distance:=maxf(19.5,lerpf(9.3,16.0,arrival)/(wide_tan*maxf(aspect,0.25))+2.0)
+	guardian_target.y-=arrival*3.4
+	var guardian_pose:=Transform3D(Basis.IDENTITY,guardian_target+Vector3(0,6.0,guardian_distance)).looking_at(guardian_target)
 	var transfer:=smoothstep(glass.DURATION-0.15,glass.DURATION+1.3,t)
 	var pose:=glass_pose.interpolate_with(guardian_pose,transfer)
 	var shot_fov:=lerpf(fov,wide_fov,transfer)

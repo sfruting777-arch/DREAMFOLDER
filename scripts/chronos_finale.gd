@@ -21,6 +21,7 @@ var closed_pages: MeshInstance3D
 var portal: MeshInstance3D
 var portal_mat: ShaderMaterial
 var book_target:=Vector3.ZERO
+var book_emerge:=Vector3.ZERO
 var portal_ready:=false
 var phase:=0.0
 var sun_sound: AudioStreamPlayer3D
@@ -58,9 +59,10 @@ func audio(label: String,stream: AudioStream,volume: float,pitch: float) -> Audi
 	add_child(a)
 	return a
 
-func setup(target: Vector3) -> void:
+func setup(target: Vector3,back_edge: float) -> void:
 	name="ChronosEnergyAndPortal"
 	book_target=target
+	book_emerge=Vector3(target.x,target.y-7.6,back_edge-3.4)
 	var rod:=CylinderMesh.new()
 	rod.top_radius=1.0
 	rod.bottom_radius=1.0
@@ -110,7 +112,7 @@ func make_book() -> void:
 	book=Node3D.new()
 	book.name="DreamfoldBook"
 	add_child(book)
-	book.position=book_target-Vector3.UP*7.6
+	book.position=book_emerge
 	book.hide()
 	var leather:=solid(Color("#564027"),0.72,0.08)
 	var page:=solid(Color("#e8d7b2"),0.83)
@@ -213,14 +215,13 @@ func advance(t: float,solar_world: Vector3,signs: Array[Vector3],clock_world: Ve
 		open_fired=true
 		opening_sound.play()
 	book.visible=t>=BOOK_RISE
-	var lift:=smoothstep(BOOK_RISE,BOOK_SEAT,t)
 	var turn:=smoothstep(BOOK_OPEN,BOOK_OPEN+0.75,t)
 	var opening:=smoothstep(BOOK_OPEN+0.65,BOOK_READY,t)
 	var fold_angle:=lerpf(PI*0.5,0.0,opening)
 	book.rotation.y=lerpf(PI*0.5,0.0,turn)
 	# Compensate for the spine pivot so the shut volume rises centered.
 	var center_offset:=Basis(Vector3.UP,book.rotation.y)*Vector3(0,0,1.48*sin(fold_angle))
-	book.position=book_target-Vector3.UP*7.6*(1.0-lift)-center_offset
+	book.position=book_foot_at(t)-center_offset
 	closed_pages.visible=opening<0.20
 	closed_pages.scale.x=maxf(0.01,1.0-opening*5.0)
 	for i in range(2):
@@ -230,3 +231,13 @@ func advance(t: float,solar_world: Vector3,signs: Array[Vector3],clock_world: Ve
 	portal.visible=opening>0.10
 	portal_mat.set_shader_parameter("reveal",opening)
 	portal_ready=t>=BOOK_READY
+
+
+func book_foot_at(t: float) -> Vector3:
+	var lift:=smoothstep(BOOK_RISE,BOOK_RISE+1.55,t)
+	var glide:=smoothstep(BOOK_RISE+1.55,BOOK_SEAT-0.40,t)
+	var fall:=smoothstep(BOOK_SEAT-0.40,BOOK_SEAT,t)
+	var above_edge:=Vector3(book_emerge.x,book_target.y+1.85,book_emerge.z)
+	var foot:=book_emerge.lerp(above_edge,lift).lerp(book_target+Vector3.UP*1.85,glide)
+	foot.y=lerpf(foot.y,book_target.y,fall)
+	return foot
