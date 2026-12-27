@@ -95,10 +95,28 @@ var title_label: Label
 var camera_debug: Label
 var debug_timer := 0.0
 var elapsed := 0.0
+# Browser-only rendering budget; Xogot retains its original visual settings.
+@export var force_web_profile := false
+var web_profile := false
+const WEB_SCALES := [0.85, 0.72, 0.60]
+var web_quality := 0
+var web_sample_time := 0.0
+var web_fast_samples := 0
+var web_slow_samples := 0
+var touch_down: Dictionary = {}
+var look_last := Vector2.ZERO
+var mouse_guard_until := 0
 var cloud_bank: Node3D
 var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
+	web_profile = OS.has_feature("web") or force_web_profile
+	if web_profile:
+		Engine.max_fps = 60
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		update_web_resolution()
+		get_window().size_changed.connect(update_web_resolution)
+		get_window().size_changed.connect(clear_touch_state)
 	rng.seed = 7105
 	stone = material(Color("#a38b6d"))
 	dark_stone = material(Color("#66584c"))
@@ -189,8 +207,10 @@ func build_environment() -> void:
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
 	# Keep near cascade distances while extending the last cascade to the city.
-	sun.directional_shadow_max_distance = 175.0
-	sun.directional_shadow_split_1 = 0.055
+	sun.directional_shadow_max_distance = 55.0 if web_profile else 175.0
+	if web_profile:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = 0.24 if web_profile else 0.055
 	sun.directional_shadow_split_2 = 0.109
 	sun.directional_shadow_split_3 = 0.272
 	var cloud := MeshInstance3D.new()
@@ -246,15 +266,17 @@ func build_cloud_banks() -> void:
 				var w := crng.randf_range(26.0, 38.0) + lane * 7.0
 				var h := w * crng.randf_range(0.48, 0.61)
 				var y := -10.5 - lane * 1.5 + crng.randf_range(-3.0, 2.0)
+				var tex_index := crng.randi_range(0,mats.size()-1)
+				if web_profile and lane>0 and row%2==1: continue
 				var puff := MeshInstance3D.new()
 				var quad := QuadMesh.new()
 				quad.size = Vector2(w,h)
 				puff.mesh = quad
-				puff.material_override = mats[crng.randi_range(0,mats.size()-1)]
+				puff.material_override = mats[tex_index]
 				puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				cloud_bank.add_child(puff)
 				puff.position = Vector3(x,y,z)
-				puff.extra_cull_margin = w
+				puff.extra_cull_margin = w*0.5+5.0 if web_profile else w
 	# The cloud deck stretches to the horizon; all banks drift together slowly.
 
 func build_bridge() -> void:
@@ -285,6 +307,7 @@ func build_bridge() -> void:
 	hinge.rotation.x = fold_angle
 	# Final landmark: the physical Gates of Time.
 	time_gate = TIME_GATE.new()
+	time_gate.web_profile = web_profile
 	time_gate.position = Vector3(0,0,-81)
 	add_child(time_gate)
 
@@ -704,10 +727,7 @@ func reset_player() -> void:
 	camera.fov = 72.0
 	hero_state = ""
 	play_hero(IDLE_CLIP, 1.0)
-	move_id = -1
-	look_id = -1
-	fold_id = -1
-	move_vector = Vector2.ZERO
+	clear_touch_state()
 
 # Temporary development entry point; the complete Chapter I is still playable.
 func start_gravity_test(light_preview: bool=false) -> void:
@@ -963,6 +983,8 @@ func build_hud() -> void:
 	controls.offset_bottom=-12
 
 func clear_touch_state() -> void:
+	touch_down.clear()
+	look_last = Vector2.ZERO
 	move_id = -1
 	look_id = -1
 	fold_id = -1
@@ -1016,66 +1038,113 @@ func fold_hit(pos: Vector2) -> bool:
 		return is_instance_valid(fold_label) and fold_label.available and gravity.can_act(player.global_position) and fold_label.get_global_rect().has_point(pos)
 	return is_instance_valid(fold_label) and fold_label.available and ((can_fold() and not opened and not finished) or can_open_gate()) and fold_label.get_global_rect().has_point(pos)
 
+func release_touch(id: int) -> void:
+	touch_down.erase(id)
+	if id==move_id:
+		move_id=-1
+		move_vector=Vector2.ZERO
+	if id==look_id: look_id=-1
+	if id==fold_id: fold_id=-1
+
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player): return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_current_chapter()
 		if event.keycode == KEY_ESCAPE: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		var vs := get_viewport().get_visible_rect().size
-		if fold_hit(event.position):
-			request_action()
-		elif not (event.position.x>vs.x-185 and event.position.y<80):
-			Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		look(event.relative,0.0024)
+	# Mobile browsers can emit synthetic mouse events after touch events.
+	if event is InputEventMouse:
+		if event.device==InputEvent.DEVICE_ID_EMULATION or not touch_down.is_empty() or Time.get_ticks_msec()<mouse_guard_until: return
+		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+			var vs := get_viewport().get_visible_rect().size
+			if fold_hit(event.position):
+				request_action()
+			elif not (event.position.x>vs.x-185 and event.position.y<80):
+				Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+		if event is InputEventMouseMotion and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:
+			look(event.relative,0.0024)
+		return
 	if event is InputEventScreenTouch:
+		mouse_guard_until=Time.get_ticks_msec()+350
 		var vs := get_viewport().get_visible_rect().size
 		if event.pressed:
-			# A fresh press with a reused touch index must not inherit a stale gesture.
-			if event.index == move_id:
-				move_id = -1
-				move_vector = Vector2.ZERO
-			if event.index == look_id: look_id = -1
-			if event.index == fold_id: fold_id = -1
+			release_touch(event.index)
+			touch_down[event.index]=true
+			if Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 			if is_instance_valid(gravity) and chapter_one_button.get_global_rect().has_point(event.position):
 				reset_level()
 				return
 			if event.position.x>vs.x-125 and event.position.y<80:
 				reset_current_chapter()
 				return
-			if fold_hit(event.position):
+			if fold_hit(event.position) and fold_id<0:
 				fold_id=event.index
 				fold_origin=event.position
 			elif event.position.x<vs.x*0.5:
-				if move_id==-1:
+				if move_id<0:
 					move_id=event.index
 					move_origin=event.position
-			else:
-				# A new right-side press always reclaims camera control.
+			elif look_id<0:
 				look_id=event.index
+				look_last=event.position
 		else:
-			if event.index==move_id:
-				move_id=-1
-				move_vector=Vector2.ZERO
-			if event.index==look_id: look_id=-1
-			if event.index==fold_id:
-				if not event.canceled: request_action()
-				fold_id=-1
+			var activate: bool=event.index==fold_id and not event.canceled
+			release_touch(event.index)
+			if activate: request_action()
+		return
 	if event is InputEventScreenDrag:
+		mouse_guard_until=Time.get_ticks_msec()+350
+		if not touch_down.has(event.index):
+			# Preserve native overlay recovery, but never acquire a second
+			# finger mid-gesture or revive a canceled browser touch.
+			if not web_profile and touch_down.is_empty() and look_id<0 and event.position.x>=get_viewport().get_visible_rect().size.x*0.5:
+				touch_down[event.index]=true
+				look_id=event.index
+				look_last=event.position
+			return
 		if event.index==move_id:
 			move_vector=((event.position-move_origin)/75.0).limit_length(1.0)
 		elif event.index==look_id:
-			look(event.relative,0.0035)
+			var motion: Vector2=event.position-look_last
+			look_last=event.position
+			if web_profile:
+				# Absolute, per-finger positions avoid unreliable relative
+				# motion and huge jumps when browser focus or touch IDs change.
+				var visible_size:=get_viewport().get_visible_rect().size
+				var short_side:=maxf(1.0,minf(visible_size.x,visible_size.y))
+				if motion.length()>short_side*0.24: return
+				motion*=720.0/short_side
+				look(motion,0.0026)
+			else:
+				look(event.relative,0.0035)
 		elif event.index==fold_id:
 			if absf(event.position.y-fold_origin.y)>30:
+				fold_id=-1
 				request_action()
-		elif event.position.x>=get_viewport().get_visible_rect().size.x*0.5:
-			# Some host overlays swallow the initial press after resuming.
-			# Recover the look gesture from an otherwise unclaimed drag.
-			look_id=event.index
-			look(event.relative,0.0035)
+
+func update_web_resolution() -> void:
+	var size:=Vector2(get_window().size)
+	var pixels:=maxf(1.0,size.x*size.y)
+	# Limit high-DPI 3D pixel load without changing the HUD or touch coordinates.
+	var cap:=sqrt(1000000.0/pixels)
+	get_viewport().scaling_3d_scale=clampf(minf(WEB_SCALES[0],cap)*WEB_SCALES[web_quality]/WEB_SCALES[0],0.25,1.0)
+
+func update_web_budget(delta: float) -> void:
+	if not web_profile: return
+	web_sample_time+=delta
+	if web_sample_time<2.0: return
+	web_sample_time=0.0
+	var fps:=Engine.get_frames_per_second()
+	web_slow_samples=web_slow_samples+1 if fps<48 else 0
+	web_fast_samples=web_fast_samples+1 if fps>=58 else 0
+	var next:=web_quality
+	if web_slow_samples>=2: next=mini(web_quality+1,WEB_SCALES.size()-1)
+	elif web_fast_samples>=5: next=maxi(web_quality-1,0)
+	if next!=web_quality:
+		web_quality=next
+		web_slow_samples=0
+		web_fast_samples=0
+		update_web_resolution()
 
 func look(relative: Vector2, sensitivity: float) -> void:
 	if is_instance_valid(gravity) and (gravity.cinematic() or gravity.active==5): return
@@ -1086,8 +1155,10 @@ func update_camera_debug() -> void:
 	var p := camera.global_position
 	var heading := fposmod(-rad_to_deg(yaw),360.0)
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
+	if web_profile: camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
 
 func _process(delta: float) -> void:
+	update_web_budget(delta)
 	if is_instance_valid(gravity):
 		fold_magic.update_spell(delta,minf(gravity.age,FOLD_DURATION),not gravity.is_busy() or gravity.age>FOLD_DURATION)
 		exit_fade=maxf(0.0,exit_fade-delta*0.9)
@@ -1125,6 +1196,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 			child.process_mode=Node.PROCESS_MODE_DISABLED
 	time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
 	gravity=GRAVITY_CHAPTER.new()
+	gravity.web_profile=web_profile
 	gravity.position=Vector3(0,0,-380.0)
 	add_child(gravity)
 	if light_preview and not gravity.prepare_light_preview():

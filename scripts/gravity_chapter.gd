@@ -188,6 +188,8 @@ var loose_entries: Array=[]
 var loose_groups: Array=[]
 var loose_clearance_bounds: Array[AABB]=[]
 var elapsed := 0.0
+var web_profile := false
+var cosmetic_delta := 0.0
 var stage := 0
 var active := -1
 var age := 0.0
@@ -606,7 +608,8 @@ func build_lighting() -> void:
 	sun.sky_mode=DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	sun.rotation_degrees=DARK_LIGHT_ROTATION
 	sun.shadow_enabled=true
-	sun.directional_shadow_max_distance=125.0
+	sun.directional_shadow_max_distance=52.0 if web_profile else 125.0
+	if web_profile: sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_split_1=0.09
 	sun.directional_shadow_split_2=0.26
 	sun.directional_shadow_split_3=0.52
@@ -640,7 +643,7 @@ func set_light(t: float) -> void:
 	night_amount=1.0-t
 	# The lower city only needs nearby detailed shadows. The inverted skyline
 	# uses the lite stone shader until it becomes the active world.
-	sun.directional_shadow_max_distance=55.0 if summit_budget else lerpf(43.0,85.0,t)
+	sun.directional_shadow_max_distance=(36.0 if summit_budget else lerpf(32.0,52.0,t)) if web_profile else (55.0 if summit_budget else lerpf(43.0,85.0,t))
 	# Give the near path a larger share of the two dark-world shadow splits.
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
@@ -679,7 +682,7 @@ func set_light(t: float) -> void:
 		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if distant!=upper_distant_mode:
 		upper_distant_mode=distant
-		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant or web_profile else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		for mesh in upper_distant_batches:
 			mesh.material_override=upper_preview_mat if distant else ascended_stone_mat
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -2055,7 +2058,7 @@ func build_terrace_cascades() -> void:
 func set_summit_budget(enabled: bool) -> void:
 	if enabled==summit_budget: return
 	summit_budget=enabled
-	sun.directional_shadow_max_distance=55.0 if enabled else lerpf(43.0,85.0,1.0-night_amount)
+	sun.directional_shadow_max_distance=(36.0 if enabled else lerpf(32.0,52.0,1.0-night_amount)) if web_profile else (55.0 if enabled else lerpf(43.0,85.0,1.0-night_amount))
 	if enabled:
 		# Only entire batches at least 25m behind the summit entrance.
 		# Never replace the arches nearby, the ritual, or the player's floor.
@@ -2467,6 +2470,7 @@ func build_clouds() -> void:
 		mat.set_shader_parameter("cloud_texture",texture)
 		lower_materials.append(mat)
 	for i in range(24):
+		if web_profile and i%2==1: continue
 		var angle:=TAU*float(i)/24.0
 		var radius:=36.0+float(i%3)*12.0
 		var cloud:=MeshInstance3D.new()
@@ -2551,17 +2555,20 @@ func player_cinematic_position() -> Vector3:
 func advance(delta: float) -> void:
 	elapsed+=delta
 	if flipped and is_instance_valid(hourglass): hourglass.advance(delta)
-	if is_instance_valid(sky_garden): sky_garden.advance(delta)
-	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(delta)
-	if is_instance_valid(island_groves): island_groves.advance(delta)
 	update_wake(delta)
-	for i in range(floating.size()):
-		var relief:=entrance_floaters.has(floating[i])
-		var lift:=0.53 if relief else 0.32
-		floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),lift*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
-		floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),(0.18 if relief else 0.07)*sin(elapsed*0.31+i))
-	for i in range(living_rings.size() if SHOW_FREE_ORBITS else 0):
-		living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
+	cosmetic_delta+=delta
+	if not web_profile or cosmetic_delta>=1.0/30.0-0.00001:
+		if is_instance_valid(sky_garden): sky_garden.advance(cosmetic_delta)
+		if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(cosmetic_delta)
+		if is_instance_valid(island_groves): island_groves.advance(cosmetic_delta)
+		cosmetic_delta=0.0
+		for i in range(floating.size()):
+			var relief:=entrance_floaters.has(floating[i])
+			var lift:=0.53 if relief else 0.32
+			floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),lift*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
+			floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),(0.18 if relief else 0.07)*sin(elapsed*0.31+i))
+		for i in range(living_rings.size() if SHOW_FREE_ORBITS else 0):
+			living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
 	for i in range(blocks.size()):
 		if i>=stage and i!=active and not (i==1 and active==4):
 			var side:=-1.0 if i==0 else 1.0

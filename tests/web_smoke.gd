@@ -1,0 +1,80 @@
+extends SceneTree
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func verify(condition: bool, description: String) -> bool:
+	if not condition:
+		push_error("FAIL: "+description)
+		quit(1)
+		return false
+	print("PASS: "+description)
+	return true
+
+func touch(game, id: int, pos: Vector2, pressed: bool, canceled:=false) -> void:
+	var e:=InputEventScreenTouch.new()
+	e.index=id
+	e.position=pos
+	e.pressed=pressed
+	e.canceled=canceled
+	game._input(e)
+
+func drag(game, id: int, pos: Vector2, bogus_delta:=Vector2.ZERO) -> void:
+	var e:=InputEventScreenDrag.new()
+	e.index=id
+	e.position=pos
+	e.relative=bogus_delta
+	game._input(e)
+
+func run() -> void:
+	var game=load("res://scenes/bridge.tscn").instantiate()
+	game.force_web_profile=true
+	root.add_child(game)
+	await physics_frame
+	game.set_physics_process(false)
+	game.set_process(false)
+	if not verify(game.web_profile and Engine.max_fps==60 and root.msaa_3d==Viewport.MSAA_DISABLED and root.scaling_3d_scale<=0.851,"web graphics budget enabled"): return
+	if not verify(game.cloud_bank.get_child_count()==58 and game.time_gate.preview.size==Vector2i(280,374),"web cloud overdraw and live portal pixels reduced"): return
+	var vs:=root.get_visible_rect().size
+	var left:=vs*Vector2(0.35,0.65)
+	var right:=vs*Vector2(0.65,0.65)
+	var start_yaw:float=game.yaw
+	touch(game,7,left,true)
+	touch(game,11,right,true)
+	drag(game,7,left+Vector2(0,-40))
+	drag(game,11,right+Vector2(30,0),Vector2(5000,5000))
+	if not verify(game.move_id==7 and game.look_id==11 and game.move_vector.y<0 and absf(game.yaw-start_yaw)<0.2 and game.yaw<start_yaw,"independent walk and look; bogus relative deltas ignored"): return
+	var yaw:float=game.yaw
+	drag(game,7,right)
+	touch(game,15,right+Vector2(55,0),true)
+	drag(game,15,right+Vector2(100,0))
+	if not verify(game.move_id==7 and game.look_id==11 and is_equal_approx(yaw,game.yaw),"crossing center and a third finger cannot steal the camera"): return
+	drag(game,11,vs*Vector2(0.60,0.65))
+	drag(game,11,vs*Vector2(0.53,0.65))
+	drag(game,11,vs*Vector2(0.49,0.65))
+	if not verify(game.look_id==11 and not is_equal_approx(yaw,game.yaw),"look finger keeps control on left half"): return
+	var mouse:=InputEventMouseMotion.new()
+	mouse.device=InputEvent.DEVICE_ID_EMULATION
+	mouse.relative=Vector2(500,500)
+	yaw=game.yaw
+	game._input(mouse)
+	if not verify(is_equal_approx(yaw,game.yaw),"synthetic mouse ignored"): return
+	touch(game,11,right,false,true)
+	drag(game,11,right)
+	if not verify(game.look_id==-1 and game.move_id==7 and is_equal_approx(yaw,game.yaw),"cancelled look touch cannot revive or stop walking"): return
+	touch(game,15,right,false)
+	touch(game,7,left,false)
+	if not verify(game.move_vector==Vector2.ZERO and game.touch_down.is_empty(),"releasing movement stops motion"): return
+	touch(game,11,right,true)
+	drag(game,11,Vector2(0,0))
+	if not verify(is_equal_approx(yaw,game.yaw),"abnormal position jump rejected"): return
+	game.clear_touch_state()
+	if not verify(game.look_id==-1 and game.move_id==-1 and game.touch_down.is_empty(),"focus/resize clears all touches"): return
+	game.web_quality=2
+	var old_scale:float=root.scaling_3d_scale
+	game.update_web_resolution()
+	if not verify(root.scaling_3d_scale<old_scale,"lower adaptive tier reduces render scale"): return
+	game.start_gravity_test(false)
+	await physics_frame
+	if not verify(game.gravity.web_profile and game.gravity.chapter_clouds.size()==26 and game.gravity.sun.directional_shadow_max_distance<=52.0 and game.gravity.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,"Chapter II inherits web budget"): return
+	quit(0)
