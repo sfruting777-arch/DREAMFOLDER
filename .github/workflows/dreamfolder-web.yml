@@ -50,6 +50,8 @@ jobs:
           if "textures/vram_compression/import_etc2_astc=true" not in text:
               text = text.replace("[rendering]\n", "[rendering]\ntextures/vram_compression/import_etc2_astc=true\n", 1)
               project.write_text(text)
+          preset = Path("export_presets.cfg")
+          preset.write_text(preset.read_text().replace("vram_texture_compression/for_desktop=true", "vram_texture_compression/for_desktop=false"))
           # Pre-extract embedded statue images so the first Godot import can resolve them.
           root = Path("assets/statues")
           for name in ("guardian_01", "guardian_02", "guardian_03", "guardian_04", "chronos_oracle"):
@@ -74,7 +76,7 @@ jobs:
                   if not path.exists():
                       path.write_bytes(buf[offset:offset+view["byteLength"]])
           PY
-      - name: Import project and compress statue textures
+      - name: Import project using compact Xogot texture profile
         shell: bash
         run: |
           godot --version
@@ -89,14 +91,18 @@ jobs:
                   if not (p.name.endswith(".png.import") or p.name.endswith(".jpg.import")):
                       continue
                   text = p.read_text()
-                  updated, n = re.subn(r"(?m)^compress/mode=\d+$", "compress/mode=2", text)
+                  updated, n = re.subn(r"(?m)^compress/mode=\d+$", "compress/mode=1", text)
                   if n != 1:
                       raise RuntimeError(f"Missing texture compression setting in {p}")
                   updated = re.sub(r"(?m)^mipmaps/generate=false$", "mipmaps/generate=true", updated)
+                  updated = re.sub(r"(?m)^compress/lossy_quality=.*$", "compress/lossy_quality=0.85", updated)
+                  limit = 2048 if "_0.jpg.import" in p.name else 1024
+                  updated = re.sub(r"(?m)^process/size_limit=\d+$", f"process/size_limit={limit}", updated)
+                  updated = re.sub(r"(?m)^detect_3d/compress_to=\d+$", "detect_3d/compress_to=0", updated)
                   p.write_text(updated)
                   count += 1
           assert count >= 15, f"Expected 15 statue textures, found {count}"
-          print(f"Prepared {count} GPU-compressed statue textures")
+          print(f"Prepared {count} compact WebP statue textures")
           PY
           godot --headless --editor --path "$GITHUB_WORKSPACE" --import
           # Reimport statue scenes against the now-compressed external textures.
@@ -106,7 +112,7 @@ jobs:
           from pathlib import Path
           root = Path("assets/statues")
           files = [p for pattern in ("guardian_0[1-4]_[012].*.import", "chronos_oracle_[012].*.import") for p in root.glob(pattern)]
-          assert len(files) >= 15 and all('"vram_texture": true' in p.read_text() for p in files), "Statue texture compression not confirmed"
+          assert len(files) >= 15 and all('"vram_texture": false' in p.read_text() and "compress/mode=1" in p.read_text() for p in files), "Statue texture compression not confirmed"
           PY
       - name: Export Web
         run: |
@@ -115,6 +121,29 @@ jobs:
           test -s "$RUNNER_TEMP/web/index.html"
           test -s "$RUNNER_TEMP/web/index.wasm"
           test -s "$RUNNER_TEMP/web/index.pck"
+          # Use compressed ZIP resource pack, matching the known working Xogot export.
+          godot --headless --path "$GITHUB_WORKSPACE" --export-pack Web "$RUNNER_TEMP/web/index.zip"
+          python3 - <<'PY'
+          import json, os, re, zipfile
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "web"
+          pack = root / "index.zip"
+          with zipfile.ZipFile(pack) as archive:
+              assert archive.testzip() is None
+              assert "project.binary" in archive.namelist()
+          html = root / "index.html"
+          s = html.read_text()
+          match = re.search(r"(const GODOT_CONFIG\s*=\s*)(\{[^\n]*\})(;)", s)
+          assert match, "Godot configuration not found in HTML"
+          config = json.loads(match.group(2))
+          config["mainPack"] = "index.zip"
+          sizes = config.get("fileSizes", {})
+          sizes.pop("index.pck", None)
+          sizes["index.zip"] = pack.stat().st_size
+          config["fileSizes"] = sizes
+          html.write_text(s[:match.start(2)] + json.dumps(config) + s[match.end(2):])
+          (root / "index.pck").unlink()
+          PY
           du -h "$RUNNER_TEMP/web/"*
       - name: Archive web build for verification
         uses: actions/upload-artifact@v4
