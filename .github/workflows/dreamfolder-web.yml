@@ -124,7 +124,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   deploy:
-    if: ${{ false }}
+    if: ${{ github.ref == 'refs/heads/web-auto-test' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
