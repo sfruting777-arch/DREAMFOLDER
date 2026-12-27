@@ -189,6 +189,8 @@ var loose_groups: Array=[]
 var loose_clearance_bounds: Array[AABB]=[]
 var elapsed := 0.0
 var web_profile := false
+var load_complete := false
+signal loading_completed
 var cosmetic_delta := 0.0
 var stage := 0
 var active := -1
@@ -562,25 +564,32 @@ void fragment() {
 	upper.rotation.z=PI
 	build_lower()
 	build_gravity_puzzle()
+	if web_profile: await get_tree().process_frame
 	build_upper()
+	if web_profile: await get_tree().process_frame
 	sky_garden=GARDEN.new()
 	upper.add_child(sky_garden)
 	sky_garden.setup(terrace_collision)
 	sky_garden.make_rail_lanterns(garden_lantern_sites)
+	if web_profile: await get_tree().process_frame
 	consciousness_sanctuary=SANCTUARY.new()
 	upper.add_child(consciousness_sanctuary)
 	consciousness_sanctuary.setup(terrace_collision)
 	island_groves=ISLAND_GROVES.new()
 	upper.add_child(island_groves)
 	island_groves.setup(sky_garden,island_tree_sites)
+	if web_profile: await get_tree().process_frame
 	build_day_vista(mineral_map)
 	build_clouds()
 	build_cosmos()
 	build_abyss_mist(mineral_map)
 	build_abyss_dressing()
+	if web_profile: await get_tree().process_frame
 	flush_batches()
 	set_light(0.0)
 	update_wake(0.0)
+	load_complete=true
+	loading_completed.emit()
 
 func build_lighting() -> void:
 	env=Environment.new()
@@ -2141,10 +2150,11 @@ func build_finale_vista() -> void:
 	finale_root.add_child(hourglass)
 	hourglass.position=center
 	hourglass.setup()
+	var guardian_model: PackedScene=load(CHRONOS_GUARDIAN.MODEL_PATH)
 	for side in [-1.0,1.0]:
 		var guardian:=CHRONOS_GUARDIAN.new()
 		finale_root.add_child(guardian)
-		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5)
+		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5,guardian_model)
 		chronos_guardians.append(guardian)
 	chronos_finale=CHRONOS_FINALE.new()
 	finale_root.add_child(chronos_finale)

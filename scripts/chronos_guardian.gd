@@ -1,9 +1,9 @@
 extends Node3D
 # Rise outside the lateral rail, glide over it, then settle on the summit.
 # No physics-driven animation or per-particle nodes.
-const MODEL=preload("res://assets/statues/chronos_oracle.glb")
+const MODEL_PATH="res://assets/statues/chronos_oracle.glb"
 const STONE_SOUND=preload("res://assets/audio/sfx/gravity_stone_resonance.ogg")
-const SIGIL_MASK=preload("res://assets/statues/chronos_oracle_sigil.png")
+const SIGIL_MASK_PATH="res://assets/statues/chronos_oracle_sigil.png"
 const SIGIL_POINT:=Vector3(0.0,0.279,0.269)
 const HEIGHT:=6.2
 const DUST_COUNT:=36
@@ -12,6 +12,7 @@ const GUARDIAN_LIGHT_LAYER:=1<<5
 const KEY_OFFSET:=Vector3(4.5,1.6,5.5)
 const IMPACT_AT:=8.3
 const DURATION:=10.8
+var SIGIL_MASK: Texture2D
 var model: Node3D
 var target:=Vector3.ZERO
 var emerge:=Vector3.ZERO
@@ -25,12 +26,14 @@ var sigil_materials: Array[BaseMaterial3D]=[]
 var sigil_charge:=0.0
 var key_offset:=KEY_OFFSET
 
-func setup(landing: Vector3,side: float=1.0,edge_x: float=10.0) -> void:
+func setup(landing: Vector3,side: float=1.0,edge_x: float=10.0,packed: PackedScene=null) -> void:
 	name="ChronosGuardianLeft" if side<0.0 else "ChronosGuardianRight"
 	key_offset=Vector3(-side*5.5,1.6,side*4.5)
 	target=landing
 	emerge=Vector3(side*(edge_x+3.5),landing.y-10.0,landing.z)
-	model=MODEL.instantiate() as Node3D
+	if packed==null: packed=load(MODEL_PATH)
+	model=packed.instantiate() as Node3D
+	SIGIL_MASK=load(SIGIL_MASK_PATH)
 	model.name="PersonalGuardian"
 	add_child(model)
 	var model_scale:=HEIGHT/0.999512

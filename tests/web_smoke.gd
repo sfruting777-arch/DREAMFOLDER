@@ -87,7 +87,31 @@ func run() -> void:
 	var old_scale:float=root.scaling_3d_scale
 	game.update_web_resolution()
 	if not verify(root.scaling_3d_scale<old_scale,"lower adaptive tier reduces render scale"): return
-	game.start_gravity_test(false)
+	# Cross the real gate trigger and check that every hero mesh disappears.
+	var old_gate: WeakRef=weakref(game.time_gate)
+	var old_clouds: WeakRef=weakref(game.cloud_bank)
+	game.time_gate.opened=true
+	game.player.global_position=Vector3(0,0.87,-81.7)
+	game.set_physics_process(true)
 	await physics_frame
+	await physics_frame
+	if not verify(game.finished and not game.hero.visible and game.fold_magic.particles.visible_instance_count==0,"portal hides entire hero and spell before fade"): return
+	game.set_process(true)
+	for i in range(240):
+		await process_frame
+		if is_instance_valid(game.gravity) and not game.gravity_loading: break
+	if not verify(is_instance_valid(game.gravity) and not game.gravity_loading and game.gravity.load_complete,"web portal reaches Chapter II after staged loading"): return
+	if not verify(old_gate.get_ref()==null and old_clouds.get_ref()==null and game.chapter_one_released and game.time_gate==null and game.magic_deck_materials.is_empty(),"first chapter freed, not merely hidden"): return
+	if not verify(game.hero.visible and game.player.global_position.distance_to(game.gravity.checkpoint())<0.2,"whole hero reappears at Chapter II checkpoint"): return
 	if not verify(game.gravity.web_profile and game.gravity.chapter_clouds.size()==26 and game.gravity.sun.directional_shadow_max_distance<=52.0 and game.gravity.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,"Chapter II inherits web budget"): return
+	game.reset_current_chapter()
+	for i in range(240):
+		await process_frame
+		if is_instance_valid(game.gravity) and not game.gravity_loading: break
+	if not verify(is_instance_valid(game.gravity) and game.gravity.stage==0 and game.chapter_one_released and not game.gravity_loading,"web Chapter II reset does not reload Chapter I assets"): return
+	game.reset_level()
+	for i in range(240):
+		await process_frame
+		if not game.gravity_loading: break
+	if not verify(not is_instance_valid(game.gravity) and is_instance_valid(game.time_gate) and game.hero.visible and not game.chapter_one_released,"Chapter I button rebuilds released world and restores hero"): return
 	quit(0)
