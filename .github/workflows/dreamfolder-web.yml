@@ -39,10 +39,74 @@ jobs:
           mv "$RUNNER_TEMP/godot/Godot_v${GODOT_RELEASE}_linux.x86_64" "$RUNNER_TEMP/godot/godot"
           chmod +x "$RUNNER_TEMP/godot/godot"
           echo "$RUNNER_TEMP/godot" >> "$GITHUB_PATH"
-      - name: Import project
+      - name: Prepare Web texture imports
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, struct
+          from pathlib import Path
+          project = Path("project.godot")
+          text = project.read_text()
+          if "textures/vram_compression/import_etc2_astc=true" not in text:
+              text = text.replace("[rendering]\n", "[rendering]\ntextures/vram_compression/import_etc2_astc=true\n", 1)
+              project.write_text(text)
+          # Pre-extract embedded statue images so the first Godot import can resolve them.
+          root = Path("assets/statues")
+          for name in ("guardian_01", "guardian_02", "guardian_03", "guardian_04", "chronos_oracle"):
+              model = root / (name + ".glb")
+              data = model.read_bytes()
+              assert data[:4] == b"glTF"
+              size, typ = struct.unpack_from("<II", data, 12)
+              assert typ == 0x4E4F534A
+              doc = json.loads(data[20:20+size])
+              bin_offset = 20+size
+              bin_size, bin_type = struct.unpack_from("<II", data, bin_offset)
+              assert bin_type == 0x004E4942
+              buf = data[bin_offset+8:bin_offset+8+bin_size]
+              for i, image in enumerate(doc["images"]):
+                  if "bufferView" not in image:
+                      continue
+                  view = doc["bufferViews"][image["bufferView"]]
+                  offset = view.get("byteOffset", 0)
+                  ext = {"image/jpeg":".jpg", "image/png":".png"}[image["mimeType"]]
+                  image_name = image.get("name") or str(i)
+                  path = root / (name + "_" + image_name + ext)
+                  if not path.exists():
+                      path.write_bytes(buf[offset:offset+view["byteLength"]])
+          PY
+      - name: Import project and compress statue textures
+        shell: bash
         run: |
           godot --version
           godot --headless --editor --path "$GITHUB_WORKSPACE" --import
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          root = Path("assets/statues")
+          count = 0
+          for pattern in ("guardian_0[1-4]_*.import", "chronos_oracle_*.import"):
+              for p in root.glob(pattern):
+                  if not (p.name.endswith(".png.import") or p.name.endswith(".jpg.import")):
+                      continue
+                  text = p.read_text()
+                  updated, n = re.subn(r"(?m)^compress/mode=\d+$", "compress/mode=2", text)
+                  if n != 1:
+                      raise RuntimeError(f"Missing texture compression setting in {p}")
+                  updated = re.sub(r"(?m)^mipmaps/generate=false$", "mipmaps/generate=true", updated)
+                  p.write_text(updated)
+                  count += 1
+          assert count >= 15, f"Expected 15 statue textures, found {count}"
+          print(f"Prepared {count} GPU-compressed statue textures")
+          PY
+          godot --headless --editor --path "$GITHUB_WORKSPACE" --import
+          # Reimport statue scenes against the now-compressed external textures.
+          find .godot/imported -maxdepth 1 -type f \( -name 'guardian_0[1-4].glb-*.scn' -o -name 'chronos_oracle.glb-*.scn' \) -delete
+          godot --headless --editor --path "$GITHUB_WORKSPACE" --import
+          python3 - <<'PY'
+          from pathlib import Path
+          files = [p for p in Path("assets/statues").glob("*.import") if p.name.startswith(("guardian_01_", "guardian_02_", "guardian_03_", "guardian_04_", "chronos_oracle_"))]
+          assert len(files) >= 15 and all("vram_texture=true" in p.read_text() for p in files), "Statue texture compression not confirmed"
+          PY
       - name: Export Web
         run: |
           mkdir -p "$RUNNER_TEMP/web"
