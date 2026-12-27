@@ -84,7 +84,7 @@ jobs:
           from pathlib import Path
           root = Path("assets/statues")
           count = 0
-          for pattern in ("guardian_0[1-4]_*.import", "chronos_oracle_*.import"):
+          for pattern in ("guardian_0[1-4]_[012].*.import", "chronos_oracle_[012].*.import"):
               for p in root.glob(pattern):
                   if not (p.name.endswith(".png.import") or p.name.endswith(".jpg.import")):
                       continue
@@ -104,8 +104,9 @@ jobs:
           godot --headless --editor --path "$GITHUB_WORKSPACE" --import
           python3 - <<'PY'
           from pathlib import Path
-          files = [p for p in Path("assets/statues").glob("*.import") if p.name.startswith(("guardian_01_", "guardian_02_", "guardian_03_", "guardian_04_", "chronos_oracle_"))]
-          assert len(files) >= 15 and all("vram_texture=true" in p.read_text() for p in files), "Statue texture compression not confirmed"
+          root = Path("assets/statues")
+          files = [p for pattern in ("guardian_0[1-4]_[012].*.import", "chronos_oracle_[012].*.import") for p in root.glob(pattern)]
+          assert len(files) >= 15 and all('"vram_texture": true' in p.read_text() for p in files), "Statue texture compression not confirmed"
           PY
       - name: Export Web
         run: |
