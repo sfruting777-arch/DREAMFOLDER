@@ -37,6 +37,7 @@ func run() -> void:
 	if not verify(game.cloud_bank.get_child_count()==58 and game.time_gate.preview.size==Vector2i(280,374),"web cloud overdraw and live portal pixels reduced"): return
 	var soundtrack=game.get_node("BackgroundMusic")
 	if not verify(soundtrack.web_audio_pending and not soundtrack.playing,"web soundtrack waits for real browser gesture"): return
+	if not verify(soundtrack.playback_type==AudioServer.PLAYBACK_TYPE_STREAM and soundtrack.dark_player.playback_type==AudioServer.PLAYBACK_TYPE_STREAM and soundtrack.light_player.playback_type==AudioServer.PLAYBACK_TYPE_STREAM,"all browser music uses bounded streaming playback"): return
 	var canceled:=InputEventScreenTouch.new()
 	canceled.index=8
 	canceled.pressed=false
@@ -104,6 +105,13 @@ func run() -> void:
 	if not verify(old_gate.get_ref()==null and old_clouds.get_ref()==null and game.chapter_one_released and game.time_gate==null and game.magic_deck_materials.is_empty(),"first chapter freed, not merely hidden"): return
 	if not verify(game.hero.visible and game.player.global_position.distance_to(game.gravity.checkpoint())<0.2,"whole hero reappears at Chapter II checkpoint"): return
 	if not verify(game.gravity.web_profile and game.gravity.chapter_clouds.size()==26 and game.gravity.sun.directional_shadow_max_distance<=52.0 and game.gravity.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,"Chapter II inherits web budget"): return
+	if not verify(game.gravity.sky_garden==null and game.gravity.consciousness_sanctuary==null and game.gravity.chronos_guardians.is_empty() and game.gravity.chronos_finale==null,"arrival does not allocate hidden gardens or finale statues"): return
+	var chapter=game.gravity
+	if not verify(chapter.prepare_light_preview() and is_instance_valid(chapter.sky_garden) and is_instance_valid(chapter.consciousness_sanctuary) and is_instance_valid(chapter.island_groves),"inversion builds the full day gardens and archive"): return
+	if not verify(chapter.chronos_guardians.is_empty() and chapter.begin(chapter.to_global(Vector3(0,chapter.FINALE_HEIGHT+0.87,chapter.FINALE_LANDING_Z))) and chapter.chronos_guardians.size()==2,"finale lazily constructs both guardians when awakened"): return
+	chapter.advance(chapter.HOURGLASS.DURATION+0.1)
+	chapter.advance(chapter.RITUAL_END-chapter.HOURGLASS.DURATION+0.1)
+	if not verify(chapter.chronos_finale.portal_ready and not chapter.is_busy(),"delayed finale still opens the portal"): return
 	game.reset_current_chapter()
 	for i in range(240):
 		await process_frame

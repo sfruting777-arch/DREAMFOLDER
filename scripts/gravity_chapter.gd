@@ -567,18 +567,9 @@ void fragment() {
 	if web_profile: await get_tree().process_frame
 	build_upper()
 	if web_profile: await get_tree().process_frame
-	sky_garden=GARDEN.new()
-	upper.add_child(sky_garden)
-	sky_garden.setup(terrace_collision)
-	sky_garden.make_rail_lanterns(garden_lantern_sites)
-	if web_profile: await get_tree().process_frame
-	consciousness_sanctuary=SANCTUARY.new()
-	upper.add_child(consciousness_sanctuary)
-	consciousness_sanctuary.setup(terrace_collision)
-	island_groves=ISLAND_GROVES.new()
-	upper.add_child(island_groves)
-	island_groves.setup(sky_garden,island_tree_sites)
-	if web_profile: await get_tree().process_frame
+	# The gardens are invisible in the dark world. Construct them only
+	# when the first inversion is requested, not during browser arrival.
+	if not web_profile: build_day_gardens()
 	build_day_vista(mineral_map)
 	build_clouds()
 	build_cosmos()
@@ -590,6 +581,23 @@ void fragment() {
 	update_wake(0.0)
 	load_complete=true
 	loading_completed.emit()
+
+func build_day_gardens() -> void:
+	if is_instance_valid(sky_garden): return
+	sky_garden=GARDEN.new()
+	upper.add_child(sky_garden)
+	sky_garden.setup(terrace_collision)
+	sky_garden.make_rail_lanterns(garden_lantern_sites)
+	consciousness_sanctuary=SANCTUARY.new()
+	upper.add_child(consciousness_sanctuary)
+	consciousness_sanctuary.setup(terrace_collision)
+	island_groves=ISLAND_GROVES.new()
+	upper.add_child(island_groves)
+	island_groves.setup(sky_garden,island_tree_sites)
+	if web_profile:
+		sky_garden.set_day(0.0)
+		consciousness_sanctuary.set_day(0.0)
+		island_groves.set_day(0.0)
 
 func build_lighting() -> void:
 	env=Environment.new()
@@ -2150,15 +2158,7 @@ func build_finale_vista() -> void:
 	finale_root.add_child(hourglass)
 	hourglass.position=center
 	hourglass.setup()
-	var guardian_model: PackedScene=load(CHRONOS_GUARDIAN.MODEL_PATH)
-	for side in [-1.0,1.0]:
-		var guardian:=CHRONOS_GUARDIAN.new()
-		finale_root.add_child(guardian)
-		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5,guardian_model)
-		chronos_guardians.append(guardian)
-	chronos_finale=CHRONOS_FINALE.new()
-	finale_root.add_child(chronos_finale)
-	chronos_finale.setup(BOOK_LANDING,FINALE_BACK_Z)
+	if not web_profile: build_finale_ritual()
 	var depth:=FINALE_LANDING_Z-FINALE_BACK_Z
 	for tier in range(4):
 		var inset:=float(tier)*1.1
@@ -2196,6 +2196,18 @@ func build_finale_vista() -> void:
 		var a:=TAU*float(i)/8.0
 		var p:=center+Vector3(cos(a)*4.82,0.031,sin(a)*4.82)
 		gold(finale_root,p,Vector3(0.18,0.035,0.18),Basis(Vector3.UP,-a+PI*0.25))
+
+func build_finale_ritual() -> void:
+	if is_instance_valid(chronos_finale): return
+	var guardian_model: PackedScene=load(CHRONOS_GUARDIAN.MODEL_PATH)
+	for side in [-1.0,1.0]:
+		var guardian:=CHRONOS_GUARDIAN.new()
+		finale_root.add_child(guardian)
+		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5,guardian_model)
+		chronos_guardians.append(guardian)
+	chronos_finale=CHRONOS_FINALE.new()
+	finale_root.add_child(chronos_finale)
+	chronos_finale.setup(BOOK_LANDING,FINALE_BACK_Z)
 
 func build_upper() -> void:
 	night_rail_caps=Node3D.new()
@@ -2311,11 +2323,11 @@ func build_cosmos() -> void:
 	rng.seed=61348
 	# Most stars are fine pinpoints; only the brightest have soft optical
 	# halos, rather than identical blurry white pixels across the sky.
-	var w:=3072
-	var h:=1536
+	var w:=1536 if web_profile else 3072
+	var h:=768 if web_profile else 1536
 	var img:=Image.create(w,h,false,Image.FORMAT_RGB8)
 	img.fill(Color.BLACK)
-	for i in range(9400):
+	for i in range(4700 if web_profile else 9400):
 		var x:=rng.randi_range(0,w-1)
 		var y:=clampi(roundi((asin(rng.randf_range(-1.0,1.0))/PI+0.5)*float(h-1)),3,h-4)
 		var strength:=pow(rng.randf(),3.0)
@@ -2525,6 +2537,7 @@ func action_anchor() -> Vector3:
 func begin(world_pos: Vector3) -> bool:
 	if not can_act(world_pos): return false
 	if can_awaken_time(world_pos):
+		build_finale_ritual()
 		if not hourglass.begin(): return false
 		active=5
 		age=0.0
@@ -2539,7 +2552,9 @@ func begin(world_pos: Vector3) -> bool:
 		block_angles[active]=blocks[active].rotation
 	else:
 		flip_start=to_local(world_pos)
-		if not flipped: wake_wave(PLAZA_Z,0.85,1.0)
+		if not flipped:
+			build_day_gardens()
+			wake_wave(PLAZA_Z,0.85,1.0)
 		for c in lower_colliders: c.set_deferred("disabled",true)
 		for c in upper_colliders: c.set_deferred("disabled",true)
 	return true

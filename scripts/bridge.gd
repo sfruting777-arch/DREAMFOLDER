@@ -98,6 +98,8 @@ var elapsed := 0.0
 var web_profile := false
 const WEB_SCALES := [0.85, 0.72, 0.60]
 var web_quality := 0
+var web_recovering := false
+var web_stable_seconds := 0.0
 var web_sample_time := 0.0
 var web_fast_samples := 0
 var web_slow_samples := 0
@@ -112,6 +114,8 @@ func _ready() -> void:
 	if web_profile:
 		Engine.max_fps = 60
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().positional_shadow_atlas_size=1024
+		RenderingServer.directional_shadow_atlas_set_size(2048,true)
 		update_web_resolution()
 		get_window().size_changed.connect(update_web_resolution)
 		get_window().size_changed.connect(clear_touch_state)
@@ -131,6 +135,7 @@ func _ready() -> void:
 		# A second interruption during recovery falls back to I, rather
 		# than repeatedly reloading a scene the device cannot sustain.
 		write_web_checkpoint("retry")
+		web_recovering=true
 		start_gravity_test.call_deferred(false)
 	elif start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
 
@@ -1189,11 +1194,19 @@ func update_web_resolution() -> void:
 	var size:=Vector2(get_window().size)
 	var pixels:=maxf(1.0,size.x*size.y)
 	# Limit high-DPI 3D pixel load without changing the HUD or touch coordinates.
-	var cap:=sqrt(1000000.0/pixels)
+	var chapter_budget:=680000.0 if gravity_loading or is_instance_valid(gravity) else 1000000.0
+	var cap:=sqrt(chapter_budget/pixels)
 	get_viewport().scaling_3d_scale=clampf(minf(WEB_SCALES[0],cap)*WEB_SCALES[web_quality]/WEB_SCALES[0],0.25,1.0)
 
 func update_web_budget(delta: float) -> void:
 	if not web_profile: return
+	# Only restore the recovery marker after sustained playable frames.
+	if web_recovering and is_instance_valid(gravity) and not gravity_loading:
+		if Engine.get_frames_per_second()>=24: web_stable_seconds+=minf(delta,0.1)
+		else: web_stable_seconds=0.0
+		if web_stable_seconds>=15.0:
+			web_recovering=false
+			write_web_checkpoint("II")
 	web_sample_time+=delta
 	if web_sample_time<2.0: return
 	web_sample_time=0.0
@@ -1253,6 +1266,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	clear_touch_state()
 	if web_profile:
 		hint.text="Opening Chapter II..."
+		update_web_resolution()
 		portal_fade.color.a=1.0
 		exit_fade=1.0
 		release_first_chapter()
@@ -1307,7 +1321,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	chapter_one_button.show()
 	hint.text=gravity.hint_text(player.global_position)
 	hero.show()
-	if web_profile: write_web_checkpoint("II")
+	if web_profile and not web_recovering: write_web_checkpoint("II")
 	gravity_loading=false
 
 func restart_web_chapter(return_to_first: bool) -> void:
@@ -1322,7 +1336,10 @@ func restart_web_chapter(return_to_first: bool) -> void:
 	await get_tree().process_frame
 	if return_to_first:
 		write_web_checkpoint("")
+		web_recovering=false
+		web_stable_seconds=0.0
 		build_first_chapter()
+		update_web_resolution()
 		gravity_loading=false
 		reset_level()
 	else:

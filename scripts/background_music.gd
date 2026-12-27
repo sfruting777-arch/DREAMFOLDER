@@ -33,6 +33,9 @@ func _ready() -> void:
 	# A browser may suspend its AudioContext until a real gesture. Starting
 	# a silent track in _ready() can leave the initial cue inaudible.
 	web_audio_pending=OS.has_feature("web") or bool(get_parent().get("force_web_profile"))
+	# WebAudio sample playback decodes entire long tracks into buffers.
+	# Stream incrementally to keep the browser heap bounded across chapters.
+	if web_audio_pending: playback_type=AudioServer.PLAYBACK_TYPE_STREAM
 	if awaiting_gravity_start:
 		chapter_mix=1.0
 	elif not web_audio_pending:
@@ -40,6 +43,7 @@ func _ready() -> void:
 	dark_player=AudioStreamPlayer.new()
 	dark_player.name="DarkWorldSoundtrack"
 	dark_player.stream=DARK_MUSIC
+	if web_audio_pending: dark_player.playback_type=AudioServer.PLAYBACK_TYPE_STREAM
 	var dark_stream:=dark_player.stream as AudioStreamOggVorbis
 	dark_stream.loop=true
 	dark_player.volume_db=-80.0
@@ -47,6 +51,7 @@ func _ready() -> void:
 	light_player=AudioStreamPlayer.new()
 	light_player.name="LightWorldSoundtrack"
 	light_player.stream=LIGHT_MUSIC
+	if web_audio_pending: light_player.playback_type=AudioServer.PLAYBACK_TYPE_STREAM
 	var light_stream:=light_player.stream as AudioStreamOggVorbis
 	light_stream.loop=true
 	light_player.volume_db=-80.0
@@ -119,7 +124,9 @@ func _process(delta: float) -> void:
 		dark_mix=target
 		chapter_mix=1.0
 		volume_db=-80.0
-		if playing: stream_paused=true
+		if playing:
+			if playback_type==AudioServer.PLAYBACK_TYPE_STREAM: stop()
+			else: stream_paused=true
 	chapter_was_active=in_chapter
 	chapter_mix=move_toward(chapter_mix,1.0 if in_chapter else 0.0,delta*0.65)
 	if in_chapter:
