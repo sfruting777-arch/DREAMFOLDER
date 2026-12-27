@@ -99,6 +99,8 @@ var web_profile := false
 const WEB_SCALES := [0.85, 0.72, 0.60]
 var web_quality := 0
 var web_shot_budget := false
+var web_anim_frame:=-1
+var web_anim_usec:=0
 var web_recovering := false
 var web_stable_seconds := 0.0
 var web_sample_time := 0.0
@@ -1437,6 +1439,7 @@ func update_gravity_camera(delta: float) -> void:
 	var aspect:=view_size.x/maxf(1.0,view_size.y)
 	var reveal_engine:=gravity.awakening()
 	var wide_distance:=lerpf(9.0,7.0,smoothstep(0.5,1.7,aspect)) if reveal_engine else lerpf(24.0,17.5,smoothstep(0.5,1.7,aspect))
+	if web_profile and reveal_engine: wide_distance*=0.80
 	camera_pivot.position=Vector3(0,lerpf(0.43,1.45 if reveal_engine else 2.65,blend),0)
 	camera_pivot.rotation=Vector3(lerpf(pitch,0.17 if reveal_engine else 0.025,blend),lerp_angle(0.0,-yaw,blend),0)
 	camera.fov=lerpf(72.0,66.0 if reveal_engine else 83.0,blend)
@@ -1452,10 +1455,24 @@ func update_gravity_camera(delta: float) -> void:
 	update_chronos_camera(aspect)
 
 func gravity_step(delta: float) -> void:
+	var cinematic_delta:=delta
+	# At 4 FPS fixed-step catch-up stretches an eight-second shot into
+	# minutes. Use real elapsed time, once per rendered frame, for the two
+	# noninteractive cinematics only; gameplay physics stays fixed-step.
+	if web_profile and (gravity.cinematic() or gravity.awakening()):
+		var frame:=Engine.get_process_frames()
+		if web_anim_frame==frame: return
+		var now:=Time.get_ticks_usec()
+		if web_anim_usec>0: cinematic_delta=clampf(float(now-web_anim_usec)/1000000.0,delta,0.5)
+		web_anim_frame=frame
+		web_anim_usec=now
+	else:
+		web_anim_frame=-1
+		web_anim_usec=0
 	var was_cinematic:=gravity.cinematic()
 	var was_awakening:=gravity.awakening()
 	var was_chronos:=gravity.active==5
-	gravity.advance(delta)
+	gravity.advance(cinematic_delta)
 	if was_chronos and gravity.active!=5: clear_touch_state()
 	scene_audio.set_dark_world(not gravity.flipped)
 	scene_audio.update_gravity_ambience(delta,gravity.night_amount,gravity.wake_serial,gravity.engine_awake)

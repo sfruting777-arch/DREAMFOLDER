@@ -121,15 +121,30 @@ func run() -> void:
 		if not verify(chapter.begin(ring_pos),"ring activation succeeds"): return
 		chapter.advance(chapter.RING_TIME+0.05)
 	chapter.advance(0.1)
-	if not verify(chapter.awakening() and not chapter.sun.shadow_enabled,"solar awakening disables wide-shot shadows"): return
+	if not verify(chapter.awakening() and chapter.sun.shadow_enabled and chapter.web_awakening_proxy and not chapter.upper.visible and chapter.web_flip_upper.visible,"solar awakening substitutes overhead skyline without changing the shadow shader"): return
 	chapter.advance(chapter.AWAKEN_TIME+0.05)
-	if not verify(chapter.sun.shadow_enabled,"solar awakening restores shadows"): return
-	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.cinematic() and not chapter.sun.shadow_enabled,"inversion begins with prepared decorations and no shadow pass"): return
+	if not verify(chapter.sun.shadow_enabled and not chapter.web_awakening_proxy and chapter.upper.visible,"solar awakening restores full skyline"): return
+	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.cinematic() and chapter.web_flip_active and not chapter.world_pivot.visible and chapter.web_flip_pivot.visible,"inversion begins with instanced cinematic proxy, original city hidden"): return
+	if not verify(chapter.web_flip_piece_count>0 and chapter.web_flip_piece_count<chapter.web_real_piece_count and chapter.web_flip_lower.get_child_count()+chapter.web_flip_upper.get_child_count()<=10,"proxy batches retain fewer architectural pieces and only a handful of draw batches"): return
+	print("WEB proxy pieces: ",chapter.web_flip_piece_count," / ",chapter.web_real_piece_count)
+	var real_rotation: float=chapter.world_pivot.rotation.z
+	var previous_age: float=chapter.age
+	game.web_anim_frame=-1
+	game.web_anim_usec=Time.get_ticks_usec()-250000
+	game.gravity_step(1.0/60.0)
+	if not verify(chapter.age-previous_age>0.20,"cinematic timing follows elapsed wall time instead of slow physics ticks"): return
+	chapter.advance(3.5)
+	if not verify(is_equal_approx(real_rotation,chapter.world_pivot.rotation.z) and absf(chapter.web_flip_pivot.rotation.z-real_rotation)>0.1,"only the cinematic proxy rotates, the detailed world stays stationary"): return
 	game.update_web_budget(0.1)
 	if not verify(game.web_shot_budget,"cinematic budget engaged before camera pullback"): return
 	chapter.advance(chapter.FLIP_TIME+0.05)
 	game.update_web_budget(0.1)
-	if not verify(chapter.flipped and chapter.sun.shadow_enabled and not game.web_shot_budget and chapter.sky_garden.visible and chapter.consciousness_sanctuary.visible,"daylight restores shadows and reveals the prepared gardens"): return
+	if not verify(chapter.flipped and chapter.world_pivot.visible and not chapter.web_flip_pivot.visible and not chapter.web_flip_active and chapter.engine_root.get_parent()==chapter.lower and chapter.sun.shadow_enabled and not game.web_shot_budget and chapter.sky_garden.visible and chapter.consciousness_sanctuary.visible,"daylight restores shadows and reveals the prepared gardens"): return
+	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.web_flip_active,"reverse inversion reuses cinematic proxy"): return
+	chapter.advance(chapter.FLIP_TIME+0.05)
+	if not verify(not chapter.flipped and not chapter.web_flip_active and chapter.lower.visible and chapter.world_pivot.visible,"reverse inversion restores real dark world"): return
+	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))),"can invert again"): return
+	chapter.advance(chapter.FLIP_TIME+0.05)
 	if not verify(chapter.chronos_guardians.is_empty() and chapter.begin(chapter.to_global(Vector3(0,chapter.FINALE_HEIGHT+0.87,chapter.FINALE_LANDING_Z))) and chapter.chronos_guardians.size()==2,"finale lazily constructs both guardians when awakened"): return
 	chapter.advance(chapter.HOURGLASS.DURATION+0.1)
 	chapter.advance(chapter.RITUAL_END-chapter.HOURGLASS.DURATION+0.1)
