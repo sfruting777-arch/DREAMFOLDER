@@ -207,6 +207,7 @@ var web_flip_piece_count:=0
 var web_real_piece_count:=0
 var web_awakening_proxy:=false
 var web_flip_active:=false
+var web_flip_restored:=false
 var web_flip_sky_tick:=-1
 var web_cinematic_prepared:=false
 var stage := 0
@@ -808,6 +809,7 @@ func set_web_proxy_day(t: float) -> void:
 func start_web_flip() -> void:
 	if not web_profile or web_flip_active or not is_instance_valid(web_flip_pivot): return
 	web_flip_active=true
+	web_flip_restored=false
 	web_flip_sky_tick=-1
 	web_flip_pivot.transform=world_pivot.transform
 	web_flip_mat.set_shader_parameter("daylight",1.0-night_amount)
@@ -2939,8 +2941,15 @@ func advance(delta: float) -> void:
 		var light_mix:=smoothstep(2.0,5.9,age)
 		if web_flip_active: web_flip_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
 		else: world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
+		# Restore the full world after rotation and light blending, before landing.
+		if web_flip_active and age>=5.9:
+			world_pivot.rotation.z=0.0 if flipped else PI
+			set_light(0.0 if flipped else 1.0)
+			finish_web_flip()
+			web_flip_restored=true
+			update_wake(0.0)
 		var light_tick:=floori(age*15.0)
-		if not web_profile or light_tick!=web_light_tick:
+		if not web_flip_restored and (not web_profile or light_tick!=web_light_tick):
 			web_light_tick=light_tick
 			if web_flip_active: update_web_flip_light(1.0-light_mix if flipped else light_mix)
 			else:
@@ -2953,6 +2962,7 @@ func advance(delta: float) -> void:
 			flipped=not flipped
 			world_pivot.rotation.z=PI if flipped else 0.0
 			finish_web_flip()
+			web_flip_restored=false
 			set_light(1.0 if flipped else 0.0)
 			update_wake(0.0)
 			if engine_awake:
