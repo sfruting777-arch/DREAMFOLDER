@@ -107,6 +107,7 @@ func run() -> void:
 	if not verify(game.gravity.web_profile and game.gravity.chapter_clouds.size()==26 and game.gravity.sun.directional_shadow_max_distance<=52.0 and game.gravity.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,"Chapter II inherits web budget"): return
 	if not verify(game.gravity.sky_garden==null and game.gravity.consciousness_sanctuary==null and game.gravity.chronos_guardians.is_empty() and game.gravity.chronos_finale==null,"arrival does not allocate hidden gardens or finale statues"): return
 	var chapter=game.gravity
+	if not verify(chapter.web_cinematic_prepared and chapter.web_flip_mat.get_shader_parameter("mineral_map")!=null,"cinematic materials prepared and proxy retains mineral texture"): return
 	# Simulate the real puzzle progression: prepare one garden section at
 	# a time in the intervening walk, not at the inversion trigger.
 	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.GAP_Z[0]+chapter.GAP_LENGTH[0]*0.5+2.0))),"first crossing can begin"): return
@@ -119,6 +120,9 @@ func run() -> void:
 	var ring_pos=chapter.to_global(Vector3(0,0.87,chapter.GAP_Z[1]+chapter.GAP_LENGTH[1]*0.5+2.0))
 	for i in range(chapter.PUZZLE_TARGETS.size()):
 		if not verify(chapter.begin(ring_pos),"ring activation succeeds"): return
+		if i==chapter.PUZZLE_TARGETS.size()-1:
+			game.update_web_budget(0.1)
+			if not verify(not chapter.web_wide_shot and game.web_shot_budget,"ring puzzle keeps wide render allocation before solar awakening"): return
 		chapter.advance(chapter.RING_TIME+0.05)
 	chapter.advance(0.1)
 	if not verify(chapter.awakening() and chapter.sun.shadow_enabled and chapter.web_awakening_proxy and not chapter.upper.visible and chapter.web_flip_upper.visible,"solar awakening substitutes overhead skyline without changing the shadow shader"): return

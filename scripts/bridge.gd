@@ -1213,7 +1213,9 @@ func update_web_budget(delta: float) -> void:
 		if web_stable_seconds>=15.0:
 			web_recovering=false
 			write_web_checkpoint("II")
-	var wide:=is_instance_valid(gravity) and gravity.web_wide_shot
+	# Keep the target allocation steady from the first crossing through
+	# the three rings and solar reveal. Do not resize on the final gesture.
+	var wide:=is_instance_valid(gravity) and (gravity.web_wide_shot or gravity.stage==1)
 	if wide!=web_shot_budget:
 		web_shot_budget=wide
 		web_sample_time=0.0

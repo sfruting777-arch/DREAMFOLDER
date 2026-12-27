@@ -208,6 +208,7 @@ var web_real_piece_count:=0
 var web_awakening_proxy:=false
 var web_flip_active:=false
 var web_flip_sky_tick:=-1
+var web_cinematic_prepared:=false
 var stage := 0
 var active := -1
 var age := 0.0
@@ -593,8 +594,12 @@ void fragment() {
 	build_abyss_dressing()
 	if web_profile: await get_tree().process_frame
 	flush_batches()
-	if web_profile: build_web_flip_proxy()
+	if web_profile: build_web_flip_proxy(mineral_map)
 	set_light(0.0)
+	# Compile the three previously hidden, unshaded materials while the
+	# Chapter II loading curtain is still up, not on the last ring.
+	if OS.has_feature("web"): await warm_web_cinematic_materials()
+	if web_profile: web_cinematic_prepared=true
 	update_wake(0.0)
 	load_complete=true
 	loading_completed.emit()
@@ -695,7 +700,7 @@ func record_web_flip_batch(data: Array) -> void:
 		if size.x*size.y*size.z<0.045 or maxf(size.x,maxf(size.y,size.z))<0.65: continue
 		web_flip_records[key].append([relative*tr,item[1]])
 
-func build_web_flip_proxy() -> void:
+func build_web_flip_proxy(mineral_map: Texture2D) -> void:
 	web_flip_pivot=Node3D.new()
 	web_flip_pivot.name="WebInversionSilhouettes"
 	add_child(web_flip_pivot)
@@ -711,15 +716,27 @@ func build_web_flip_proxy() -> void:
 	web_flip_mat.shader.code="""shader_type spatial;
 render_mode unshaded,cull_back,shadows_disabled;
 uniform float daylight=0.0;
+uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
 varying vec4 tint;
 varying vec3 world_normal;
-void vertex(){tint=COLOR;world_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);}
+varying vec2 stone_uv;
+void vertex(){
+	tint=COLOR;
+	world_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
+	vec3 metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
+	vec3 n=abs(NORMAL);
+	stone_uv=n.y>0.5?metric.xz:(n.x>0.5?metric.zy:metric.xy);
+}
 void fragment(){
 	float shade=0.52+0.34*max(0.0,dot(normalize(world_normal),vec3(-0.38,0.83,0.41)));
 	vec3 night=tint.rgb*vec3(0.68,0.81,1.0)*shade;
 	vec3 day=tint.rgb*(0.65+0.35*shade);
-	ALBEDO=mix(night,day,daylight);
+	// One pre-existing mipmapped stone sample, no dynamic lighting.
+	float grain=texture(mineral_map,stone_uv*0.24).r;
+	float mineral=0.82+0.28*grain;
+	ALBEDO=mix(night,day,daylight)*mineral;
 }"""
+	web_flip_mat.set_shader_parameter("mineral_map",mineral_map)
 	var box:=BoxMesh.new()
 	for key in web_flip_records:
 		var parts: Array=web_flip_records[key]
@@ -743,6 +760,46 @@ void fragment(){
 	web_flip_records.clear()
 	web_flip_pivot.hide()
 	set_web_proxy_day(0.0)
+
+# Tiny private target, one draw per frame. Do not duplicate the full city,
+# alter the visible camera or keep another render target alive in gameplay.
+func warm_web_cinematic_materials() -> void:
+	var viewport:=SubViewport.new()
+	viewport.name="CinematicShaderWarmup"
+	viewport.size=Vector2i(32,32)
+	viewport.own_world_3d=true
+	viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	add_child(viewport)
+	var camera:=Camera3D.new()
+	viewport.add_child(camera)
+	camera.position=Vector3(0,0,4)
+	camera.current=true
+	var sample:=MultiMeshInstance3D.new()
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.use_colors=true
+	mm.mesh=BoxMesh.new()
+	mm.instance_count=1
+	mm.set_instance_transform(0,Transform3D.IDENTITY)
+	mm.set_instance_color(0,Color.WHITE)
+	sample.multimesh=mm
+	sample.material_override=web_flip_mat
+	sample.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	viewport.add_child(sample)
+	for material in [web_flip_mat,engine_core_mat,engine_halo_mat]:
+		sample.visible=material==web_flip_mat
+		var mesh:=MeshInstance3D.new()
+		if material!=web_flip_mat:
+			mesh.mesh=engine_core.mesh if material==engine_core_mat else engine_halo.mesh
+			mesh.material_override=material
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			viewport.add_child(mesh)
+		else: mesh.free()
+		viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+		if material!=web_flip_mat: mesh.queue_free()
+		await get_tree().process_frame
+	viewport.queue_free()
 
 func set_web_proxy_day(t: float) -> void:
 	for batch in web_flip_day_batches: batch.visible=t>0.56
