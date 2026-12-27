@@ -208,6 +208,7 @@ var web_real_piece_count:=0
 var web_awakening_proxy:=false
 var web_flip_active:=false
 var web_flip_restored:=false
+var web_destination_materials_ready:=false
 var web_flip_sky_tick:=-1
 var web_cinematic_prepared:=false
 var stage := 0
@@ -775,30 +776,47 @@ func warm_web_cinematic_materials() -> void:
 	viewport.add_child(camera)
 	camera.position=Vector3(0,0,4)
 	camera.current=true
+	# Match the daylight shader variants: instancing, fog and shadows.
+	camera.environment=env
+	var warm_sun:=DirectionalLight3D.new()
+	warm_sun.rotation_degrees=Vector3(-45,-30,0)
+	warm_sun.shadow_enabled=true
+	warm_sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	warm_sun.directional_shadow_max_distance=52.0
+	viewport.add_child(warm_sun)
 	var sample:=MultiMeshInstance3D.new()
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.use_colors=true
+	mm.use_custom_data=true
 	mm.mesh=BoxMesh.new()
 	mm.instance_count=1
 	mm.set_instance_transform(0,Transform3D.IDENTITY)
 	mm.set_instance_color(0,Color.WHITE)
+	mm.set_instance_custom_data(0,Color(0.2,0,0,1))
 	sample.multimesh=mm
 	sample.material_override=web_flip_mat
 	sample.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	viewport.add_child(sample)
-	for material in [web_flip_mat,engine_core_mat,engine_halo_mat]:
-		sample.visible=material==web_flip_mat
-		var mesh:=MeshInstance3D.new()
-		if material!=web_flip_mat:
-			mesh.mesh=engine_core.mesh if material==engine_core_mat else engine_halo.mesh
-			mesh.material_override=material
-			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			viewport.add_child(mesh)
-		else: mesh.free()
+	# Compile the destination's heavy stone and vegetation before arrival.
+	var instanced_materials: Array[Material]=[web_flip_mat,ascended_stone_mat,lower_skyline_mat,foliage_mat]
+	for material in instanced_materials:
+		sample.material_override=material
+		sample.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if material==ascended_stone_mat else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
 		await RenderingServer.frame_post_draw
-		if material!=web_flip_mat: mesh.queue_free()
+		await get_tree().process_frame
+	sample.hide()
+	for material in [engine_core_mat,engine_halo_mat,cascade_material]:
+		if material==null: continue
+		var mesh:=MeshInstance3D.new()
+		mesh.mesh=engine_core.mesh if material==engine_core_mat else (engine_halo.mesh if material==engine_halo_mat else QuadMesh.new())
+		mesh.material_override=material
+		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		viewport.add_child(mesh)
+		viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
+		await RenderingServer.frame_post_draw
+		mesh.queue_free()
 		await get_tree().process_frame
 	viewport.queue_free()
 
@@ -810,6 +828,7 @@ func start_web_flip() -> void:
 	if not web_profile or web_flip_active or not is_instance_valid(web_flip_pivot): return
 	web_flip_active=true
 	web_flip_restored=false
+	web_destination_materials_ready=false
 	web_flip_sky_tick=-1
 	web_flip_pivot.transform=world_pivot.transform
 	web_flip_mat.set_shader_parameter("daylight",1.0-night_amount)
@@ -882,8 +901,7 @@ func build_lighting() -> void:
 	sun.directional_shadow_split_2=0.26
 	sun.directional_shadow_split_3=0.52
 
-func set_light(t: float) -> void:
-	if t<0.95 and summit_budget: set_summit_budget(false)
+func prepare_lower_skyline(t: float) -> void:
 	var skyline:=t>0.90
 	if skyline!=lower_skyline_mode:
 		lower_skyline_mode=skyline
@@ -891,6 +909,19 @@ func set_light(t: float) -> void:
 			var mesh: MultiMeshInstance3D=record[0]
 			mesh.material_override=lower_skyline_mat if skyline else record[1]
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if skyline else record[2]
+
+func prepare_upper_day_materials(t: float) -> void:
+	var distant:=t<0.5
+	if distant!=upper_distant_mode:
+		upper_distant_mode=distant
+		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant or web_profile else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		for mesh in upper_distant_batches:
+			mesh.material_override=upper_preview_mat if distant else ascended_stone_mat
+			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+func set_light(t: float) -> void:
+	if t<0.95 and summit_budget: set_summit_budget(false)
+	prepare_lower_skyline(t)
 	env.ambient_light_energy=lerpf(0.30,0.50,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
 	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
@@ -930,7 +961,6 @@ func set_light(t: float) -> void:
 	if is_instance_valid(night_rail_caps): night_rail_caps.visible=t<=0.56
 	for i in range(moving_temples.size()):
 		moving_temples[i].position.x=moving_temple_offsets[i]*smoothstep(0.35,0.95,t)
-	var distant:=t<0.5
 	if is_instance_valid(cosmos_dome):
 		cosmos_mat.set_shader_parameter("daylight",smoothstep(0.08,0.95,t))
 		cosmos_dome.visible=t<0.95
@@ -948,12 +978,7 @@ func set_light(t: float) -> void:
 	for mesh in garden_batches:
 		mesh.visible=t>0.35
 		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if distant!=upper_distant_mode:
-		upper_distant_mode=distant
-		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant or web_profile else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		for mesh in upper_distant_batches:
-			mesh.material_override=upper_preview_mat if distant else ascended_stone_mat
-			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	prepare_upper_day_materials(t)
 
 func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0,fragment: bool=false) -> void:
 	if parent==lower or lower.is_ancestor_of(parent):
@@ -2941,6 +2966,12 @@ func advance(delta: float) -> void:
 		var light_mix:=smoothstep(2.0,5.9,age)
 		if web_flip_active: web_flip_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
 		else: world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
+		# Switch static materials on separate frames while the city is hidden.
+		if web_flip_active and not web_destination_materials_ready:
+			if age>=1.5: prepare_lower_skyline(0.0 if flipped else 1.0)
+			if age>=2.0:
+				prepare_upper_day_materials(0.0 if flipped else 1.0)
+				web_destination_materials_ready=true
 		# Restore the full world after rotation and light blending, before landing.
 		if web_flip_active and age>=5.9:
 			world_pivot.rotation.z=0.0 if flipped else PI
@@ -2962,8 +2993,8 @@ func advance(delta: float) -> void:
 			flipped=not flipped
 			world_pivot.rotation.z=PI if flipped else 0.0
 			finish_web_flip()
+			if not web_flip_restored: set_light(1.0 if flipped else 0.0)
 			web_flip_restored=false
-			set_light(1.0 if flipped else 0.0)
 			update_wake(0.0)
 			if engine_awake:
 				update_solar_pose()
