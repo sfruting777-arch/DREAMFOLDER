@@ -192,6 +192,10 @@ var web_profile := false
 var load_complete := false
 signal loading_completed
 var cosmetic_delta := 0.0
+var web_garden_step := 0
+var web_prep_delay := 0.0
+var web_light_tick := -1
+var web_wide_shot := false
 var stage := 0
 var active := -1
 var age := 0.0
@@ -583,26 +587,52 @@ void fragment() {
 	loading_completed.emit()
 
 func build_day_gardens() -> void:
-	if is_instance_valid(sky_garden): return
-	sky_garden=GARDEN.new()
-	upper.add_child(sky_garden)
-	sky_garden.setup(terrace_collision)
-	sky_garden.make_rail_lanterns(garden_lantern_sites)
-	consciousness_sanctuary=SANCTUARY.new()
-	upper.add_child(consciousness_sanctuary)
-	consciousness_sanctuary.setup(terrace_collision)
-	island_groves=ISLAND_GROVES.new()
-	upper.add_child(island_groves)
-	island_groves.setup(sky_garden,island_tree_sites)
-	if web_profile:
-		sky_garden.set_day(0.0)
-		consciousness_sanctuary.set_day(0.0)
-		island_groves.set_day(0.0)
+	while web_garden_step<3:
+		build_day_garden_step()
+
+func build_day_garden_step() -> void:
+	match web_garden_step:
+		0:
+			sky_garden=GARDEN.new()
+			upper.add_child(sky_garden)
+			sky_garden.setup(terrace_collision)
+			sky_garden.make_rail_lanterns(garden_lantern_sites)
+			if web_profile: sky_garden.set_day(0.0)
+		1:
+			consciousness_sanctuary=SANCTUARY.new()
+			upper.add_child(consciousness_sanctuary)
+			consciousness_sanctuary.setup(terrace_collision)
+			if web_profile: consciousness_sanctuary.set_day(0.0)
+		2:
+			island_groves=ISLAND_GROVES.new()
+			upper.add_child(island_groves)
+			island_groves.setup(sky_garden,island_tree_sites)
+			if web_profile: island_groves.set_day(0.0)
+		_: return
+	web_garden_step+=1
+
+func web_prepare_day(delta: float) -> void:
+	# Between puzzles, long before the camera pulls back. One builder per
+	# quiet interval, never a burst of three builders in the inversion.
+	if not web_profile or web_garden_step>=3 or stage<1 or is_busy(): return
+	web_prep_delay+=delta
+	if web_prep_delay<0.8: return
+	web_prep_delay=0.0
+	build_day_garden_step()
+
+func update_web_shot_budget() -> void:
+	if not web_profile: return
+	# Wide camera shots cannot benefit from fine near-field shadow maps.
+	var wide:=active==2 or active==4 or (active==5 and age>HOURGLASS.DURATION+1.5 and age<HOURGLASS.DURATION+16.5)
+	if wide==web_wide_shot: return
+	web_wide_shot=wide
+	sun.shadow_enabled=not wide
 
 func build_lighting() -> void:
 	env=Environment.new()
 	env.background_mode=Environment.BG_SKY
 	env.sky=Sky.new()
+	if web_profile: env.sky.radiance_size=Sky.RADIANCE_SIZE_32
 	sky_mat=ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color=Color("#18334c")
 	sky_mat.sky_horizon_color=Color("#7093ae")
@@ -1746,6 +1776,7 @@ func animate_awakening() -> void:
 	if age>=AWAKEN_TIME:
 		engine_awake=true
 		seat_block(1)
+		update_web_shot_budget()
 
 # Water falls toward the foundation in each city's local gravity. The
 # same animated strips therefore appear to run upward before the inversion.
@@ -1869,6 +1900,11 @@ void fragment(){
 	ALBEDO=mix(vec3(0.14,0.55,0.69),vec3(0.83,0.98,1.0),stripe*0.65+flow*0.22+foam*0.12);
 	ALPHA=fade*(0.10+0.16*stripe+0.10*fine*flow+foam*0.16);
 }"""
+	if web_profile:
+		# Large translucent waterfalls cover half the viewport during the
+		# reveal. Preserve their layers, color and motion with fewer per-pixel
+		# transcendental operations; the shape and native shader are unchanged.
+		mat.shader.code=mat.shader.code.replace("sin(x*27.0+sin(x*11.0)*2.0+sin(y*12.0-TIME*1.9)*0.5)","sin(x*36.0+y*5.0-TIME*1.9)").replace("sin(x*78.0+sin(x*22.0)*2.0)","sin(x*78.0)").replace("sin(y*70.0-TIME*8.0+sin(x*18.0)*2.0)","sin(y*70.0-TIME*8.0+x*18.0)").replace("exp(-y*22.0)","1.0-smoothstep(0.0,0.16,y)")
 	return mat
 
 func day_detail(parent: Node3D,label: String) -> Node3D:
@@ -2094,7 +2130,7 @@ func set_summit_budget(enabled: bool) -> void:
 func update_light_seal(world_pos: Vector3,delta: float) -> void:
 	var z:=to_local(world_pos).z
 	set_summit_budget(flipped and active!=2 and z<(FINALE_LANDING_Z+2.0 if not summit_budget else FINALE_LANDING_Z+5.0))
-	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.update_presence(world_pos,delta)
+	if is_instance_valid(consciousness_sanctuary) and (not web_profile or not web_wide_shot): consciousness_sanctuary.update_presence(world_pos,delta)
 	if is_instance_valid(light_seal):
 		light_seal.set_presence(flipped and (can_act(world_pos) or active==2),delta)
 
@@ -2541,6 +2577,7 @@ func begin(world_pos: Vector3) -> bool:
 		if not hourglass.begin(): return false
 		active=5
 		age=0.0
+		update_web_shot_budget()
 		return true
 	active=mini(stage,2)
 	age=0.0
@@ -2557,6 +2594,7 @@ func begin(world_pos: Vector3) -> bool:
 			wake_wave(PLAZA_Z,0.85,1.0)
 		for c in lower_colliders: c.set_deferred("disabled",true)
 		for c in upper_colliders: c.set_deferred("disabled",true)
+	update_web_shot_budget()
 	return true
 
 func is_busy() -> bool:
@@ -2580,12 +2618,14 @@ func player_cinematic_position() -> Vector3:
 func advance(delta: float) -> void:
 	elapsed+=delta
 	if flipped and is_instance_valid(hourglass): hourglass.advance(delta)
+	update_web_shot_budget()
 	update_wake(delta)
 	cosmetic_delta+=delta
 	if not web_profile or cosmetic_delta>=1.0/30.0-0.00001:
-		if is_instance_valid(sky_garden): sky_garden.advance(cosmetic_delta)
-		if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(cosmetic_delta)
-		if is_instance_valid(island_groves): island_groves.advance(cosmetic_delta)
+		if not web_profile or not web_wide_shot:
+			if is_instance_valid(sky_garden): sky_garden.advance(cosmetic_delta)
+			if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(cosmetic_delta)
+			if is_instance_valid(island_groves): island_groves.advance(cosmetic_delta)
 		cosmetic_delta=0.0
 		for i in range(floating.size()):
 			var relief:=entrance_floaters.has(floating[i])
@@ -2635,7 +2675,9 @@ func advance(delta: float) -> void:
 			hourglass.glow.emission_energy_multiplier=1.35+2.2*clock_power*(1.0-smoothstep(CHRONOS_FINALE.BOOK_OPEN,CHRONOS_FINALE.BOOK_READY,ritual_time))
 			if ritual_time>=CHRONOS_FINALE.SOLAR_START and ritual_time<CHRONOS_FINALE.BOOK_READY:
 				set_core_charge(1.0)
-			if age>=RITUAL_END: active=-1
+			if age>=RITUAL_END:
+				active=-1
+				update_web_shot_budget()
 		return
 	if active==3:
 		var wheel:=puzzle_rings[puzzle_index]
@@ -2673,8 +2715,11 @@ func advance(delta: float) -> void:
 		# Reverse the approved motion when returning from the light world.
 		var light_mix:=smoothstep(2.0,5.9,age)
 		world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
-		set_light(1.0-light_mix if flipped else light_mix)
-		update_wake(0.0)
+		var light_tick:=floori(age*15.0)
+		if not web_profile or light_tick!=web_light_tick:
+			web_light_tick=light_tick
+			set_light(1.0-light_mix if flipped else light_mix)
+			update_wake(0.0)
 		if engine_awake:
 			update_solar_pose()
 			set_core_charge(0.90+0.10*sin(elapsed*1.2))
@@ -2694,6 +2739,7 @@ func advance(delta: float) -> void:
 				c.set_deferred("disabled",not flipped)
 			stage=3 if flipped else 2
 			active=-1
+			update_web_shot_budget()
 
 # Development-only direct arrival. Exercise the same state machine rather
 # than inventing a fake daylight scene: all puzzle/bridge/teleport state is real.

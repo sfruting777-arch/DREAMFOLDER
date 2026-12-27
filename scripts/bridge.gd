@@ -98,6 +98,7 @@ var elapsed := 0.0
 var web_profile := false
 const WEB_SCALES := [0.85, 0.72, 0.60]
 var web_quality := 0
+var web_shot_budget := false
 var web_recovering := false
 var web_stable_seconds := 0.0
 var web_sample_time := 0.0
@@ -113,6 +114,7 @@ func _ready() -> void:
 	web_profile = OS.has_feature("web") or force_web_profile
 	if web_profile:
 		Engine.max_fps = 60
+		Engine.max_physics_steps_per_frame=2
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 		get_viewport().positional_shadow_atlas_size=1024
 		RenderingServer.directional_shadow_atlas_set_size(2048,true)
@@ -1116,6 +1118,7 @@ func release_touch(id: int) -> void:
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(player) or gravity_loading or (finished and not is_instance_valid(gravity)): return
+	if OS.has_feature("web") and get_node("BackgroundMusic").web_audio_pending: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_current_chapter()
@@ -1195,6 +1198,7 @@ func update_web_resolution() -> void:
 	var pixels:=maxf(1.0,size.x*size.y)
 	# Limit high-DPI 3D pixel load without changing the HUD or touch coordinates.
 	var chapter_budget:=680000.0 if gravity_loading or is_instance_valid(gravity) else 1000000.0
+	if web_shot_budget: chapter_budget=minf(chapter_budget,500000.0)
 	var cap:=sqrt(chapter_budget/pixels)
 	get_viewport().scaling_3d_scale=clampf(minf(WEB_SCALES[0],cap)*WEB_SCALES[web_quality]/WEB_SCALES[0],0.25,1.0)
 
@@ -1207,6 +1211,12 @@ func update_web_budget(delta: float) -> void:
 		if web_stable_seconds>=15.0:
 			web_recovering=false
 			write_web_checkpoint("II")
+	var wide:=is_instance_valid(gravity) and gravity.web_wide_shot
+	if wide!=web_shot_budget:
+		web_shot_budget=wide
+		web_sample_time=0.0
+		update_web_resolution()
+	if wide: return # No repeated target reallocations in the middle of a shot.
 	web_sample_time+=delta
 	if web_sample_time<2.0: return
 	web_sample_time=0.0
@@ -1237,6 +1247,7 @@ func _process(delta: float) -> void:
 	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	update_web_budget(delta)
 	if is_instance_valid(gravity):
+		gravity.web_prepare_day(delta)
 		fold_magic.update_spell(delta,minf(gravity.age,FOLD_DURATION),not gravity.is_busy() or gravity.age>FOLD_DURATION)
 		exit_fade=maxf(0.0,exit_fade-delta*0.9)
 		portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)

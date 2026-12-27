@@ -107,7 +107,29 @@ func run() -> void:
 	if not verify(game.gravity.web_profile and game.gravity.chapter_clouds.size()==26 and game.gravity.sun.directional_shadow_max_distance<=52.0 and game.gravity.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,"Chapter II inherits web budget"): return
 	if not verify(game.gravity.sky_garden==null and game.gravity.consciousness_sanctuary==null and game.gravity.chronos_guardians.is_empty() and game.gravity.chronos_finale==null,"arrival does not allocate hidden gardens or finale statues"): return
 	var chapter=game.gravity
-	if not verify(chapter.prepare_light_preview() and is_instance_valid(chapter.sky_garden) and is_instance_valid(chapter.consciousness_sanctuary) and is_instance_valid(chapter.island_groves),"inversion builds the full day gardens and archive"): return
+	# Simulate the real puzzle progression: prepare one garden section at
+	# a time in the intervening walk, not at the inversion trigger.
+	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.GAP_Z[0]+chapter.GAP_LENGTH[0]*0.5+2.0))),"first crossing can begin"): return
+	chapter.advance(chapter.BLOCK_TIME+0.05)
+	chapter.web_prepare_day(0.81)
+	if not verify(chapter.web_garden_step==1 and not chapter.sky_garden.visible and chapter.consciousness_sanctuary==null,"garden preparation is incremental and hidden"): return
+	chapter.web_prepare_day(0.81)
+	chapter.web_prepare_day(0.81)
+	if not verify(chapter.web_garden_step==3 and is_instance_valid(chapter.island_groves),"all day detail is prepared before inversion"): return
+	var ring_pos=chapter.to_global(Vector3(0,0.87,chapter.GAP_Z[1]+chapter.GAP_LENGTH[1]*0.5+2.0))
+	for i in range(chapter.PUZZLE_TARGETS.size()):
+		if not verify(chapter.begin(ring_pos),"ring activation succeeds"): return
+		chapter.advance(chapter.RING_TIME+0.05)
+	chapter.advance(0.1)
+	if not verify(chapter.awakening() and not chapter.sun.shadow_enabled,"solar awakening disables wide-shot shadows"): return
+	chapter.advance(chapter.AWAKEN_TIME+0.05)
+	if not verify(chapter.sun.shadow_enabled,"solar awakening restores shadows"): return
+	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.cinematic() and not chapter.sun.shadow_enabled,"inversion begins with prepared decorations and no shadow pass"): return
+	game.update_web_budget(0.1)
+	if not verify(game.web_shot_budget,"cinematic budget engaged before camera pullback"): return
+	chapter.advance(chapter.FLIP_TIME+0.05)
+	game.update_web_budget(0.1)
+	if not verify(chapter.flipped and chapter.sun.shadow_enabled and not game.web_shot_budget and chapter.sky_garden.visible and chapter.consciousness_sanctuary.visible,"daylight restores shadows and reveals the prepared gardens"): return
 	if not verify(chapter.chronos_guardians.is_empty() and chapter.begin(chapter.to_global(Vector3(0,chapter.FINALE_HEIGHT+0.87,chapter.FINALE_LANDING_Z))) and chapter.chronos_guardians.size()==2,"finale lazily constructs both guardians when awakened"): return
 	chapter.advance(chapter.HOURGLASS.DURATION+0.1)
 	chapter.advance(chapter.RITUAL_END-chapter.HOURGLASS.DURATION+0.1)
