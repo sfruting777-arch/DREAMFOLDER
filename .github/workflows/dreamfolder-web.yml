@@ -1,0 +1,84 @@
+name: DREAMFOLDER Web
+
+on:
+  push:
+    branches: [web-auto-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dreamfolder-web-itch
+  cancel-in-progress: true
+
+env:
+  GODOT_RELEASE: 4.8-stable
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          lfs: true
+      - name: Install Godot and matching export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/$GODOT_RELEASE"
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_RELEASE}_linux.x86_64.zip" -o "$RUNNER_TEMP/godot.zip"
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_RELEASE}_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          mkdir -p "$RUNNER_TEMP/godot" "$HOME/.local/share/godot/export_templates/4.8.stable"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/templates"
+          mv "$RUNNER_TEMP/templates/templates/"* "$HOME/.local/share/godot/export_templates/4.8.stable/"
+          mv "$RUNNER_TEMP/godot/Godot_v${GODOT_RELEASE}_linux.x86_64" "$RUNNER_TEMP/godot/godot"
+          chmod +x "$RUNNER_TEMP/godot/godot"
+          echo "$RUNNER_TEMP/godot" >> "$GITHUB_PATH"
+      - name: Import project
+        run: |
+          godot --version
+          godot --headless --editor --path "$GITHUB_WORKSPACE" --import
+      - name: Export Web
+        run: |
+          mkdir -p "$RUNNER_TEMP/web"
+          godot --headless --path "$GITHUB_WORKSPACE" --export-release Web "$RUNNER_TEMP/web/index.html"
+          test -s "$RUNNER_TEMP/web/index.html"
+          test -s "$RUNNER_TEMP/web/index.wasm"
+          test -s "$RUNNER_TEMP/web/index.pck"
+          du -h "$RUNNER_TEMP/web/"*
+      - name: Archive web build for verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: dreamfolder-web
+          path: ${{ runner.temp }}/web/
+          if-no-files-found: error
+          retention-days: 3
+  deploy:
+    if: ${{ false }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve verified build
+        uses: actions/download-artifact@v4
+        with:
+          name: dreamfolder-web
+          path: web
+      - name: Install official butler
+        run: |
+          curl --fail --location --retry 3 https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default -o "$RUNNER_TEMP/butler.zip"
+          mkdir -p "$RUNNER_TEMP/butler"
+          unzip -q "$RUNNER_TEMP/butler.zip" -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+          echo "$RUNNER_TEMP/butler" >> "$GITHUB_PATH"
+      - name: Upload to itch.io HTML5 channel
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          test -n "$BUTLER_API_KEY" || { echo "Repository secret BUTLER_API_KEY is missing"; exit 1; }
+          butler push web sfrut/dreamfolder:web --userversion "$GITHUB_SHA"
