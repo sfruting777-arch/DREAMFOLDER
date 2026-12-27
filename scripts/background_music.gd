@@ -17,6 +17,7 @@ var dark_mix:=0.0
 var credit_label: Label
 var credit_remaining:=0.0
 var credited_track:=-1
+var web_audio_pending:=false
 
 func _ready() -> void:
 	var music := stream as AudioStreamMP3
@@ -29,9 +30,12 @@ func _ready() -> void:
 	# before the parent creates gravity. Never start the Chapter I cue.
 	awaiting_gravity_start=bool(get_parent().get("start_in_gravity"))
 	volume_db=-80.0
+	# A browser may suspend its AudioContext until a real gesture. Starting
+	# a silent track in _ready() can leave the initial cue inaudible.
+	web_audio_pending=OS.has_feature("web") or bool(get_parent().get("force_web_profile"))
 	if awaiting_gravity_start:
 		chapter_mix=1.0
-	else:
+	elif not web_audio_pending:
 		play(MUSIC_START)
 	dark_player=AudioStreamPlayer.new()
 	dark_player.name="DarkWorldSoundtrack"
@@ -67,6 +71,19 @@ func _ready() -> void:
 	credit_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	credit_label.hide()
 
+func _input(event: InputEvent) -> void:
+	if not web_audio_pending: return
+	# Safari grants user activation on touchend, not a drag or a synthetic
+	# mouse event. Keyboard and real mouse clicks work on desktop.
+	var touch_released: bool=event is InputEventScreenTouch and not event.pressed and not event.canceled
+	var mouse_released: bool=event is InputEventMouseButton and not event.pressed and event.button_index==MOUSE_BUTTON_LEFT and event.device!=InputEvent.DEVICE_ID_EMULATION
+	var key_pressed: bool=event is InputEventKey and event.pressed and not event.echo
+	if not (touch_released or mouse_released or key_pressed): return
+	web_audio_pending=false
+	if not awaiting_gravity_start and not is_instance_valid(get_parent().get("gravity")):
+		volume_db=linear_to_db(MUSIC_GAIN)
+		play(MUSIC_START)
+
 func target_dark_mix() -> float:
 	var chapter=get_parent().get("gravity")
 	if not is_instance_valid(chapter):
@@ -88,6 +105,7 @@ func update_world_player(player: AudioStreamPlayer,weight: float,gain: float) ->
 	player.volume_db=linear_to_db(maxf(gain*fade*weight,0.0001))
 
 func _process(delta: float) -> void:
+	if web_audio_pending: return
 	if not is_instance_valid(dark_player) or not is_instance_valid(light_player): return
 	var chapter=get_parent().get("gravity")
 	var in_chapter:=is_instance_valid(chapter)

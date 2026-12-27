@@ -35,6 +35,19 @@ func run() -> void:
 	game.set_process(false)
 	if not verify(game.web_profile and Engine.max_fps==60 and root.msaa_3d==Viewport.MSAA_DISABLED and root.scaling_3d_scale<=0.851,"web graphics budget enabled"): return
 	if not verify(game.cloud_bank.get_child_count()==58 and game.time_gate.preview.size==Vector2i(280,374),"web cloud overdraw and live portal pixels reduced"): return
+	var soundtrack=game.get_node("BackgroundMusic")
+	if not verify(soundtrack.web_audio_pending and not soundtrack.playing,"web soundtrack waits for real browser gesture"): return
+	var canceled:=InputEventScreenTouch.new()
+	canceled.index=8
+	canceled.pressed=false
+	canceled.canceled=true
+	soundtrack._input(canceled)
+	if not verify(soundtrack.web_audio_pending,"canceled touch cannot start the soundtrack"): return
+	var first_tap:=InputEventScreenTouch.new()
+	first_tap.index=8
+	first_tap.pressed=false
+	soundtrack._input(first_tap)
+	if not verify(not soundtrack.web_audio_pending and soundtrack.playing and not game.opened,"first ordinary touch starts music before any bridge action"): return
 	var vs:=root.get_visible_rect().size
 	var left:=vs*Vector2(0.35,0.65)
 	var right:=vs*Vector2(0.65,0.65)
