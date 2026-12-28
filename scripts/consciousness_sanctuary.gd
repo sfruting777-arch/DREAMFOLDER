@@ -43,6 +43,8 @@ var chronicle_frames: Array[ShaderMaterial]=[]
 var chronicle_presence:=0.0
 var chronicle_phase:=0.0
 var day_level:=0.0
+var web_profile:=false
+var web_reveal_queue: Array[GeometryInstance3D]=[]
 var visitor_pos:=Vector3(1000,1000,1000)
 var machinery_audio: Array[AudioStreamPlayer3D]=[]
 var page_audio: Array[AudioStreamPlayer3D]=[]
@@ -237,15 +239,15 @@ func disk(parent: Node3D,label: String,p: Vector3,r: float,h: float,key: String)
 	m.top_radius=r
 	m.bottom_radius=r
 	m.height=h
-	m.radial_segments=48
+	m.radial_segments=32 if web_profile else 48
 	mesh(parent,label,m,key,p)
 
 func ring(parent: Node3D,label: String,p: Vector3,r: float,w: float,key: String,rotation_value:=Vector3.ZERO) -> MeshInstance3D:
 	var m:=TorusMesh.new()
 	m.inner_radius=r-w*0.5
 	m.outer_radius=r+w*0.5
-	m.rings=48
-	m.ring_segments=8
+	m.rings=36 if web_profile else 48
+	m.ring_segments=6 if web_profile else 8
 	var n:=mesh(parent,label,m,key,p)
 	n.rotation=rotation_value
 	return n
@@ -542,8 +544,8 @@ func energy_core(machine: Node3D,index: int) -> void:
 	var core:=SphereMesh.new()
 	core.radius=0.185
 	core.height=0.37
-	core.radial_segments=40
-	core.rings=20
+	core.radial_segments=28 if web_profile else 40
+	core.rings=14 if web_profile else 20
 	var n:=mesh(machine,"ThoughtCore",core,"engine_dark",Vector3.ZERO)
 	n.material_override=core_material(index)
 	energy_cores.append(n)
@@ -600,7 +602,7 @@ void fragment(){
 	cylinder.top_radius=0.79*0.64+0.008
 	cylinder.bottom_radius=cylinder.top_radius
 	cylinder.height=0.29
-	cylinder.radial_segments=48
+	cylinder.radial_segments=32 if web_profile else 48
 	cylinder.cap_top=false
 	cylinder.cap_bottom=false
 	var band:=mesh(self,"AncientPedestalEngraving",cylinder,"engine_dark",p+Vector3.UP*0.49)
@@ -800,7 +802,8 @@ func setup_motes() -> void:
 	glyph_motes.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(glyph_motes)
 
-func setup(collider: Callable) -> void:
+func setup(collider: Callable, use_web_profile: bool=false) -> void:
+	web_profile=use_web_profile
 	name="SanctuaryOfConsciousness"
 	build_materials()
 	library(collider)
@@ -811,9 +814,27 @@ func setup(collider: Callable) -> void:
 	build_archive_audio()
 	advance(0.0)
 
+# A root-level visibility toggle submits every book, engraving and
+# instrument in the same GL frame. Stage the actual draw instances instead.
+func advance_web_reveal() -> void:
+	for i in range(mini(8,web_reveal_queue.size())):
+		web_reveal_queue.pop_front().show()
+
 func set_day(t: float) -> void:
+	var show_day:=t>0.56
+	if web_profile and show_day and not visible:
+		web_reveal_queue.clear()
+		for object in find_children("*","GeometryInstance3D",true,false):
+			var geometry:=object as GeometryInstance3D
+			if geometry.visible:
+				geometry.hide()
+				web_reveal_queue.append(geometry)
 	day_level=t
-	visible=t>0.56
+	visible=show_day
+	if not show_day and not web_reveal_queue.is_empty():
+		# Restore local visibility under the hidden parent on reverse flip.
+		for geometry in web_reveal_queue: geometry.show()
+		web_reveal_queue.clear()
 	if day_level<0.80:
 		for a in machinery_audio:
 			if a.playing: a.stop()
@@ -824,7 +845,7 @@ func set_day(t: float) -> void:
 		for m in chronicle_frames: m.set_shader_parameter("presence",0.0)
 
 func advance(delta: float) -> void:
-	if not visible: return
+	if not visible or (web_profile and not web_reveal_queue.is_empty()): return
 	clock+=delta
 	for i in range(floating_books.size()):
 		var node:=floating_books[i]
