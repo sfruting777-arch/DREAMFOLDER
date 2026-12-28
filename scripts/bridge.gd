@@ -105,6 +105,8 @@ var web_resolution_elapsed:=0.0
 var web_diag_tick:=0
 var web_diag_scope:=0
 var web_diag_phase:=""
+var web_diag_render_phase:=""
+var web_diag_step_frame:=-1
 var web_diag_gate_until:=0
 var web_diag_flip_until:=0
 var web_diag_frames: Array[int]=[0,0,0]
@@ -1299,6 +1301,7 @@ func update_camera_debug() -> void:
 	if web_profile:
 		camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
 		camera_debug.text += "\nGATE %dms %s / step %d\nFLIP %dms %s / step %d" % [web_diag_frames[1],web_diag_tags[1],web_diag_steps[1],web_diag_frames[2],web_diag_tags[2],web_diag_steps[2]]
+		if is_instance_valid(gravity): camera_debug.text += "\nWARM %d/%d" % [gravity.web_warm_count,gravity.web_warm_seen.size()]
 
 func web_diag_frame() -> void:
 	if not web_profile: return
@@ -1307,15 +1310,20 @@ func web_diag_frame() -> void:
 		var ms:=roundi(float(now-web_diag_tick)/1000.0)
 		if ms>web_diag_frames[web_diag_scope]:
 			web_diag_frames[web_diag_scope]=ms
-			web_diag_tags[web_diag_scope]=web_diag_phase
+			web_diag_tags[web_diag_scope]=web_diag_render_phase if not web_diag_render_phase.is_empty() else web_diag_phase
 	web_diag_tick=now
+	web_diag_render_phase=web_diag_phase
 	if web_diag_scope==1 and now>web_diag_gate_until: web_diag_scope=0
 	if web_diag_scope==2 and now>web_diag_flip_until and not web_resolution_hold: web_diag_scope=0
 
 func web_diag_step(scope: int, phase: String, start: int) -> void:
 	if not web_profile: return
+	var frame:=Engine.get_process_frames()
+	if web_diag_scope!=scope: web_diag_render_phase=""
 	web_diag_scope=scope
-	web_diag_phase=phase
+	if frame!=web_diag_step_frame or phase.begins_with("detail") or phase in ["restore","landing","preview"]:
+		web_diag_step_frame=frame
+		web_diag_phase=phase
 	web_diag_steps[scope]=maxi(web_diag_steps[scope],roundi(float(Time.get_ticks_usec()-start)/1000.0))
 
 func _process(delta: float) -> void:
