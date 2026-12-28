@@ -109,9 +109,10 @@ var web_diag_render_phase:=""
 var web_diag_step_frame:=-1
 var web_diag_gate_until:=0
 var web_diag_flip_until:=0
-var web_diag_frames: Array[int]=[0,0,0]
-var web_diag_steps: Array[int]=[0,0,0]
-var web_diag_tags: Array[String]=["-","-","-"]
+var web_diag_ritual_until:=0
+var web_diag_frames: Array[int]=[0,0,0,0]
+var web_diag_steps: Array[int]=[0,0,0,0]
+var web_diag_tags: Array[String]=["-","-","-","-"]
 var web_anim_frame:=-1
 var web_anim_usec:=0
 var web_recovering := false
@@ -1301,6 +1302,7 @@ func update_camera_debug() -> void:
 	if web_profile:
 		camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
 		camera_debug.text += "\nGATE %dms %s / step %d\nFLIP %dms %s / step %d" % [web_diag_frames[1],web_diag_tags[1],web_diag_steps[1],web_diag_frames[2],web_diag_tags[2],web_diag_steps[2]]
+		camera_debug.text += "\nRITUAL %dms %s / step %d" % [web_diag_frames[3],web_diag_tags[3],web_diag_steps[3]]
 		if is_instance_valid(gravity): camera_debug.text += "\nWARM %d/%d" % [gravity.web_warm_count,gravity.web_warm_seen.size()]
 
 func web_diag_frame() -> void:
@@ -1315,6 +1317,7 @@ func web_diag_frame() -> void:
 	web_diag_render_phase=web_diag_phase
 	if web_diag_scope==1 and now>web_diag_gate_until: web_diag_scope=0
 	if web_diag_scope==2 and now>web_diag_flip_until and not web_resolution_hold: web_diag_scope=0
+	if web_diag_scope==3 and now>web_diag_ritual_until: web_diag_scope=0
 
 func web_diag_step(scope: int, phase: String, start: int) -> void:
 	if not web_profile: return
@@ -1331,6 +1334,7 @@ func _process(delta: float) -> void:
 	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	update_web_budget(delta)
 	if is_instance_valid(gravity):
+		gravity.web_prepare_finale(delta,player.global_position)
 		gravity.web_prepare_day(delta)
 		fold_magic.update_spell(delta,minf(gravity.age,FOLD_DURATION),not gravity.is_busy() or gravity.age>FOLD_DURATION)
 		exit_fade=maxf(0.0,exit_fade-delta*0.9)
@@ -1540,9 +1544,9 @@ func update_gravity_camera(delta: float) -> void:
 func gravity_step(delta: float) -> void:
 	var cinematic_delta:=delta
 	# At 4 FPS fixed-step catch-up stretches an eight-second shot into
-	# minutes. Use real elapsed time, once per rendered frame, for the two
+	# minutes. Use real elapsed time, once per rendered frame, for the
 	# noninteractive cinematics only; gameplay physics stays fixed-step.
-	if web_profile and (gravity.cinematic() or gravity.awakening()):
+	if web_profile and (gravity.cinematic() or gravity.awakening() or gravity.active==5):
 		var frame:=Engine.get_process_frames()
 		if web_anim_frame==frame: return
 		var now:=Time.get_ticks_usec()
@@ -1557,7 +1561,10 @@ func gravity_step(delta: float) -> void:
 	var was_chronos:=gravity.active==5
 	var diag_start:=Time.get_ticks_usec()
 	gravity.advance(cinematic_delta)
-	if web_profile and (was_cinematic or web_diag_scope==2):
+	if web_profile and was_chronos:
+		web_diag_ritual_until=Time.get_ticks_usec()+2000000
+		web_diag_step(3,gravity.web_perf_phase,diag_start)
+	elif web_profile and (was_cinematic or web_diag_scope==2):
 		if was_cinematic: web_diag_flip_until=Time.get_ticks_usec()+12000000
 		web_diag_step(2,gravity.web_perf_phase,diag_start)
 	if was_chronos and gravity.active!=5: clear_touch_state()
