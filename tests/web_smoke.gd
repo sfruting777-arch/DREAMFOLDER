@@ -125,10 +125,10 @@ func run() -> void:
 			if not verify(not chapter.web_wide_shot and game.web_shot_budget,"ring puzzle keeps wide render allocation before solar awakening"): return
 		chapter.advance(chapter.RING_TIME+0.05)
 	chapter.advance(0.1)
-	if not verify(chapter.awakening() and chapter.sun.shadow_enabled and chapter.web_awakening_proxy and not chapter.upper.visible and chapter.web_flip_upper.visible,"solar awakening substitutes overhead skyline without changing the shadow shader"): return
+	if not verify(chapter.awakening() and chapter.sun.shadow_enabled and not chapter.web_awakening_proxy and chapter.upper.visible and chapter.upper_distant_mode,"solar awakening retains the real dark overhead skyline"): return
 	chapter.advance(chapter.AWAKEN_TIME+0.05)
 	if not verify(chapter.sun.shadow_enabled and not chapter.web_awakening_proxy and chapter.upper.visible,"solar awakening restores full skyline"): return
-	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.cinematic() and chapter.web_flip_active and not chapter.world_pivot.visible and chapter.web_flip_pivot.visible,"inversion begins with instanced cinematic proxy, original city hidden"): return
+	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.cinematic() and chapter.web_flip_active and chapter.world_pivot.visible and chapter.upper.visible and not chapter.lower.visible and not chapter.web_flip_upper.visible and chapter.web_flip_pivot.visible,"inversion keeps actual upper city with only the lower face proxied"): return
 	if not verify(chapter.web_flip_piece_count>0 and chapter.web_flip_piece_count<chapter.web_real_piece_count and chapter.web_flip_lower.get_child_count()+chapter.web_flip_upper.get_child_count()<=10,"proxy batches retain fewer architectural pieces and only a handful of draw batches"): return
 	print("WEB proxy pieces: ",chapter.web_flip_piece_count," / ",chapter.web_real_piece_count)
 	var real_rotation: float=chapter.world_pivot.rotation.z
@@ -138,12 +138,14 @@ func run() -> void:
 	game.gravity_step(1.0/60.0)
 	if not verify(chapter.age-previous_age>0.20,"cinematic timing follows elapsed wall time instead of slow physics ticks"): return
 	chapter.advance(3.5)
-	if not verify(is_equal_approx(real_rotation,chapter.world_pivot.rotation.z) and absf(chapter.web_flip_pivot.rotation.z-real_rotation)>0.1,"only the cinematic proxy rotates, the detailed world stays stationary"): return
+	if not verify(is_equal_approx(chapter.world_pivot.rotation.z,chapter.web_flip_pivot.rotation.z) and absf(chapter.world_pivot.rotation.z-real_rotation)>0.1,"actual upper city and lower proxy rotate together"): return
 	game.update_web_budget(0.1)
 	if not verify(game.web_shot_budget,"cinematic budget engaged before camera pullback"): return
 	chapter.advance(chapter.FLIP_TIME+0.05)
+	if not verify(not chapter.web_day_reveal_queue.is_empty() and not chapter.upper_distant_mode,"actual daylight materials arrive before deferred scenery"): return
+	for i in range(180): chapter.advance(1.0/60.0)
 	game.update_web_budget(0.1)
-	if not verify(chapter.flipped and chapter.world_pivot.visible and not chapter.web_flip_pivot.visible and not chapter.web_flip_active and chapter.engine_root.get_parent()==chapter.lower and chapter.sun.shadow_enabled and not game.web_shot_budget and chapter.sky_garden.visible and chapter.consciousness_sanctuary.visible,"daylight restores shadows and reveals the prepared gardens"): return
+	if not verify(chapter.flipped and chapter.world_pivot.visible and not chapter.web_flip_pivot.visible and not chapter.web_flip_active and chapter.engine_root.get_parent()==chapter.lower and chapter.sun.shadow_enabled and not game.web_shot_budget and chapter.sky_garden.visible and chapter.consciousness_sanctuary.visible and chapter.web_day_reveal_queue.is_empty(),"daylight restores shadows and gradually reveals all prepared gardens"): return
 	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.web_flip_active,"reverse inversion reuses cinematic proxy"): return
 	chapter.advance(chapter.FLIP_TIME+0.05)
 	if not verify(not chapter.flipped and not chapter.web_flip_active and chapter.lower.visible and chapter.world_pivot.visible,"reverse inversion restores real dark world"): return
