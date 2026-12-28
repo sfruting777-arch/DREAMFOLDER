@@ -24,6 +24,8 @@ const GREEN := Color("#4d704a")
 const GAP_Z: Array[float] = [-12.5,-29.0]
 const GAP_LENGTH: Array[float] = [5.0,6.0]
 const FLIP_TIME := 8.0
+# Temporary A/B switch, only on the web profile; native artwork is unchanged.
+const WEB_WATER_TEST_OFF := true
 const BLOCK_TIME := 3.6
 const RING_TIME := 0.92
 const AWAKEN_TIME := 9.0
@@ -628,6 +630,9 @@ void fragment() {
 	load_complete=true
 	loading_completed.emit()
 
+func web_water_disabled() -> bool:
+	return web_profile and WEB_WATER_TEST_OFF
+
 func build_day_gardens() -> void:
 	while web_garden_step<3:
 		build_day_garden_step()
@@ -638,6 +643,14 @@ func build_day_garden_step() -> void:
 			sky_garden=GARDEN.new()
 			upper.add_child(sky_garden)
 			sky_garden.setup(terrace_collision)
+			if web_water_disabled():
+				# Remove only the water visuals, before collecting shader warmup
+				# samples. Keep the basin, gold ornaments, garden and audio.
+				for label in ["Water","WaterSource","FlowingJets","FountainSplashDroplets"]:
+					var water_node:=sky_garden.get_node_or_null(label)
+					if is_instance_valid(water_node):
+						sky_garden.remove_child(water_node)
+						water_node.queue_free()
 			sky_garden.make_rail_lanterns(garden_lantern_sites)
 			if web_profile: sky_garden.set_day(0.0)
 		1:
@@ -835,7 +848,7 @@ func warm_web_cinematic_materials() -> void:
 		await get_tree().process_frame
 	sample.hide()
 	for material in [engine_core_mat,engine_halo_mat,cascade_material]:
-		if material==null: continue
+		if material==null or (web_water_disabled() and material==cascade_material): continue
 		var mesh:=MeshInstance3D.new()
 		mesh.mesh=engine_core.mesh if material==engine_core_mat else (engine_halo.mesh if material==engine_halo_mat else QuadMesh.new())
 		mesh.material_override=material
@@ -2214,6 +2227,7 @@ func animate_awakening() -> void:
 # Water falls toward the foundation in each city's local gravity. The
 # same animated strips therefore appear to run upward before the inversion.
 func water_stream(parent: Node3D,p: Vector3,height: float,width: float,mat: ShaderMaterial) -> void:
+	if web_water_disabled(): return
 	for a in [0.0,PI*0.5]:
 		var quad:=QuadMesh.new()
 		quad.size=Vector2(width,height)
@@ -2363,6 +2377,7 @@ func append_curtain(st: SurfaceTool,corners: Array[Vector3],height: float,closed
 		u=next_u
 
 func finish_curtain(parent: Node3D,st: SurfaceTool) -> void:
+	if web_water_disabled(): return
 	st.generate_normals()
 	var sheet:=MeshInstance3D.new()
 	sheet.name="EdgeCascade"
