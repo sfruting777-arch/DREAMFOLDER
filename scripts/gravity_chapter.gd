@@ -211,6 +211,11 @@ var web_flip_restored:=false
 var web_destination_materials_ready:=false
 var web_upper_swap_cursor:=0
 var web_day_reveal_queue: Array[Node3D]=[]
+var web_day_reveal_frame:=-1
+var web_perf_phase:="turn"
+var web_landing_colliders: Array[CollisionShape3D]=[]
+var web_landing_frame:=-1
+var web_landing_prepared:=false
 var web_flip_sky_tick:=-1
 var web_cinematic_prepared:=false
 var stage := 0
@@ -815,6 +820,8 @@ func start_web_flip() -> void:
 	web_destination_materials_ready=false
 	web_upper_swap_cursor=0
 	web_day_reveal_queue.clear()
+	web_landing_prepared=false
+	web_landing_colliders.clear()
 	web_flip_sky_tick=-1
 	web_flip_pivot.transform=world_pivot.transform
 	web_flip_mat.set_shader_parameter("daylight",1.0-night_amount)
@@ -1006,8 +1013,13 @@ func queue_web_day_reveal() -> void:
 
 func advance_web_day_reveal() -> void:
 	if web_day_reveal_queue.is_empty(): return
+	if OS.has_feature("web"):
+		var frame:=Engine.get_process_frames()
+		if frame==web_day_reveal_frame: return
+		web_day_reveal_frame=frame
 	var node: Node3D=web_day_reveal_queue.pop_front()
 	if not is_instance_valid(node): return
+	web_perf_phase="detail"
 	if node in [sky_garden,consciousness_sanctuary,island_groves]: node.set_day(1.0)
 	else: node.show()
 
@@ -2897,6 +2909,7 @@ func player_cinematic_position() -> Vector3:
 	return to_global(Vector3(lerpf(flip_start.x,0.0,align),0.87+12.4*lift,lerpf(flip_start.z,PLAZA_Z,align)))
 
 func advance(delta: float) -> void:
+	web_perf_phase="turn" if cinematic() else "settle"
 	elapsed+=delta
 	if web_profile: advance_web_day_reveal()
 	if flipped and is_instance_valid(hourglass): hourglass.advance(delta)
@@ -3006,12 +3019,26 @@ func advance(delta: float) -> void:
 			if age>=3.15: advance_web_upper_materials(0.0 if flipped else 1.0,smoothstep(3.15,5.30,age))
 		# Restore the full world after rotation and light blending, before landing.
 		if web_flip_active and age>=5.9:
+			web_perf_phase="restore"
 			world_pivot.rotation.z=0.0 if flipped else PI
 			set_light(0.0 if flipped else 1.0,not flipped)
 			finish_web_flip()
 			if not flipped: queue_web_day_reveal()
 			web_flip_restored=true
 			update_wake(0.0)
+			# Prepare destination physics while cinematic movement is still active.
+			if OS.has_feature("web"):
+				web_landing_colliders.clear()
+				web_landing_prepared=true
+				for c in (lower_colliders if flipped else upper_colliders):
+					if not flipped or not gap_barriers.has(c): web_landing_colliders.append(c)
+		if OS.has_feature("web") and not web_landing_colliders.is_empty():
+			var frame:=Engine.get_process_frames()
+			if frame!=web_landing_frame:
+				web_landing_frame=frame
+				if web_perf_phase=="turn": web_perf_phase="physics"
+				for i in range(mini(24,web_landing_colliders.size())):
+					web_landing_colliders.pop_back().set_deferred("disabled",false)
 		var light_tick:=floori(age*15.0)
 		if not web_flip_restored and (not web_profile or light_tick!=web_light_tick):
 			web_light_tick=light_tick
@@ -3023,6 +3050,7 @@ func advance(delta: float) -> void:
 			update_solar_pose()
 			set_core_charge(0.90+0.10*sin(elapsed*1.2))
 		if age>=FLIP_TIME:
+			web_perf_phase="landing"
 			flipped=not flipped
 			world_pivot.rotation.z=PI if flipped else 0.0
 			finish_web_flip()
@@ -3034,10 +3062,14 @@ func advance(delta: float) -> void:
 				set_core_charge(0.90+0.10*sin(elapsed*1.2))
 			# Preserve previously solved stones; only the active world's
 			# floor and side rails are live. Do not re-close either gap.
-			for c in lower_colliders:
-				c.set_deferred("disabled",flipped or gap_barriers.has(c))
-			for c in upper_colliders:
-				c.set_deferred("disabled",not flipped)
+			if OS.has_feature("web") and web_landing_prepared:
+				for c in web_landing_colliders: c.set_deferred("disabled",false)
+				web_landing_colliders.clear()
+			else:
+				for c in lower_colliders:
+					c.set_deferred("disabled",flipped or gap_barriers.has(c))
+				for c in upper_colliders:
+					c.set_deferred("disabled",not flipped)
 			stage=3 if flipped else 2
 			active=-1
 			update_web_shot_budget()
