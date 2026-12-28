@@ -1303,7 +1303,9 @@ func update_camera_debug() -> void:
 		camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
 		camera_debug.text += "\nGATE %dms %s / step %d\nFLIP %dms %s / step %d" % [web_diag_frames[1],web_diag_tags[1],web_diag_steps[1],web_diag_frames[2],web_diag_tags[2],web_diag_steps[2]]
 		camera_debug.text += "\nRITUAL %dms %s / step %d" % [web_diag_frames[3],web_diag_tags[3],web_diag_steps[3]]
-		if is_instance_valid(gravity): camera_debug.text += "\nWARM %d/%d" % [gravity.web_warm_count,gravity.web_warm_seen.size()]
+		if is_instance_valid(gravity):
+			camera_debug.text += "\nWARM %d/%d" % [gravity.web_warm_count,gravity.web_warm_seen.size()]
+			if gravity.web_water_disabled(): camera_debug.text += " | WATER OFF"
 
 func web_diag_frame() -> void:
 	if not web_profile: return
