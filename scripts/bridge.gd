@@ -99,6 +99,17 @@ var web_profile := false
 const WEB_SCALES := [0.85, 0.72, 0.60]
 var web_quality := 0
 var web_shot_budget := false
+var web_resolution_hold:=false
+var web_resolution_stable:=0.0
+var web_resolution_elapsed:=0.0
+var web_diag_tick:=0
+var web_diag_scope:=0
+var web_diag_phase:=""
+var web_diag_gate_until:=0
+var web_diag_flip_until:=0
+var web_diag_frames: Array[int]=[0,0,0]
+var web_diag_steps: Array[int]=[0,0,0]
+var web_diag_tags: Array[String]=["-","-","-"]
 var web_anim_frame:=-1
 var web_anim_usec:=0
 var web_recovering := false
@@ -371,6 +382,30 @@ func build_bridge() -> void:
 	time_gate.web_profile = web_profile
 	time_gate.position = Vector3(0,0,-81)
 	add_child(time_gate)
+	if OS.has_feature("web"): warm_web_gate.call_deferred(time_gate)
+
+# Render both portal passes before gameplay reaches the gate; no visible changes.
+func warm_web_gate(gate: Node3D) -> void:
+	if not is_instance_valid(gate) or gate.opening or gate.opened: return
+	gate.preview.render_target_update_mode=SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	if not is_instance_valid(gate) or gate.opening or gate.opened: return
+	var target:=SubViewport.new()
+	target.size=Vector2i(32,32)
+	target.own_world_3d=true
+	target.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	gate.add_child(target)
+	var sample:=MeshInstance3D.new()
+	sample.mesh=QuadMesh.new()
+	sample.material_override=gate.window_mat
+	target.add_child(sample)
+	var view:=Camera3D.new()
+	target.add_child(view)
+	view.position=Vector3(0,0,3)
+	view.current=true
+	target.render_target_update_mode=SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	if is_instance_valid(target): target.queue_free()
 
 # Invisible, player-only boundaries along the actual deck silhouette.
 func safety_rail(label: String, pos: Vector3, size: Vector3) -> CollisionShape3D:
@@ -1200,7 +1235,7 @@ func update_web_resolution() -> void:
 	var pixels:=maxf(1.0,size.x*size.y)
 	# Limit high-DPI 3D pixel load without changing the HUD or touch coordinates.
 	var chapter_budget:=680000.0 if gravity_loading or is_instance_valid(gravity) else 1000000.0
-	if web_shot_budget: chapter_budget=minf(chapter_budget,500000.0)
+	if web_shot_budget or web_resolution_hold: chapter_budget=minf(chapter_budget,500000.0)
 	var cap:=sqrt(chapter_budget/pixels)
 	get_viewport().scaling_3d_scale=clampf(minf(WEB_SCALES[0],cap)*WEB_SCALES[web_quality]/WEB_SCALES[0],0.25,1.0)
 
@@ -1219,8 +1254,24 @@ func update_web_budget(delta: float) -> void:
 	if wide!=web_shot_budget:
 		web_shot_budget=wide
 		web_sample_time=0.0
-		update_web_resolution()
+		web_resolution_hold=not wide and is_instance_valid(gravity) and gravity.flipped and gravity.stage==3 and gravity.age<=gravity.FLIP_TIME+0.5
+		web_resolution_stable=0.0
+		web_resolution_elapsed=0.0
+		if not web_resolution_hold: update_web_resolution()
 	if wide: return # No repeated target reallocations in the middle of a shot.
+	if web_resolution_hold:
+		if not is_instance_valid(gravity): web_resolution_hold=false
+		else:
+			web_resolution_elapsed+=minf(delta,0.1)
+			if gravity.web_day_reveal_queue.is_empty() and Engine.get_frames_per_second()>=48:
+				web_resolution_stable+=minf(delta,0.1)
+			else: web_resolution_stable=0.0
+			if web_resolution_elapsed<4.0 or (web_resolution_stable<2.0 and (web_resolution_elapsed<15.0 or not gravity.web_day_reveal_queue.is_empty())): return
+		web_resolution_hold=false
+		web_sample_time=0.0
+		web_diag_phase="resolution"
+		update_web_resolution()
+		return
 	web_sample_time+=delta
 	if web_sample_time<2.0: return
 	web_sample_time=0.0
@@ -1245,9 +1296,30 @@ func update_camera_debug() -> void:
 	var p := camera.global_position
 	var heading := fposmod(-rad_to_deg(yaw),360.0)
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
-	if web_profile: camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
+	if web_profile:
+		camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
+		camera_debug.text += "\nGATE %dms %s / step %d\nFLIP %dms %s / step %d" % [web_diag_frames[1],web_diag_tags[1],web_diag_steps[1],web_diag_frames[2],web_diag_tags[2],web_diag_steps[2]]
+
+func web_diag_frame() -> void:
+	if not web_profile: return
+	var now:=Time.get_ticks_usec()
+	if web_diag_tick>0 and web_diag_scope>0 and not gravity_loading:
+		var ms:=roundi(float(now-web_diag_tick)/1000.0)
+		if ms>web_diag_frames[web_diag_scope]:
+			web_diag_frames[web_diag_scope]=ms
+			web_diag_tags[web_diag_scope]=web_diag_phase
+	web_diag_tick=now
+	if web_diag_scope==1 and now>web_diag_gate_until: web_diag_scope=0
+	if web_diag_scope==2 and now>web_diag_flip_until and not web_resolution_hold: web_diag_scope=0
+
+func web_diag_step(scope: int, phase: String, start: int) -> void:
+	if not web_profile: return
+	web_diag_scope=scope
+	web_diag_phase=phase
+	web_diag_steps[scope]=maxi(web_diag_steps[scope],roundi(float(Time.get_ticks_usec()-start)/1000.0))
 
 func _process(delta: float) -> void:
+	web_diag_frame()
 	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	update_web_budget(delta)
 	if is_instance_valid(gravity):
@@ -1268,6 +1340,7 @@ func _process(delta: float) -> void:
 		portal_fade.color.a = smoothstep(0.0,1.0,exit_fade)
 		if exit_fade>=1.0 and not gravity_loading:
 			gravity_loading=true
+			web_diag_scope=0
 			enter_gravity_chapter.call_deferred()
 
 # Native keeps the original chapter suspended. Web releases it entirely
@@ -1474,7 +1547,11 @@ func gravity_step(delta: float) -> void:
 	var was_cinematic:=gravity.cinematic()
 	var was_awakening:=gravity.awakening()
 	var was_chronos:=gravity.active==5
+	var diag_start:=Time.get_ticks_usec()
 	gravity.advance(cinematic_delta)
+	if web_profile and (was_cinematic or web_diag_scope==2):
+		if was_cinematic: web_diag_flip_until=Time.get_ticks_usec()+12000000
+		web_diag_step(2,gravity.web_perf_phase,diag_start)
 	if was_chronos and gravity.active!=5: clear_touch_state()
 	scene_audio.set_dark_world(not gravity.flipped)
 	scene_audio.update_gravity_ambience(delta,gravity.night_amount,gravity.wake_serial,gravity.engine_awake)
@@ -1530,7 +1607,13 @@ func _physics_process(delta: float) -> void:
 		cloud_bank.position.x = sin(elapsed * 0.018) * 3.5
 		cloud_bank.position.z = sin(elapsed * 0.011) * 2.4
 	update_floating_bridge(delta)
+	var gate_was_opening:=time_gate.opening
+	var gate_was_visible:=time_gate.window.visible
+	var diag_start:=Time.get_ticks_usec()
 	time_gate.advance(delta,player.position.x)
+	if web_profile and gate_was_opening:
+		web_diag_gate_until=Time.get_ticks_usec()+2000000
+		web_diag_step(1,"preview" if not gate_was_visible and time_gate.window.visible else "opening",diag_start)
 	player.rotation.y=yaw
 	var axis := move_vector
 	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): axis.y-=1
