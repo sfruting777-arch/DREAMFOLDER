@@ -17,7 +17,6 @@ func verify(condition: bool, description: String) -> bool:
 
 func run() -> void:
 	var game = load("res://scenes/bridge.tscn").instantiate()
-	game.force_web_profile=OS.get_cmdline_user_args().has("--web-profile")
 	if not verify(not game.start_in_gravity and not game.start_in_light_preview,"production scene starts in Chapter I without a preview skip"): return
 	root.add_child(game)
 	await steps(30)

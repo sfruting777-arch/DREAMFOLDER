@@ -6,6 +6,10 @@ const SKY = preload("res://shaders/dream_sky.gdshader")
 const CLOUDS = preload("res://shaders/clouds.gdshader")
 const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
 const CUMULUS = preload("res://shaders/cumulus.gdshader")
+const GUARDIAN_01 = preload("res://assets/statues/guardian_01.glb")
+const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
+const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
+const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
 const NOMAD = preload("res://assets/hero/nomad.gltf")
 const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
@@ -26,8 +30,6 @@ var portal_fade: ColorRect
 var exit_fade := 0.0
 var gravity: GRAVITY_CHAPTER
 var gravity_loading := false
-var chapter_one_released := false
-const WEB_CHECKPOINT_KEY := "dreamfolder.chapter.v1"
 @export var start_in_gravity := false
 # Temporary artwork preview. Only the direct developer entry uses this.
 @export var start_in_light_preview := false
@@ -93,41 +95,16 @@ var title_label: Label
 var camera_debug: Label
 var debug_timer := 0.0
 var elapsed := 0.0
-# Browser-only rendering budget; Xogot retains its original visual settings.
-@export var force_web_profile := false
-var web_profile := false
-const WEB_SCALES := [0.85, 0.72, 0.60]
-var web_quality := 0
-var web_shot_budget := false
-var web_anim_frame:=-1
-var web_anim_usec:=0
-var web_recovering := false
-var web_stable_seconds := 0.0
-var web_sample_time := 0.0
-var web_fast_samples := 0
-var web_slow_samples := 0
-var touch_down: Dictionary = {}
-var look_last := Vector2.ZERO
-var mouse_guard_until := 0
 var cloud_bank: Node3D
 var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
-	web_profile = OS.has_feature("web") or force_web_profile
-	if web_profile:
-		Engine.max_fps = 60
-		Engine.max_physics_steps_per_frame=2
-		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
-		get_viewport().positional_shadow_atlas_size=1024
-		RenderingServer.directional_shadow_atlas_set_size(2048,true)
-		update_web_resolution()
-		get_window().size_changed.connect(update_web_resolution)
-		get_window().size_changed.connect(clear_touch_state)
-	var resume_chapter_two:=web_profile and read_web_checkpoint()
-	if resume_chapter_two:
-		chapter_one_released=true
-	else:
-		build_first_chapter()
+	rng.seed = 7105
+	stone = material(Color("#a38b6d"))
+	dark_stone = material(Color("#66584c"))
+	build_environment()
+	build_bridge()
+	build_statues()
 	build_player()
 	build_hud()
 	scene_audio = SCENE_AUDIO.new()
@@ -135,63 +112,7 @@ func _ready() -> void:
 	fold_magic = FOLD_MAGIC.new()
 	add_child(fold_magic)
 	fold_magic.setup(hero.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D, magic_deck_materials)
-	if resume_chapter_two:
-		# A second interruption during recovery falls back to I, rather
-		# than repeatedly reloading a scene the device cannot sustain.
-		write_web_checkpoint("retry")
-		web_recovering=true
-		start_gravity_test.call_deferred(false)
-	elif start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
-
-func read_web_checkpoint() -> bool:
-	if not OS.has_feature("web"): return false
-	var state=JavaScriptBridge.eval("try { sessionStorage.getItem('"+WEB_CHECKPOINT_KEY+"'); } catch(e) { null; }",true)
-	if state=="retry": write_web_checkpoint("")
-	return state=="II"
-
-func write_web_checkpoint(state: String) -> void:
-	if not OS.has_feature("web"): return
-	# Same-tab recovery only; no external request or personal data.
-	if state.is_empty():
-		JavaScriptBridge.eval("try { sessionStorage.removeItem('"+WEB_CHECKPOINT_KEY+"'); } catch(e) {}",true)
-	else:
-		JavaScriptBridge.eval("try { sessionStorage.setItem('"+WEB_CHECKPOINT_KEY+"','"+state+"'); } catch(e) {}",true)
-
-func build_first_chapter() -> void:
-	rng.seed=7105
-	stone=material(Color("#a38b6d"))
-	dark_stone=material(Color("#66584c"))
-	fold_angle=PI*0.5
-	build_environment()
-	build_bridge()
-	build_statues()
-	chapter_one_released=false
-	if is_instance_valid(fold_magic): fold_magic.deck_materials=magic_deck_materials
-
-func release_first_chapter() -> void:
-	if chapter_one_released: return
-	if is_instance_valid(time_gate): time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
-	fold_magic.reset_spell()
-	# Remove every first-world visual AND physics body, including the
-	# independent portal viewport and its world. Do not retain references.
-	for child in get_children():
-		if child is WorldEnvironment or (child is Node3D and child!=player and child!=fold_magic and child!=chronos_camera):
-			if child is Node3D: child.hide()
-			child.queue_free()
-	gap_rails.clear()
-	magic_deck_materials.clear()
-	fold_magic.deck_materials.clear()
-	stone=null
-	dark_stone=null
-	time_gate=null
-	hinge=null
-	panel_collider=null
-	cloud_bank=null
-	original_world=null
-	original_environment=null
-	chapter_hidden.clear()
-	chapter_process_modes.clear()
-	chapter_one_released=true
+	if start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
 
 func material(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -268,10 +189,8 @@ func build_environment() -> void:
 	sun.light_energy = 1.35
 	sun.shadow_enabled = true
 	# Keep near cascade distances while extending the last cascade to the city.
-	sun.directional_shadow_max_distance = 55.0 if web_profile else 175.0
-	if web_profile:
-		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_split_1 = 0.24 if web_profile else 0.055
+	sun.directional_shadow_max_distance = 175.0
+	sun.directional_shadow_split_1 = 0.055
 	sun.directional_shadow_split_2 = 0.109
 	sun.directional_shadow_split_3 = 0.272
 	var cloud := MeshInstance3D.new()
@@ -327,17 +246,15 @@ func build_cloud_banks() -> void:
 				var w := crng.randf_range(26.0, 38.0) + lane * 7.0
 				var h := w * crng.randf_range(0.48, 0.61)
 				var y := -10.5 - lane * 1.5 + crng.randf_range(-3.0, 2.0)
-				var tex_index := crng.randi_range(0,mats.size()-1)
-				if web_profile and lane>0 and row%2==1: continue
 				var puff := MeshInstance3D.new()
 				var quad := QuadMesh.new()
 				quad.size = Vector2(w,h)
 				puff.mesh = quad
-				puff.material_override = mats[tex_index]
+				puff.material_override = mats[crng.randi_range(0,mats.size()-1)]
 				puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				cloud_bank.add_child(puff)
 				puff.position = Vector3(x,y,z)
-				puff.extra_cull_margin = w*0.5+5.0 if web_profile else w
+				puff.extra_cull_margin = w
 	# The cloud deck stretches to the horizon; all banks drift together slowly.
 
 func build_bridge() -> void:
@@ -368,7 +285,6 @@ func build_bridge() -> void:
 	hinge.rotation.x = fold_angle
 	# Final landmark: the physical Gates of Time.
 	time_gate = TIME_GATE.new()
-	time_gate.web_profile = web_profile
 	time_gate.position = Vector3(0,0,-81)
 	add_child(time_gate)
 
@@ -415,7 +331,7 @@ func deck(start_z: float, end_z: float) -> void:
 
 func build_statues() -> void:
 	# Four unique guardians at a 20 m interval.
-	var models := ["guardian_01", "guardian_02", "guardian_03", "guardian_04"]
+	var models: Array[PackedScene] = [GUARDIAN_01, GUARDIAN_02, GUARDIAN_03, GUARDIAN_04]
 	var names := ["Guardian01_Gravity", "Guardian02_Time", "Guardian03_Space", "Guardian04_Infinity"]
 	for i in range(models.size()):
 		var base := Node3D.new()
@@ -424,8 +340,7 @@ func build_statues() -> void:
 		base.rotation.y = deg_to_rad(78.0)
 		box(base,Vector3(0,-0.8,0),Vector3(8,1.6,6.7),dark_stone)
 		# Meshy models share +Z face direction and identical normalized height.
-		var model: PackedScene=load("res://assets/statues/"+models[i]+".glb")
-		var guardian := model.instantiate() as Node3D
+		var guardian := models[i].instantiate() as Node3D
 		guardian.name = names[i]
 		base.add_child(guardian)
 		var model_scale := 11.5 / 0.999512
@@ -437,7 +352,7 @@ func build_statues() -> void:
 func stabilize_guardian_shadows(guardian: Node3D, guardian_index: int) -> void:
 	# Use static, baked sun visibility in the direct-light shader, rather than
 	# the renderer's camera-dependent shadow maps or ambient-occlusion channel.
-	var visibility: Texture2D = load("res://assets/statues/guardian_03_sun_visibility.png" if guardian_index == 2 else "res://assets/statues/guardian_04_sun_visibility.png")
+	var visibility: Texture2D = preload("res://assets/statues/guardian_03_sun_visibility.png") if guardian_index == 2 else preload("res://assets/statues/guardian_04_sun_visibility.png")
 	var meshes := guardian.find_children("*", "MeshInstance3D", true, false)
 	if guardian is MeshInstance3D:
 		meshes.push_front(guardian)
@@ -771,7 +686,6 @@ func rotation_center(clip: Animation, track: int) -> Quaternion:
 	return center
 
 func reset_player() -> void:
-	hero.show()
 	rune_step.reset()
 	for mat in magic_deck_materials:
 		mat.set_shader_parameter("foot_pulse",rune_step.pulse)
@@ -790,31 +704,25 @@ func reset_player() -> void:
 	camera.fov = 72.0
 	hero_state = ""
 	play_hero(IDLE_CLIP, 1.0)
-	clear_touch_state()
+	move_id = -1
+	look_id = -1
+	fold_id = -1
+	move_vector = Vector2.ZERO
 
 # Temporary development entry point; the complete Chapter I is still playable.
 func start_gravity_test(light_preview: bool=false) -> void:
 	if is_instance_valid(gravity): return
 	finished=true
-	hero.hide()
 	exit_fade=1.0
-	portal_fade.color.a=1.0
+	portal_fade.color.a=0.95
 	enter_gravity_chapter(light_preview)
 
 func reset_current_chapter() -> void:
-	if gravity_loading: return
-	if web_profile and is_instance_valid(gravity):
-		restart_web_chapter(false)
-		return
 	var was_gravity:=is_instance_valid(gravity)
 	reset_level()
 	if was_gravity: start_gravity_test.call_deferred(start_in_gravity and start_in_light_preview)
 
 func reset_level() -> void:
-	if gravity_loading: return
-	if web_profile and is_instance_valid(gravity):
-		restart_web_chapter(true)
-		return
 	if is_instance_valid(gravity):
 		leave_gravity_chapter()
 	gravity_loading=false
@@ -839,7 +747,7 @@ func can_fold() -> bool:
 	return player.position.z < -24.0 and player.position.z > -43.0
 
 func can_open_gate() -> bool:
-	return is_instance_valid(time_gate) and bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z <= RUNE_STEP.CENTERS[3]+2.1 and player.position.z > -80.0 and absf(player.position.x)<3.5
+	return bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z <= RUNE_STEP.CENTERS[3]+2.1 and player.position.z > -80.0 and absf(player.position.x)<3.5
 
 func request_action() -> void:
 	if is_instance_valid(gravity):
@@ -888,7 +796,7 @@ func play_hero(clip: String, rate: float) -> void:
 
 func update_hero(direction: Vector3, delta: float) -> void:
 	var speed := Vector2(player.velocity.x,player.velocity.z).length()
-	if is_instance_valid(time_gate) and time_gate.opening:
+	if time_gate.opening:
 		# The original casting clip plays once; let the hero breathe while
 		# the already-charged mechanism finishes folding on its own.
 		if time_gate.age > hero_animation.get_animation(CAST_CLIP).length + 0.12:
@@ -1055,8 +963,6 @@ func build_hud() -> void:
 	controls.offset_bottom=-12
 
 func clear_touch_state() -> void:
-	touch_down.clear()
-	look_last = Vector2.ZERO
 	move_id = -1
 	look_id = -1
 	fold_id = -1
@@ -1110,131 +1016,66 @@ func fold_hit(pos: Vector2) -> bool:
 		return is_instance_valid(fold_label) and fold_label.available and gravity.can_act(player.global_position) and fold_label.get_global_rect().has_point(pos)
 	return is_instance_valid(fold_label) and fold_label.available and ((can_fold() and not opened and not finished) or can_open_gate()) and fold_label.get_global_rect().has_point(pos)
 
-func release_touch(id: int) -> void:
-	touch_down.erase(id)
-	if id==move_id:
-		move_id=-1
-		move_vector=Vector2.ZERO
-	if id==look_id: look_id=-1
-	if id==fold_id: fold_id=-1
-
 func _input(event: InputEvent) -> void:
-	if not is_instance_valid(player) or gravity_loading or (finished and not is_instance_valid(gravity)): return
-	if OS.has_feature("web") and get_node("BackgroundMusic").web_audio_pending: return
+	if not is_instance_valid(player): return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_current_chapter()
 		if event.keycode == KEY_ESCAPE: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
-	# Mobile browsers can emit synthetic mouse events after touch events.
-	if event is InputEventMouse:
-		if event.device==InputEvent.DEVICE_ID_EMULATION or not touch_down.is_empty() or Time.get_ticks_msec()<mouse_guard_until: return
-		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
-			var vs := get_viewport().get_visible_rect().size
-			if fold_hit(event.position):
-				request_action()
-			elif not (event.position.x>vs.x-185 and event.position.y<80):
-				Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
-		if event is InputEventMouseMotion and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:
-			look(event.relative,0.0024)
-		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		var vs := get_viewport().get_visible_rect().size
+		if fold_hit(event.position):
+			request_action()
+		elif not (event.position.x>vs.x-185 and event.position.y<80):
+			Input.mouse_mode=Input.MOUSE_MODE_CAPTURED
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		look(event.relative,0.0024)
 	if event is InputEventScreenTouch:
-		mouse_guard_until=Time.get_ticks_msec()+350
 		var vs := get_viewport().get_visible_rect().size
 		if event.pressed:
-			release_touch(event.index)
-			touch_down[event.index]=true
-			if Input.mouse_mode==Input.MOUSE_MODE_CAPTURED: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+			# A fresh press with a reused touch index must not inherit a stale gesture.
+			if event.index == move_id:
+				move_id = -1
+				move_vector = Vector2.ZERO
+			if event.index == look_id: look_id = -1
+			if event.index == fold_id: fold_id = -1
 			if is_instance_valid(gravity) and chapter_one_button.get_global_rect().has_point(event.position):
 				reset_level()
 				return
 			if event.position.x>vs.x-125 and event.position.y<80:
 				reset_current_chapter()
 				return
-			if fold_hit(event.position) and fold_id<0:
+			if fold_hit(event.position):
 				fold_id=event.index
 				fold_origin=event.position
 			elif event.position.x<vs.x*0.5:
-				if move_id<0:
+				if move_id==-1:
 					move_id=event.index
 					move_origin=event.position
-			elif look_id<0:
+			else:
+				# A new right-side press always reclaims camera control.
 				look_id=event.index
-				look_last=event.position
 		else:
-			var activate: bool=event.index==fold_id and not event.canceled
-			release_touch(event.index)
-			if activate: request_action()
-		return
+			if event.index==move_id:
+				move_id=-1
+				move_vector=Vector2.ZERO
+			if event.index==look_id: look_id=-1
+			if event.index==fold_id:
+				if not event.canceled: request_action()
+				fold_id=-1
 	if event is InputEventScreenDrag:
-		mouse_guard_until=Time.get_ticks_msec()+350
-		if not touch_down.has(event.index):
-			# Preserve native overlay recovery, but never acquire a second
-			# finger mid-gesture or revive a canceled browser touch.
-			if not web_profile and touch_down.is_empty() and look_id<0 and event.position.x>=get_viewport().get_visible_rect().size.x*0.5:
-				touch_down[event.index]=true
-				look_id=event.index
-				look_last=event.position
-			return
 		if event.index==move_id:
 			move_vector=((event.position-move_origin)/75.0).limit_length(1.0)
 		elif event.index==look_id:
-			var motion: Vector2=event.position-look_last
-			look_last=event.position
-			if web_profile:
-				# Absolute, per-finger positions avoid unreliable relative
-				# motion and huge jumps when browser focus or touch IDs change.
-				var visible_size:=get_viewport().get_visible_rect().size
-				var short_side:=maxf(1.0,minf(visible_size.x,visible_size.y))
-				if motion.length()>short_side*0.24: return
-				motion*=720.0/short_side
-				look(motion,0.0026)
-			else:
-				look(event.relative,0.0035)
+			look(event.relative,0.0035)
 		elif event.index==fold_id:
 			if absf(event.position.y-fold_origin.y)>30:
-				fold_id=-1
 				request_action()
-
-func update_web_resolution() -> void:
-	var size:=Vector2(get_window().size)
-	var pixels:=maxf(1.0,size.x*size.y)
-	# Limit high-DPI 3D pixel load without changing the HUD or touch coordinates.
-	var chapter_budget:=680000.0 if gravity_loading or is_instance_valid(gravity) else 1000000.0
-	if web_shot_budget: chapter_budget=minf(chapter_budget,500000.0)
-	var cap:=sqrt(chapter_budget/pixels)
-	get_viewport().scaling_3d_scale=clampf(minf(WEB_SCALES[0],cap)*WEB_SCALES[web_quality]/WEB_SCALES[0],0.25,1.0)
-
-func update_web_budget(delta: float) -> void:
-	if not web_profile: return
-	# Only restore the recovery marker after sustained playable frames.
-	if web_recovering and is_instance_valid(gravity) and not gravity_loading:
-		if Engine.get_frames_per_second()>=24: web_stable_seconds+=minf(delta,0.1)
-		else: web_stable_seconds=0.0
-		if web_stable_seconds>=15.0:
-			web_recovering=false
-			write_web_checkpoint("II")
-	# Keep the target allocation steady from the first crossing through
-	# the three rings and solar reveal. Do not resize on the final gesture.
-	var wide:=is_instance_valid(gravity) and (gravity.web_wide_shot or gravity.stage==1)
-	if wide!=web_shot_budget:
-		web_shot_budget=wide
-		web_sample_time=0.0
-		update_web_resolution()
-	if wide: return # No repeated target reallocations in the middle of a shot.
-	web_sample_time+=delta
-	if web_sample_time<2.0: return
-	web_sample_time=0.0
-	var fps:=Engine.get_frames_per_second()
-	web_slow_samples=web_slow_samples+1 if fps<48 else 0
-	web_fast_samples=web_fast_samples+1 if fps>=58 else 0
-	var next:=web_quality
-	if web_slow_samples>=2: next=mini(web_quality+1,WEB_SCALES.size()-1)
-	elif web_fast_samples>=5: next=maxi(web_quality-1,0)
-	if next!=web_quality:
-		web_quality=next
-		web_slow_samples=0
-		web_fast_samples=0
-		update_web_resolution()
+		elif event.position.x>=get_viewport().get_visible_rect().size.x*0.5:
+			# Some host overlays swallow the initial press after resuming.
+			# Recover the look gesture from an otherwise unclaimed drag.
+			look_id=event.index
+			look(event.relative,0.0035)
 
 func look(relative: Vector2, sensitivity: float) -> void:
 	if is_instance_valid(gravity) and (gravity.cinematic() or gravity.active==5): return
@@ -1245,16 +1086,12 @@ func update_camera_debug() -> void:
 	var p := camera.global_position
 	var heading := fposmod(-rad_to_deg(yaw),360.0)
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
-	if web_profile: camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
 
 func _process(delta: float) -> void:
-	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
-	update_web_budget(delta)
 	if is_instance_valid(gravity):
-		gravity.web_prepare_day(delta)
 		fold_magic.update_spell(delta,minf(gravity.age,FOLD_DURATION),not gravity.is_busy() or gravity.age>FOLD_DURATION)
 		exit_fade=maxf(0.0,exit_fade-delta*0.9)
-		portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)
+		portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)*0.95
 		return
 	if is_instance_valid(fold_magic):
 		if gate_cast:
@@ -1265,47 +1102,31 @@ func _process(delta: float) -> void:
 			fold_magic.update_spell(delta, fold_progress, bridge_ready)
 	if finished and is_instance_valid(portal_fade):
 		exit_fade = minf(1.0,exit_fade+delta*0.8)
-		portal_fade.color.a = smoothstep(0.0,1.0,exit_fade)
+		portal_fade.color.a = smoothstep(0.0,1.0,exit_fade)*0.95
 		if exit_fade>=1.0 and not gravity_loading:
 			gravity_loading=true
 			enter_gravity_chapter.call_deferred()
 
-# Native keeps the original chapter suspended. Web releases it entirely
-# before allocating II, preserving the player, music, HUD and mechanics.
+# Preserve the approved chapter and its music player. Only its visible
+# environment is suspended while the next chapter is active.
 func enter_gravity_chapter(light_preview: bool=false) -> void:
 	if not finished or is_instance_valid(gravity):
 		gravity_loading=false
 		return
-	gravity_loading=true
-	hero.hide()
-	clear_touch_state()
-	if web_profile:
-		hint.text="Opening Chapter II..."
-		update_web_resolution()
-		portal_fade.color.a=1.0
-		exit_fade=1.0
-		release_first_chapter()
-		# Let the rendering server finish freeing the old scene before any
-		# large allocations for the new one. Keep loading screen visible.
-		await get_tree().process_frame
-		await get_tree().process_frame
-	else:
-		for child in get_children():
-			if child is WorldEnvironment:
-				original_world=child
-				original_environment=child.environment
-				child.environment=null
-			elif child is Node3D and child!=player and child!=fold_magic and child!=chronos_camera and child.visible:
-				chapter_hidden.append(child)
-				chapter_process_modes.append(child.process_mode)
-				child.hide()
-				child.process_mode=Node.PROCESS_MODE_DISABLED
-		time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	for child in get_children():
+		if child is WorldEnvironment:
+			original_world=child
+			original_environment=child.environment
+			child.environment=null
+		elif child is Node3D and child!=player and child!=fold_magic and child!=chronos_camera and child.visible:
+			chapter_hidden.append(child)
+			chapter_process_modes.append(child.process_mode)
+			child.hide()
+			child.process_mode=Node.PROCESS_MODE_DISABLED
+	time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
 	gravity=GRAVITY_CHAPTER.new()
-	gravity.web_profile=web_profile
 	gravity.position=Vector3(0,0,-380.0)
 	add_child(gravity)
-	if not gravity.load_complete: await gravity.loading_completed
 	if light_preview and not gravity.prepare_light_preview():
 		push_warning("Light preview could not reach the solved sanctuary.")
 	gate_cast=false
@@ -1335,32 +1156,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	title_label.text="D R E A M F O L D E R   /   I I"
 	chapter_one_button.show()
 	hint.text=gravity.hint_text(player.global_position)
-	hero.show()
-	if web_profile and not web_recovering: write_web_checkpoint("II")
 	gravity_loading=false
-
-func restart_web_chapter(return_to_first: bool) -> void:
-	gravity_loading=true
-	hero.hide()
-	clear_touch_state()
-	exit_fade=1.0
-	portal_fade.color.a=1.0
-	hint.text="Loading..."
-	leave_gravity_chapter()
-	await get_tree().process_frame
-	await get_tree().process_frame
-	if return_to_first:
-		write_web_checkpoint("")
-		web_recovering=false
-		web_stable_seconds=0.0
-		build_first_chapter()
-		update_web_resolution()
-		gravity_loading=false
-		reset_level()
-	else:
-		finished=true
-		enter_gravity_chapter(start_in_gravity and start_in_light_preview)
-
 
 func leave_gravity_chapter() -> void:
 	camera.make_current()
@@ -1441,7 +1237,6 @@ func update_gravity_camera(delta: float) -> void:
 	var aspect:=view_size.x/maxf(1.0,view_size.y)
 	var reveal_engine:=gravity.awakening()
 	var wide_distance:=lerpf(9.0,7.0,smoothstep(0.5,1.7,aspect)) if reveal_engine else lerpf(24.0,17.5,smoothstep(0.5,1.7,aspect))
-	if web_profile and reveal_engine: wide_distance*=0.80
 	camera_pivot.position=Vector3(0,lerpf(0.43,1.45 if reveal_engine else 2.65,blend),0)
 	camera_pivot.rotation=Vector3(lerpf(pitch,0.17 if reveal_engine else 0.025,blend),lerp_angle(0.0,-yaw,blend),0)
 	camera.fov=lerpf(72.0,66.0 if reveal_engine else 83.0,blend)
@@ -1457,24 +1252,10 @@ func update_gravity_camera(delta: float) -> void:
 	update_chronos_camera(aspect)
 
 func gravity_step(delta: float) -> void:
-	var cinematic_delta:=delta
-	# At 4 FPS fixed-step catch-up stretches an eight-second shot into
-	# minutes. Use real elapsed time, once per rendered frame, for the two
-	# noninteractive cinematics only; gameplay physics stays fixed-step.
-	if web_profile and (gravity.cinematic() or gravity.awakening()):
-		var frame:=Engine.get_process_frames()
-		if web_anim_frame==frame: return
-		var now:=Time.get_ticks_usec()
-		if web_anim_usec>0: cinematic_delta=clampf(float(now-web_anim_usec)/1000000.0,delta,0.5)
-		web_anim_frame=frame
-		web_anim_usec=now
-	else:
-		web_anim_frame=-1
-		web_anim_usec=0
 	var was_cinematic:=gravity.cinematic()
 	var was_awakening:=gravity.awakening()
 	var was_chronos:=gravity.active==5
-	gravity.advance(cinematic_delta)
+	gravity.advance(delta)
 	if was_chronos and gravity.active!=5: clear_touch_state()
 	scene_audio.set_dark_world(not gravity.flipped)
 	scene_audio.update_gravity_ambience(delta,gravity.night_amount,gravity.wake_serial,gravity.engine_awake)
@@ -1521,7 +1302,6 @@ func gravity_step(delta: float) -> void:
 		update_camera_debug()
 
 func _physics_process(delta: float) -> void:
-	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	if is_instance_valid(gravity):
 		gravity_step(delta)
 		return
@@ -1562,13 +1342,8 @@ func _physics_process(delta: float) -> void:
 		debug_timer = 0.0
 		update_camera_debug()
 	if player.position.y < -18.0: reset_player()
-	if not finished and time_gate.opened and player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
+	if time_gate.opened and player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
 		finished=true
-		hero.hide()
-		fold_magic.reset_spell()
-		clear_touch_state()
-		player.velocity=Vector3.ZERO
-		if web_profile: write_web_checkpoint("II")
 	var fold_available := can_fold() and not opened and not finished
 	update_fold_seal(fold_available or can_open_gate())
 	if finished: hint.text="CHAPTER I COMPLETE"

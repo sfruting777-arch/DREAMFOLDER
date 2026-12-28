@@ -27,7 +27,6 @@ var medallion: MeshInstance3D
 var window: MeshInstance3D
 var window_mat: ShaderMaterial
 var blocker: CollisionShape3D
-var web_profile := false
 var preview: SubViewport
 var preview_camera: Camera3D
 var vista_batches: Dictionary = {}
@@ -292,7 +291,7 @@ func build_preview() -> void:
 	# No additional game simulation, player, collisions, or shadow maps.
 	preview = SubViewport.new()
 	preview.name = "InvertedCityVista"
-	preview.size = Vector2i(280,374) if web_profile else Vector2i(420,560)
+	preview.size = Vector2i(420,560)
 	preview.own_world_3d = true
 	preview.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(preview)

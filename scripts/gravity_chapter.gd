@@ -188,27 +188,6 @@ var loose_entries: Array=[]
 var loose_groups: Array=[]
 var loose_clearance_bounds: Array[AABB]=[]
 var elapsed := 0.0
-var web_profile := false
-var load_complete := false
-signal loading_completed
-var cosmetic_delta := 0.0
-var web_garden_step := 0
-var web_prep_delay := 0.0
-var web_light_tick := -1
-var web_wide_shot := false
-var web_flip_pivot: Node3D
-var web_flip_lower: Node3D
-var web_flip_upper: Node3D
-var web_flip_mat: ShaderMaterial
-var web_flip_records: Dictionary={}
-var web_flip_day_batches: Array[MultiMeshInstance3D]=[]
-var web_flip_night_batches: Array[MultiMeshInstance3D]=[]
-var web_flip_piece_count:=0
-var web_real_piece_count:=0
-var web_awakening_proxy:=false
-var web_flip_active:=false
-var web_flip_sky_tick:=-1
-var web_cinematic_prepared:=false
 var stage := 0
 var active := -1
 var age := 0.0
@@ -581,277 +560,30 @@ void fragment() {
 	upper.rotation.z=PI
 	build_lower()
 	build_gravity_puzzle()
-	if web_profile: await get_tree().process_frame
 	build_upper()
-	if web_profile: await get_tree().process_frame
-	# The gardens are invisible in the dark world. Construct them only
-	# when the first inversion is requested, not during browser arrival.
-	if not web_profile: build_day_gardens()
+	sky_garden=GARDEN.new()
+	upper.add_child(sky_garden)
+	sky_garden.setup(terrace_collision)
+	sky_garden.make_rail_lanterns(garden_lantern_sites)
+	consciousness_sanctuary=SANCTUARY.new()
+	upper.add_child(consciousness_sanctuary)
+	consciousness_sanctuary.setup(terrace_collision)
+	island_groves=ISLAND_GROVES.new()
+	upper.add_child(island_groves)
+	island_groves.setup(sky_garden,island_tree_sites)
 	build_day_vista(mineral_map)
 	build_clouds()
 	build_cosmos()
 	build_abyss_mist(mineral_map)
 	build_abyss_dressing()
-	if web_profile: await get_tree().process_frame
 	flush_batches()
-	if web_profile: build_web_flip_proxy(mineral_map)
 	set_light(0.0)
-	# Compile the three previously hidden, unshaded materials while the
-	# Chapter II loading curtain is still up, not on the last ring.
-	if OS.has_feature("web"): await warm_web_cinematic_materials()
-	if web_profile: web_cinematic_prepared=true
 	update_wake(0.0)
-	load_complete=true
-	loading_completed.emit()
-
-func build_day_gardens() -> void:
-	while web_garden_step<3:
-		build_day_garden_step()
-
-func build_day_garden_step() -> void:
-	match web_garden_step:
-		0:
-			sky_garden=GARDEN.new()
-			upper.add_child(sky_garden)
-			sky_garden.setup(terrace_collision)
-			sky_garden.make_rail_lanterns(garden_lantern_sites)
-			if web_profile: sky_garden.set_day(0.0)
-		1:
-			consciousness_sanctuary=SANCTUARY.new()
-			upper.add_child(consciousness_sanctuary)
-			consciousness_sanctuary.setup(terrace_collision)
-			if web_profile: consciousness_sanctuary.set_day(0.0)
-		2:
-			island_groves=ISLAND_GROVES.new()
-			upper.add_child(island_groves)
-			island_groves.setup(sky_garden,island_tree_sites)
-			if web_profile: island_groves.set_day(0.0)
-		_: return
-	web_garden_step+=1
-
-func web_prepare_day(delta: float) -> void:
-	# Between puzzles, long before the camera pulls back. One builder per
-	# quiet interval, never a burst of three builders in the inversion.
-	if not web_profile or web_garden_step>=3 or stage<1 or is_busy(): return
-	web_prep_delay+=delta
-	if web_prep_delay<0.8: return
-	web_prep_delay=0.0
-	build_day_garden_step()
-
-func update_web_shot_budget() -> void:
-	if not web_profile: return
-	# Wide camera shots cannot benefit from fine near-field shadow maps.
-	var wide:=active==2 or active==4 or (active==5 and age>HOURGLASS.DURATION+1.5 and age<HOURGLASS.DURATION+16.5)
-	# During the solar assembly retain the detailed floor and central
-	# mechanism but substitute the expensive inverted skyline overhead.
-	if active==4 and not web_awakening_proxy and is_instance_valid(web_flip_pivot):
-		web_awakening_proxy=true
-		web_flip_pivot.transform=world_pivot.transform
-		web_flip_mat.set_shader_parameter("daylight",0.0)
-		set_web_proxy_day(0.0)
-		web_flip_lower.hide()
-		web_flip_upper.show()
-		web_flip_pivot.show()
-		upper.hide()
-		if is_instance_valid(abyss_dressing): abyss_dressing.hide()
-		if is_instance_valid(abyss_mist): abyss_mist.hide()
-	elif active!=4 and web_awakening_proxy:
-		web_awakening_proxy=false
-		web_flip_pivot.hide()
-		web_flip_lower.show()
-		upper.show()
-		if is_instance_valid(abyss_dressing): abyss_dressing.visible=night_amount>0.28
-		if is_instance_valid(abyss_mist): abyss_mist.visible=night_amount>0.2
-	if wide==web_wide_shot: return
-	web_wide_shot=wide
-	# Keep the shader permutation stable on WebGL; changing shadow mode
-	# can trigger a synchronous compilation of many visible materials.
-	# The inversion proxy has no shadow casters of its own.
-	# Preserve the previous shadow budget for the separate finale.
-	sun.shadow_enabled=not (active==5 and wide)
-
-# Low-detail silhouettes come from the real architecture records, not
-# invented replacement buildings. Two static instanced batches per face
-# rotate instead of thousands of detailed objects, lights and decorations.
-func record_web_flip_batch(data: Array) -> void:
-	var parent: Node3D=data[0]
-	if parent==engine_root or engine_root.is_ancestor_of(parent) or parent==puzzle or puzzle.is_ancestor_of(parent): return
-	for block in blocks:
-		if parent==block or block.is_ancestor_of(parent): return
-	var face:=lower if parent==lower or lower.is_ancestor_of(parent) else upper
-	if parent!=face and not face.is_ancestor_of(parent): return
-	var day_only:=parent==light_terraces or light_terraces.is_ancestor_of(parent) or parent==finale_root or finale_root.is_ancestor_of(parent)
-	for detail in day_detail_roots:
-		if parent==detail or detail.is_ancestor_of(parent):
-			day_only=true
-			break
-	var night_only:=parent==finale_old_columns or finale_old_columns.is_ancestor_of(parent) or parent==night_rail_caps or night_rail_caps.is_ancestor_of(parent)
-	var kind: int=data[1]
-	if kind==2: return
-	var rock: bool=data[3] or kind in [5,8,9]
-	var key:=str(0 if face==lower else 1)+":"+str(1 if rock else 0)+":"+("day" if day_only else ("night" if night_only else "both"))
-	if not web_flip_records.has(key): web_flip_records[key]=[]
-	var relative:=face.global_transform.affine_inverse()*parent.global_transform
-	for item in data[2]:
-		var tr: Transform3D=item[0]
-		var size:=tr.basis.get_scale().abs()
-		# Omit subpixel carvings and small trim; retain massive stone,
-		# arches, columns, shards and larger golden inlays.
-		if size.x*size.y*size.z<0.045 or maxf(size.x,maxf(size.y,size.z))<0.65: continue
-		web_flip_records[key].append([relative*tr,item[1]])
-
-func build_web_flip_proxy(mineral_map: Texture2D) -> void:
-	web_flip_pivot=Node3D.new()
-	web_flip_pivot.name="WebInversionSilhouettes"
-	add_child(web_flip_pivot)
-	web_flip_pivot.transform=world_pivot.transform
-	web_flip_lower=Node3D.new()
-	web_flip_upper=Node3D.new()
-	web_flip_pivot.add_child(web_flip_lower)
-	web_flip_pivot.add_child(web_flip_upper)
-	web_flip_lower.transform=lower.transform
-	web_flip_upper.transform=upper.transform
-	web_flip_mat=ShaderMaterial.new()
-	web_flip_mat.shader=Shader.new()
-	web_flip_mat.shader.code="""shader_type spatial;
-render_mode unshaded,cull_back,shadows_disabled;
-uniform float daylight=0.0;
-uniform sampler2D mineral_map: filter_linear_mipmap, repeat_enable;
-varying vec4 tint;
-varying vec3 world_normal;
-varying vec2 stone_uv;
-void vertex(){
-	tint=COLOR;
-	world_normal=normalize(MODEL_NORMAL_MATRIX*NORMAL);
-	vec3 metric=VERTEX*vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
-	vec3 n=abs(NORMAL);
-	stone_uv=n.y>0.5?metric.xz:(n.x>0.5?metric.zy:metric.xy);
-}
-void fragment(){
-	float shade=0.52+0.34*max(0.0,dot(normalize(world_normal),vec3(-0.38,0.83,0.41)));
-	vec3 night=tint.rgb*vec3(0.68,0.81,1.0)*shade;
-	vec3 day=tint.rgb*(0.65+0.35*shade);
-	// One pre-existing mipmapped stone sample, no dynamic lighting.
-	float grain=texture(mineral_map,stone_uv*0.24).r;
-	float mineral=0.82+0.28*grain;
-	ALBEDO=mix(night,day,daylight)*mineral;
-}"""
-	web_flip_mat.set_shader_parameter("mineral_map",mineral_map)
-	var box:=BoxMesh.new()
-	for key in web_flip_records:
-		var parts: Array=web_flip_records[key]
-		if parts.is_empty(): continue
-		var mm:=MultiMesh.new()
-		mm.transform_format=MultiMesh.TRANSFORM_3D
-		mm.use_colors=true
-		mm.mesh=shared_rock if key.split(":")[1]=="1" else box
-		mm.instance_count=parts.size()
-		for i in range(parts.size()):
-			mm.set_instance_transform(i,parts[i][0])
-			mm.set_instance_color(i,parts[i][1])
-		var instance:=MultiMeshInstance3D.new()
-		instance.multimesh=mm
-		instance.material_override=web_flip_mat
-		instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		(web_flip_lower if key.begins_with("0:") else web_flip_upper).add_child(instance)
-		if key.ends_with(":day"): web_flip_day_batches.append(instance)
-		if key.ends_with(":night"): web_flip_night_batches.append(instance)
-		web_flip_piece_count+=parts.size()
-	web_flip_records.clear()
-	web_flip_pivot.hide()
-	set_web_proxy_day(0.0)
-
-# Tiny private target, one draw per frame. Do not duplicate the full city,
-# alter the visible camera or keep another render target alive in gameplay.
-func warm_web_cinematic_materials() -> void:
-	var viewport:=SubViewport.new()
-	viewport.name="CinematicShaderWarmup"
-	viewport.size=Vector2i(32,32)
-	viewport.own_world_3d=true
-	viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
-	add_child(viewport)
-	var camera:=Camera3D.new()
-	viewport.add_child(camera)
-	camera.position=Vector3(0,0,4)
-	camera.current=true
-	var sample:=MultiMeshInstance3D.new()
-	var mm:=MultiMesh.new()
-	mm.transform_format=MultiMesh.TRANSFORM_3D
-	mm.use_colors=true
-	mm.mesh=BoxMesh.new()
-	mm.instance_count=1
-	mm.set_instance_transform(0,Transform3D.IDENTITY)
-	mm.set_instance_color(0,Color.WHITE)
-	sample.multimesh=mm
-	sample.material_override=web_flip_mat
-	sample.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	viewport.add_child(sample)
-	for material in [web_flip_mat,engine_core_mat,engine_halo_mat]:
-		sample.visible=material==web_flip_mat
-		var mesh:=MeshInstance3D.new()
-		if material!=web_flip_mat:
-			mesh.mesh=engine_core.mesh if material==engine_core_mat else engine_halo.mesh
-			mesh.material_override=material
-			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			viewport.add_child(mesh)
-		else: mesh.free()
-		viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
-		await RenderingServer.frame_post_draw
-		if material!=web_flip_mat: mesh.queue_free()
-		await get_tree().process_frame
-	viewport.queue_free()
-
-func set_web_proxy_day(t: float) -> void:
-	for batch in web_flip_day_batches: batch.visible=t>0.56
-	for batch in web_flip_night_batches: batch.visible=t<=0.56
-
-func start_web_flip() -> void:
-	if not web_profile or web_flip_active or not is_instance_valid(web_flip_pivot): return
-	web_flip_active=true
-	web_flip_sky_tick=-1
-	web_flip_pivot.transform=world_pivot.transform
-	web_flip_mat.set_shader_parameter("daylight",1.0-night_amount)
-	set_web_proxy_day(1.0-night_amount)
-	# Keep the real animated solar heart visible (and its exact geometry).
-	# Move it outside the hidden city only for the cinematic.
-	engine_root.reparent(self,true)
-	for block in blocks: block.reparent(web_flip_lower,false)
-	world_pivot.hide()
-	web_flip_pivot.show()
-	if is_instance_valid(abyss_mist): abyss_mist.hide()
-	if is_instance_valid(cloud_sea): cloud_sea.hide()
-	for cloud in chapter_clouds: cloud.hide()
-
-func update_web_flip_light(t: float) -> void:
-	night_amount=1.0-t
-	web_flip_mat.set_shader_parameter("daylight",t)
-	set_web_proxy_day(t)
-	if is_instance_valid(cosmos_dome):
-		cosmos_mat.set_shader_parameter("daylight",smoothstep(0.08,0.95,t))
-		cosmos_dome.visible=t<0.95
-	# Only three background changes, not dozens of sky/radiance rebuilds.
-	var tick:=floori(t*3.0)
-	if tick!=web_flip_sky_tick:
-		web_flip_sky_tick=tick
-		var dawn:=float(tick)/3.0
-		sky_mat.sky_top_color=Color("#141c2a").lerp(Color("#326ca9"),dawn)
-		sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),dawn)
-		sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
-		sky_mat.ground_bottom_color=Color("#101a2e").lerp(Color("#9cbcd3"),dawn)
-
-func finish_web_flip() -> void:
-	if not web_flip_active: return
-	web_flip_active=false
-	web_flip_pivot.hide()
-	world_pivot.show()
-	engine_root.reparent(lower,true)
-	for block in blocks: block.reparent(lower,false)
 
 func build_lighting() -> void:
 	env=Environment.new()
 	env.background_mode=Environment.BG_SKY
 	env.sky=Sky.new()
-	if web_profile: env.sky.radiance_size=Sky.RADIANCE_SIZE_32
 	sky_mat=ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color=Color("#18334c")
 	sky_mat.sky_horizon_color=Color("#7093ae")
@@ -874,8 +606,7 @@ func build_lighting() -> void:
 	sun.sky_mode=DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	sun.rotation_degrees=DARK_LIGHT_ROTATION
 	sun.shadow_enabled=true
-	sun.directional_shadow_max_distance=52.0 if web_profile else 125.0
-	if web_profile: sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance=125.0
 	sun.directional_shadow_split_1=0.09
 	sun.directional_shadow_split_2=0.26
 	sun.directional_shadow_split_3=0.52
@@ -909,7 +640,7 @@ func set_light(t: float) -> void:
 	night_amount=1.0-t
 	# The lower city only needs nearby detailed shadows. The inverted skyline
 	# uses the lite stone shader until it becomes the active world.
-	sun.directional_shadow_max_distance=(36.0 if summit_budget else lerpf(32.0,52.0,t)) if web_profile else (55.0 if summit_budget else lerpf(43.0,85.0,t))
+	sun.directional_shadow_max_distance=55.0 if summit_budget else lerpf(43.0,85.0,t)
 	# Give the near path a larger share of the two dark-world shadow splits.
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
@@ -948,7 +679,7 @@ func set_light(t: float) -> void:
 		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if distant!=upper_distant_mode:
 		upper_distant_mode=distant
-		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant or web_profile else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if distant else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		for mesh in upper_distant_batches:
 			mesh.material_override=upper_preview_mat if distant else ascended_stone_mat
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -974,9 +705,6 @@ func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float
 func flush_batches() -> void:
 	var leaf_mesh:=GARDEN.leaf_cluster(723,125,false)
 	for data in batches.values():
-		if web_profile:
-			web_real_piece_count+=data[2].size()
-			record_web_flip_batch(data)
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
 		mm.use_colors=true
@@ -1941,7 +1669,7 @@ func update_solar_pose() -> void:
 	# the rotating masonry. Convert back to the original parent; no clone.
 	var daylight:=1.0-night_amount
 	var drift:=Vector3(0.12*sin(engine_elapsed*0.22),0.28*sin(engine_elapsed*0.32),0)
-	var dark_pos: Vector3=(web_flip_lower if web_flip_active else lower).to_global(ENGINE_REST+drift)
+	var dark_pos:=lower.to_global(ENGINE_REST+drift)
 	var solar_pos:=to_global(SOLAR_REST+drift*0.15)
 	engine_root.global_position=dark_pos.lerp(solar_pos,daylight)
 	engine_root.scale=Vector3.ONE*lerpf(1.0,1.42,daylight)
@@ -1983,7 +1711,7 @@ func animate_awakening() -> void:
 	if age>=5.35 and not core_wave_sent:
 		core_wave_sent=true
 		wake_wave(ENGINE_CENTER.z,1.3,1.0)
-	engine_light.light_energy=0.0 if web_profile else light_up*1.4*(1.0-retreat*0.65)
+	engine_light.light_energy=light_up*1.4*(1.0-retreat*0.65)
 	# The small control seal folds into the distant heart during assembly.
 	var join:=smoothstep(0.0,5.5,age)
 	puzzle.position=PUZZLE_CENTER.lerp(ENGINE_CENTER,join)
@@ -1998,7 +1726,6 @@ func animate_awakening() -> void:
 	if age>=AWAKEN_TIME:
 		engine_awake=true
 		seat_block(1)
-		update_web_shot_budget()
 
 # Water falls toward the foundation in each city's local gravity. The
 # same animated strips therefore appear to run upward before the inversion.
@@ -2122,11 +1849,6 @@ void fragment(){
 	ALBEDO=mix(vec3(0.14,0.55,0.69),vec3(0.83,0.98,1.0),stripe*0.65+flow*0.22+foam*0.12);
 	ALPHA=fade*(0.10+0.16*stripe+0.10*fine*flow+foam*0.16);
 }"""
-	if web_profile:
-		# Large translucent waterfalls cover half the viewport during the
-		# reveal. Preserve their layers, color and motion with fewer per-pixel
-		# transcendental operations; the shape and native shader are unchanged.
-		mat.shader.code=mat.shader.code.replace("sin(x*27.0+sin(x*11.0)*2.0+sin(y*12.0-TIME*1.9)*0.5)","sin(x*36.0+y*5.0-TIME*1.9)").replace("sin(x*78.0+sin(x*22.0)*2.0)","sin(x*78.0)").replace("sin(y*70.0-TIME*8.0+sin(x*18.0)*2.0)","sin(y*70.0-TIME*8.0+x*18.0)").replace("exp(-y*22.0)","1.0-smoothstep(0.0,0.16,y)")
 	return mat
 
 func day_detail(parent: Node3D,label: String) -> Node3D:
@@ -2333,7 +2055,7 @@ func build_terrace_cascades() -> void:
 func set_summit_budget(enabled: bool) -> void:
 	if enabled==summit_budget: return
 	summit_budget=enabled
-	sun.directional_shadow_max_distance=(36.0 if enabled else lerpf(32.0,52.0,1.0-night_amount)) if web_profile else (55.0 if enabled else lerpf(43.0,85.0,1.0-night_amount))
+	sun.directional_shadow_max_distance=55.0 if enabled else lerpf(43.0,85.0,1.0-night_amount)
 	if enabled:
 		# Only entire batches at least 25m behind the summit entrance.
 		# Never replace the arches nearby, the ritual, or the player's floor.
@@ -2352,7 +2074,7 @@ func set_summit_budget(enabled: bool) -> void:
 func update_light_seal(world_pos: Vector3,delta: float) -> void:
 	var z:=to_local(world_pos).z
 	set_summit_budget(flipped and active!=2 and z<(FINALE_LANDING_Z+2.0 if not summit_budget else FINALE_LANDING_Z+5.0))
-	if is_instance_valid(consciousness_sanctuary) and (not web_profile or not web_wide_shot): consciousness_sanctuary.update_presence(world_pos,delta)
+	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.update_presence(world_pos,delta)
 	if is_instance_valid(light_seal):
 		light_seal.set_presence(flipped and (can_act(world_pos) or active==2),delta)
 
@@ -2416,7 +2138,14 @@ func build_finale_vista() -> void:
 	finale_root.add_child(hourglass)
 	hourglass.position=center
 	hourglass.setup()
-	if not web_profile: build_finale_ritual()
+	for side in [-1.0,1.0]:
+		var guardian:=CHRONOS_GUARDIAN.new()
+		finale_root.add_child(guardian)
+		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5)
+		chronos_guardians.append(guardian)
+	chronos_finale=CHRONOS_FINALE.new()
+	finale_root.add_child(chronos_finale)
+	chronos_finale.setup(BOOK_LANDING,FINALE_BACK_Z)
 	var depth:=FINALE_LANDING_Z-FINALE_BACK_Z
 	for tier in range(4):
 		var inset:=float(tier)*1.1
@@ -2454,18 +2183,6 @@ func build_finale_vista() -> void:
 		var a:=TAU*float(i)/8.0
 		var p:=center+Vector3(cos(a)*4.82,0.031,sin(a)*4.82)
 		gold(finale_root,p,Vector3(0.18,0.035,0.18),Basis(Vector3.UP,-a+PI*0.25))
-
-func build_finale_ritual() -> void:
-	if is_instance_valid(chronos_finale): return
-	var guardian_model: PackedScene=load(CHRONOS_GUARDIAN.MODEL_PATH)
-	for side in [-1.0,1.0]:
-		var guardian:=CHRONOS_GUARDIAN.new()
-		finale_root.add_child(guardian)
-		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5,guardian_model)
-		chronos_guardians.append(guardian)
-	chronos_finale=CHRONOS_FINALE.new()
-	finale_root.add_child(chronos_finale)
-	chronos_finale.setup(BOOK_LANDING,FINALE_BACK_Z)
 
 func build_upper() -> void:
 	night_rail_caps=Node3D.new()
@@ -2581,11 +2298,11 @@ func build_cosmos() -> void:
 	rng.seed=61348
 	# Most stars are fine pinpoints; only the brightest have soft optical
 	# halos, rather than identical blurry white pixels across the sky.
-	var w:=1536 if web_profile else 3072
-	var h:=768 if web_profile else 1536
+	var w:=3072
+	var h:=1536
 	var img:=Image.create(w,h,false,Image.FORMAT_RGB8)
 	img.fill(Color.BLACK)
-	for i in range(4700 if web_profile else 9400):
+	for i in range(9400):
 		var x:=rng.randi_range(0,w-1)
 		var y:=clampi(roundi((asin(rng.randf_range(-1.0,1.0))/PI+0.5)*float(h-1)),3,h-4)
 		var strength:=pow(rng.randf(),3.0)
@@ -2750,7 +2467,6 @@ func build_clouds() -> void:
 		mat.set_shader_parameter("cloud_texture",texture)
 		lower_materials.append(mat)
 	for i in range(24):
-		if web_profile and i%2==1: continue
 		var angle:=TAU*float(i)/24.0
 		var radius:=36.0+float(i%3)*12.0
 		var cloud:=MeshInstance3D.new()
@@ -2795,11 +2511,9 @@ func action_anchor() -> Vector3:
 func begin(world_pos: Vector3) -> bool:
 	if not can_act(world_pos): return false
 	if can_awaken_time(world_pos):
-		build_finale_ritual()
 		if not hourglass.begin(): return false
 		active=5
 		age=0.0
-		update_web_shot_budget()
 		return true
 	active=mini(stage,2)
 	age=0.0
@@ -2811,13 +2525,9 @@ func begin(world_pos: Vector3) -> bool:
 		block_angles[active]=blocks[active].rotation
 	else:
 		flip_start=to_local(world_pos)
-		if not flipped:
-			build_day_gardens()
-			wake_wave(PLAZA_Z,0.85,1.0)
+		if not flipped: wake_wave(PLAZA_Z,0.85,1.0)
 		for c in lower_colliders: c.set_deferred("disabled",true)
 		for c in upper_colliders: c.set_deferred("disabled",true)
-		if web_profile: start_web_flip()
-	update_web_shot_budget()
 	return true
 
 func is_busy() -> bool:
@@ -2841,22 +2551,17 @@ func player_cinematic_position() -> Vector3:
 func advance(delta: float) -> void:
 	elapsed+=delta
 	if flipped and is_instance_valid(hourglass): hourglass.advance(delta)
-	update_web_shot_budget()
-	if not web_flip_active: update_wake(delta)
-	cosmetic_delta+=delta
-	if not web_flip_active and (not web_profile or cosmetic_delta>=1.0/30.0-0.00001):
-		if not web_profile or not web_wide_shot:
-			if is_instance_valid(sky_garden): sky_garden.advance(cosmetic_delta)
-			if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(cosmetic_delta)
-			if is_instance_valid(island_groves): island_groves.advance(cosmetic_delta)
-		cosmetic_delta=0.0
-		for i in range(floating.size()):
-			var relief:=entrance_floaters.has(floating[i])
-			var lift:=0.53 if relief else 0.32
-			floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),lift*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
-			floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),(0.18 if relief else 0.07)*sin(elapsed*0.31+i))
-		for i in range(living_rings.size() if SHOW_FREE_ORBITS else 0):
-			living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
+	if is_instance_valid(sky_garden): sky_garden.advance(delta)
+	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(delta)
+	if is_instance_valid(island_groves): island_groves.advance(delta)
+	update_wake(delta)
+	for i in range(floating.size()):
+		var relief:=entrance_floaters.has(floating[i])
+		var lift:=0.53 if relief else 0.32
+		floating[i].position=floating_origins[i]+Vector3(0.10*sin(elapsed*0.48+i),lift*sin(elapsed*0.57+i),0.12*cos(elapsed*0.35+i))
+		floating[i].rotation=floating_rotations[i]+Vector3(0.10*sin(elapsed*0.21+i),0.18*sin(elapsed*0.19+i),(0.18 if relief else 0.07)*sin(elapsed*0.31+i))
+	for i in range(living_rings.size() if SHOW_FREE_ORBITS else 0):
+		living_rings[i].rotation=Vector3(elapsed*0.13+float(i)*0.85,elapsed*0.10+float(i)*0.68,elapsed*0.045)
 	for i in range(blocks.size()):
 		if i>=stage and i!=active and not (i==1 and active==4):
 			var side:=-1.0 if i==0 else 1.0
@@ -2898,9 +2603,7 @@ func advance(delta: float) -> void:
 			hourglass.glow.emission_energy_multiplier=1.35+2.2*clock_power*(1.0-smoothstep(CHRONOS_FINALE.BOOK_OPEN,CHRONOS_FINALE.BOOK_READY,ritual_time))
 			if ritual_time>=CHRONOS_FINALE.SOLAR_START and ritual_time<CHRONOS_FINALE.BOOK_READY:
 				set_core_charge(1.0)
-			if age>=RITUAL_END:
-				active=-1
-				update_web_shot_budget()
+			if age>=RITUAL_END: active=-1
 		return
 	if active==3:
 		var wheel:=puzzle_rings[puzzle_index]
@@ -2937,22 +2640,15 @@ func advance(delta: float) -> void:
 		var turn:=smoothstep(1.35,5.7,age)
 		# Reverse the approved motion when returning from the light world.
 		var light_mix:=smoothstep(2.0,5.9,age)
-		if web_flip_active: web_flip_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
-		else: world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
-		var light_tick:=floori(age*15.0)
-		if not web_profile or light_tick!=web_light_tick:
-			web_light_tick=light_tick
-			if web_flip_active: update_web_flip_light(1.0-light_mix if flipped else light_mix)
-			else:
-				set_light(1.0-light_mix if flipped else light_mix)
-				update_wake(0.0)
+		world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
+		set_light(1.0-light_mix if flipped else light_mix)
+		update_wake(0.0)
 		if engine_awake:
 			update_solar_pose()
 			set_core_charge(0.90+0.10*sin(elapsed*1.2))
 		if age>=FLIP_TIME:
 			flipped=not flipped
 			world_pivot.rotation.z=PI if flipped else 0.0
-			finish_web_flip()
 			set_light(1.0 if flipped else 0.0)
 			update_wake(0.0)
 			if engine_awake:
@@ -2966,7 +2662,6 @@ func advance(delta: float) -> void:
 				c.set_deferred("disabled",not flipped)
 			stage=3 if flipped else 2
 			active=-1
-			update_web_shot_budget()
 
 # Development-only direct arrival. Exercise the same state machine rather
 # than inventing a fake daylight scene: all puzzle/bridge/teleport state is real.
