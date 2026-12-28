@@ -152,6 +152,10 @@ func run() -> void:
 	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))),"can invert again"): return
 	chapter.advance(chapter.FLIP_TIME+0.05)
 	if not verify(chapter.chronos_guardians.is_empty() and chapter.begin(chapter.to_global(Vector3(0,chapter.FINALE_HEIGHT+0.87,chapter.FINALE_LANDING_Z))) and chapter.chronos_guardians.size()==2,"finale lazily constructs both guardians when awakened"): return
+	game.web_anim_frame=-1
+	game.web_anim_usec=Time.get_ticks_usec()-250000
+	game.gravity_step(1.0/60.0)
+	if not verify(chapter.age>=0.20 and chapter.web_wide_shot and chapter.sun.shadow_enabled,"finale uses wall-clock timing and stable directional shadows"): return
 	chapter.advance(chapter.HOURGLASS.DURATION+0.1)
 	chapter.advance(chapter.RITUAL_END-chapter.HOURGLASS.DURATION+0.1)
 	if not verify(chapter.chronos_finale.portal_ready and not chapter.is_busy(),"delayed finale still opens the portal"): return
