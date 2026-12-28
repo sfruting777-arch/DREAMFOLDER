@@ -643,7 +643,7 @@ func build_day_garden_step() -> void:
 		1:
 			consciousness_sanctuary=SANCTUARY.new()
 			upper.add_child(consciousness_sanctuary)
-			consciousness_sanctuary.setup(terrace_collision)
+			consciousness_sanctuary.setup(terrace_collision,web_profile)
 			if web_profile: consciousness_sanctuary.set_day(0.0)
 		2:
 			island_groves=ISLAND_GROVES.new()
@@ -1152,11 +1152,16 @@ func queue_web_day_reveal() -> void:
 	for cloud in chapter_clouds: web_day_reveal_queue.append(cloud)
 
 func advance_web_day_reveal() -> void:
-	if web_day_reveal_queue.is_empty(): return
+	var archive_pending: bool=is_instance_valid(consciousness_sanctuary) and not consciousness_sanctuary.web_reveal_queue.is_empty()
+	if web_day_reveal_queue.is_empty() and not archive_pending: return
 	if OS.has_feature("web"):
 		var frame:=Engine.get_process_frames()
 		if frame==web_day_reveal_frame: return
 		web_day_reveal_frame=frame
+	if archive_pending:
+		web_perf_phase="detail:Archive"
+		consciousness_sanctuary.advance_web_reveal()
+		return
 	var node: Node3D=web_day_reveal_queue.pop_front()
 	if not is_instance_valid(node): return
 	web_detail_index+=1
