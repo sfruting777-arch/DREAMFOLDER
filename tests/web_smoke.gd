@@ -117,6 +117,9 @@ func run() -> void:
 	chapter.web_prepare_day(0.81)
 	chapter.web_prepare_day(0.81)
 	if not verify(chapter.web_garden_step==3 and is_instance_valid(chapter.island_groves),"all day detail is prepared before inversion"): return
+	if not verify(chapter.web_water_disabled() and chapter.find_children("EdgeCascade","MeshInstance3D",true,false).is_empty() and chapter.sky_garden.get_node_or_null("Water")==null and chapter.sky_garden.get_node_or_null("WaterSource")==null and chapter.sky_garden.get_node_or_null("FlowingJets")==null and chapter.sky_garden.get_node_or_null("FountainSplashDroplets")==null and is_instance_valid(chapter.sky_garden.water_audio),"water A/B build omits water geometry but keeps garden ambience"): return
+	for root in chapter.legacy_near_water:
+		if not verify(root.get_child_count()==0,"legacy upward waterfall disabled"): return
 	var ring_pos=chapter.to_global(Vector3(0,0.87,chapter.GAP_Z[1]+chapter.GAP_LENGTH[1]*0.5+2.0))
 	for i in range(chapter.PUZZLE_TARGETS.size()):
 		if not verify(chapter.begin(ring_pos),"ring activation succeeds"): return
