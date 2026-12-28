@@ -140,6 +140,8 @@ var living_rings: Array[Node3D] = []
 var finale_root: Node3D
 var hourglass: HOURGLASS
 var chronos_guardians: Array[CHRONOS_GUARDIAN]=[]
+var web_finale_model: PackedScene
+var web_finale_prep_delay:=0.0
 var guardian_colliders: Array[CollisionShape3D]=[]
 var chronos_finale: CHRONOS_FINALE
 var finale_old_columns: Node3D
@@ -672,10 +674,21 @@ func web_prepare_day(delta: float) -> void:
 			web_warm_delay=0.0
 			warm_web_day_samples.call_deferred(4)
 
+# Prepare the hidden ritual in separate quiet intervals on the approach,
+# rather than importing both sculptures and generating all effects on tap.
+func web_prepare_finale(delta: float, world_pos: Vector3) -> void:
+	if not OS.has_feature("web") or not web_profile or not flipped or is_busy(): return
+	if is_instance_valid(chronos_finale) or not web_day_reveal_queue.is_empty() or web_warm_running: return
+	if to_local(world_pos).z>PLAZA_Z-5.0: return
+	web_finale_prep_delay+=minf(delta,0.1)
+	if web_finale_prep_delay<0.35: return
+	web_finale_prep_delay=0.0
+	build_finale_step()
+
 func update_web_shot_budget() -> void:
 	if not web_profile: return
 	# Wide camera shots cannot benefit from fine near-field shadow maps.
-	var wide:=active==2 or active==4 or (active==5 and age>HOURGLASS.DURATION+1.5 and age<HOURGLASS.DURATION+16.5)
+	var wide:=active==2 or active==4 or active==5 or (flipped and summit_budget)
 	# The intact overhead city already has a cheap, correctly shaded
 	# material. Never substitute lighter silhouettes during solar assembly.
 	if wide==web_wide_shot: return
@@ -683,8 +696,8 @@ func update_web_shot_budget() -> void:
 	# Keep the shader permutation stable on WebGL; changing shadow mode
 	# can trigger a synchronous compilation of many visible materials.
 	# The inversion proxy has no shadow casters of its own.
-	# Preserve the previous shadow budget for the separate finale.
-	sun.shadow_enabled=not (active==5 and wide)
+	# Keep directional shadows enabled throughout the ritual, including
+	# the wide shots. The summit already uses a shorter shadow distance.
 
 # Low-detail silhouettes come from the real architecture records, not
 # invented replacement buildings. Two static instanced batches per face
@@ -836,7 +849,7 @@ func warm_web_cinematic_materials() -> void:
 
 # Collect the real mesh and material combinations, not generic shader stand-ins.
 # Identical shader code shares a warm pass per draw/instancing/shadow variant.
-func queue_web_warm_samples(root_node: Node3D) -> void:
+func queue_web_warm_samples(root_node: Node3D, local_light: bool=false) -> void:
 	if not is_instance_valid(root_node): return
 	var visual: Array[Node]=root_node.find_children("*","GeometryInstance3D",true,false)
 	if root_node is GeometryInstance3D: visual.append(root_node)
@@ -864,10 +877,10 @@ func queue_web_warm_samples(root_node: Node3D) -> void:
 			var colors:=instances.use_colors if instances else false
 			var custom:=instances.use_custom_data if instances else false
 			var shadow: int=obj.cast_shadow
-			key+=":"+str([instances!=null,colors,custom,shadow])
+			key+=":"+str([instances!=null,colors,custom,shadow,local_light])
 			if web_warm_seen.has(key): continue
 			web_warm_seen[key]=true
-			web_warm_queue.append({"mesh":source,"mat":mat,"instanced":instances!=null,"colors":colors,"custom":custom,"shadow":shadow})
+			web_warm_queue.append({"mesh":source,"mat":mat,"instanced":instances!=null,"colors":colors,"custom":custom,"shadow":shadow,"local_light":local_light})
 
 func warm_web_day_samples(limit: int) -> void:
 	if web_warm_running or web_warm_queue.is_empty() or limit<=0: return
@@ -889,10 +902,17 @@ func warm_web_day_samples(limit: int) -> void:
 	warm_sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	warm_sun.directional_shadow_max_distance=52.0
 	target.add_child(warm_sun)
+	var warm_key:=OmniLight3D.new()
+	warm_key.position=Vector3(1.5,1,2)
+	warm_key.omni_range=8.0
+	warm_key.shadow_enabled=false
+	warm_key.hide()
+	target.add_child(warm_key)
 	for i in range(mini(limit,web_warm_queue.size())):
 		# Never compete with a puzzle animation or the inversion itself.
 		if load_complete and is_busy(): break
 		var data: Dictionary=web_warm_queue.pop_front()
+		warm_key.visible=data.get("local_light",false)
 		var source: Mesh=data.mesh
 		var sample: GeometryInstance3D
 		if data.instanced:
@@ -2647,16 +2667,27 @@ func build_finale_vista() -> void:
 		gold(finale_root,p,Vector3(0.18,0.035,0.18),Basis(Vector3.UP,-a+PI*0.25))
 
 func build_finale_ritual() -> void:
+	while not is_instance_valid(chronos_finale):
+		build_finale_step()
+
+func build_finale_step() -> void:
 	if is_instance_valid(chronos_finale): return
-	var guardian_model: PackedScene=load(CHRONOS_GUARDIAN.MODEL_PATH)
-	for side in [-1.0,1.0]:
+	if chronos_guardians.size()<2:
+		if not web_finale_model: web_finale_model=load(CHRONOS_GUARDIAN.MODEL_PATH)
+		var side: float=-1.0 if chronos_guardians.is_empty() else 1.0
 		var guardian:=CHRONOS_GUARDIAN.new()
 		finale_root.add_child(guardian)
-		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5,guardian_model)
+		guardian.setup(GUARDIAN_LEFT if side<0.0 else GUARDIAN_RIGHT,side,FINALE_WIDTH*0.5,web_finale_model)
 		chronos_guardians.append(guardian)
+		if OS.has_feature("web"):
+			queue_web_warm_samples(guardian.model,true)
+			queue_web_warm_samples(guardian.dust)
+		return
+	web_finale_model=null
 	chronos_finale=CHRONOS_FINALE.new()
 	finale_root.add_child(chronos_finale)
 	chronos_finale.setup(BOOK_LANDING,FINALE_BACK_Z)
+	if OS.has_feature("web"): queue_web_warm_samples(chronos_finale)
 
 func build_upper() -> void:
 	night_rail_caps=Node3D.new()
@@ -3035,9 +3066,10 @@ func advance(delta: float) -> void:
 	if web_profile: advance_web_day_reveal()
 	if flipped and is_instance_valid(hourglass): hourglass.advance(delta)
 	update_web_shot_budget()
-	if not web_flip_active: update_wake(delta)
+	var web_ritual:=web_profile and active==5
+	if not web_flip_active and not web_ritual: update_wake(delta)
 	cosmetic_delta+=delta
-	if not web_flip_active and (not web_profile or cosmetic_delta>=1.0/30.0-0.00001):
+	if not web_flip_active and not web_ritual and (not web_profile or cosmetic_delta>=1.0/30.0-0.00001):
 		if not web_profile or not web_wide_shot:
 			if is_instance_valid(sky_garden): sky_garden.advance(cosmetic_delta)
 			if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.advance(cosmetic_delta)
@@ -3072,8 +3104,14 @@ func advance(delta: float) -> void:
 		return
 	age+=delta
 	if active==5:
+		web_perf_phase="glass"
 		if hourglass.finished:
 			var ritual_time:=age-HOURGLASS.DURATION
+			if ritual_time<CHRONOS_FINALE.SOLAR_START: web_perf_phase="guardians"
+			elif ritual_time<CHRONOS_FINALE.RETURN_START: web_perf_phase="sun-rays"
+			elif ritual_time<CHRONOS_FINALE.BOOK_RISE: web_perf_phase="return-rays"
+			elif ritual_time<CHRONOS_FINALE.BOOK_OPEN: web_perf_phase="book-rise"
+			else: web_perf_phase="book-open"
 			var signs: Array[Vector3]=[]
 			var sigil_power:=smoothstep(CHRONOS_FINALE.SOLAR_ARRIVE-0.25,CHRONOS_FINALE.RETURN_START,ritual_time)
 			for guardian in chronos_guardians:
