@@ -143,6 +143,14 @@ func run() -> void:
 	if not verify(game.web_shot_budget,"cinematic budget engaged before camera pullback"): return
 	chapter.advance(chapter.FLIP_TIME+0.05)
 	if not verify(not chapter.web_day_reveal_queue.is_empty() and not chapter.upper_distant_mode,"actual daylight materials arrive before deferred scenery"): return
+	# The sanctuary must not submit all of its geometry on a single frame.
+	for i in range(100):
+		chapter.advance(1.0/60.0)
+		if not chapter.consciousness_sanctuary.web_reveal_queue.is_empty(): break
+	var pending_archive: int=chapter.consciousness_sanctuary.web_reveal_queue.size()
+	if not verify(pending_archive>8,"archive geometry is staggered after daylight"): return
+	chapter.advance(1.0/60.0)
+	if not verify(chapter.consciousness_sanctuary.web_reveal_queue.size()==pending_archive-8,"archive reveals eight draw instances per frame"): return
 	for i in range(180): chapter.advance(1.0/60.0)
 	game.update_web_budget(0.1)
 	if not verify(chapter.flipped and chapter.world_pivot.visible and not chapter.web_flip_pivot.visible and not chapter.web_flip_active and chapter.engine_root.get_parent()==chapter.lower and chapter.sun.shadow_enabled and not game.web_shot_budget and chapter.sky_garden.visible and chapter.consciousness_sanctuary.visible and chapter.web_day_reveal_queue.is_empty(),"daylight restores shadows and gradually reveals all prepared gardens"): return
