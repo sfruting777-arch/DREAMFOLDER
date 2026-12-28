@@ -209,6 +209,8 @@ var web_awakening_proxy:=false
 var web_flip_active:=false
 var web_flip_restored:=false
 var web_destination_materials_ready:=false
+var web_upper_swap_cursor:=0
+var web_day_reveal_queue: Array[Node3D]=[]
 var web_flip_sky_tick:=-1
 var web_cinematic_prepared:=false
 var stage := 0
@@ -644,26 +646,8 @@ func update_web_shot_budget() -> void:
 	if not web_profile: return
 	# Wide camera shots cannot benefit from fine near-field shadow maps.
 	var wide:=active==2 or active==4 or (active==5 and age>HOURGLASS.DURATION+1.5 and age<HOURGLASS.DURATION+16.5)
-	# During the solar assembly retain the detailed floor and central
-	# mechanism but substitute the expensive inverted skyline overhead.
-	if active==4 and not web_awakening_proxy and is_instance_valid(web_flip_pivot):
-		web_awakening_proxy=true
-		web_flip_pivot.transform=world_pivot.transform
-		web_flip_mat.set_shader_parameter("daylight",0.0)
-		set_web_proxy_day(0.0)
-		web_flip_lower.hide()
-		web_flip_upper.show()
-		web_flip_pivot.show()
-		upper.hide()
-		if is_instance_valid(abyss_dressing): abyss_dressing.hide()
-		if is_instance_valid(abyss_mist): abyss_mist.hide()
-	elif active!=4 and web_awakening_proxy:
-		web_awakening_proxy=false
-		web_flip_pivot.hide()
-		web_flip_lower.show()
-		upper.show()
-		if is_instance_valid(abyss_dressing): abyss_dressing.visible=night_amount>0.28
-		if is_instance_valid(abyss_mist): abyss_mist.visible=night_amount>0.2
+	# The intact overhead city already has a cheap, correctly shaded
+	# material. Never substitute lighter silhouettes during solar assembly.
 	if wide==web_wide_shot: return
 	web_wide_shot=wide
 	# Keep the shader permutation stable on WebGL; changing shadow mode
@@ -829,6 +813,8 @@ func start_web_flip() -> void:
 	web_flip_active=true
 	web_flip_restored=false
 	web_destination_materials_ready=false
+	web_upper_swap_cursor=0
+	web_day_reveal_queue.clear()
 	web_flip_sky_tick=-1
 	web_flip_pivot.transform=world_pivot.transform
 	web_flip_mat.set_shader_parameter("daylight",1.0-night_amount)
@@ -837,14 +823,20 @@ func start_web_flip() -> void:
 	# Move it outside the hidden city only for the cinematic.
 	engine_root.reparent(self,true)
 	for block in blocks: block.reparent(web_flip_lower,false)
-	world_pivot.hide()
+	# Rotate the actual intact city, not a pale substitute. Only the
+	# ruined face uses the lightweight proxy during the wide shot.
+	lower.hide()
+	upper.show()
+	world_pivot.show()
+	web_flip_upper.hide()
+	web_flip_lower.show()
 	web_flip_pivot.show()
 	if is_instance_valid(abyss_mist): abyss_mist.hide()
 	if is_instance_valid(cloud_sea): cloud_sea.hide()
 	for cloud in chapter_clouds: cloud.hide()
 
 func update_web_flip_light(t: float) -> void:
-	night_amount=1.0-t
+	apply_world_lighting(t,false)
 	web_flip_mat.set_shader_parameter("daylight",t)
 	set_web_proxy_day(t)
 	if is_instance_valid(cosmos_dome):
@@ -864,6 +856,8 @@ func finish_web_flip() -> void:
 	if not web_flip_active: return
 	web_flip_active=false
 	web_flip_pivot.hide()
+	lower.show()
+	upper.show()
 	world_pivot.show()
 	engine_root.reparent(lower,true)
 	for block in blocks: block.reparent(lower,false)
@@ -919,17 +913,16 @@ func prepare_upper_day_materials(t: float) -> void:
 			mesh.material_override=upper_preview_mat if distant else ascended_stone_mat
 			mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
-func set_light(t: float) -> void:
-	if t<0.95 and summit_budget: set_summit_budget(false)
-	prepare_lower_skyline(t)
+func apply_world_lighting(t: float, update_sky:=true) -> void:
 	env.ambient_light_energy=lerpf(0.30,0.50,t)
 	env.ambient_light_color=Color("#a0abbc").lerp(Color("#b8d0ef"),t)
 	env.fog_light_color=Color("#182237").lerp(Color("#a4c8e2"),t)
 	env.fog_density=lerpf(0.010,0.003,t)
-	sky_mat.sky_top_color=Color("#141c2a").lerp(Color("#326ca9"),t)
-	sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),t)
-	sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
-	sky_mat.ground_bottom_color=Color("#101a2e").lerp(Color("#9cbcd3"),t)
+	if update_sky:
+		sky_mat.sky_top_color=Color("#141c2a").lerp(Color("#326ca9"),t)
+		sky_mat.sky_horizon_color=Color("#414c60").lerp(Color("#c0dfed"),t)
+		sky_mat.ground_horizon_color=sky_mat.sky_horizon_color
+		sky_mat.ground_bottom_color=Color("#101a2e").lerp(Color("#9cbcd3"),t)
 	sun.light_color=Color("#a4b4c8").lerp(Color("#fff0da"),t)
 	sun.light_energy=lerpf(0.51,0.96,t)
 	# In daylight the existing directional source points from the new heart
@@ -945,17 +938,23 @@ func set_light(t: float) -> void:
 	sun.directional_shadow_max_distance=(36.0 if summit_budget else lerpf(32.0,52.0,t)) if web_profile else (55.0 if summit_budget else lerpf(43.0,85.0,t))
 	# Give the near path a larger share of the two dark-world shadow splits.
 	sun.directional_shadow_split_1=lerpf(0.23,0.09,t)
+
+func set_light(t: float, defer_day_detail:=false) -> void:
+	if t<0.95 and summit_budget: set_summit_budget(false)
+	prepare_lower_skyline(t)
+	apply_world_lighting(t)
+	var detail_t:=0.0 if defer_day_detail else t
 	if is_instance_valid(light_terraces): light_terraces.visible=t>0.56
 	if is_instance_valid(finale_old_columns): finale_old_columns.visible=t<=0.56
 	if is_instance_valid(finale_root): finale_root.visible=t>0.56
-	if is_instance_valid(sky_garden): sky_garden.set_day(t)
-	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.set_day(t)
+	if is_instance_valid(sky_garden): sky_garden.set_day(detail_t)
+	if is_instance_valid(consciousness_sanctuary): consciousness_sanctuary.set_day(detail_t)
 	if is_instance_valid(light_seal): light_seal.visible=t>0.56
 	if is_instance_valid(night_seal): night_seal.visible=t<=0.56
-	for detail in day_detail_roots: detail.visible=t>0.56
+	for detail in day_detail_roots: detail.visible=detail_t>0.56
 	for old in legacy_near_water: old.visible=t<=0.56
 	for old in legacy_island_trees: old.visible=t<=0.56
-	if is_instance_valid(island_groves): island_groves.set_day(t)
+	if is_instance_valid(island_groves): island_groves.set_day(detail_t)
 	if is_instance_valid(cloud_sea): cloud_sea.visible=t>0.65
 	if is_instance_valid(distant_day_city): distant_day_city.visible=t>0.65
 	if is_instance_valid(night_rail_caps): night_rail_caps.visible=t<=0.56
@@ -965,7 +964,7 @@ func set_light(t: float) -> void:
 		cosmos_mat.set_shader_parameter("daylight",smoothstep(0.08,0.95,t))
 		cosmos_dome.visible=t<0.95
 	for cloud in chapter_clouds:
-		cloud.visible=t>0.55
+		cloud.visible=detail_t>0.55
 		cloud.material_override.set_shader_parameter("cloud_opacity",smoothstep(0.55,0.95,t))
 	if is_instance_valid(abyss_mist):
 		abyss_mist.visible=t<0.8
@@ -976,9 +975,41 @@ func set_light(t: float) -> void:
 	var growth:=smoothstep(0.35,0.92,t)
 	foliage_mat.albedo_color=Color("#83858a").lerp(Color("#bacda0"),growth)
 	for mesh in garden_batches:
-		mesh.visible=t>0.35
+		mesh.visible=detail_t>0.35
 		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	prepare_upper_day_materials(t)
+
+# The upper city stays real throughout the rotation. Bring its actual
+# daylight material online in small groups instead of one giant swap.
+func advance_web_upper_materials(t: float, progress: float) -> void:
+	var distant:=t<0.5
+	var target:=ceili(float(upper_distant_batches.size())*clampf(progress,0.0,1.0))
+	while web_upper_swap_cursor<target:
+		var mesh:=upper_distant_batches[web_upper_swap_cursor]
+		mesh.material_override=upper_preview_mat if distant else ascended_stone_mat
+		mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if distant else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		web_upper_swap_cursor+=1
+	if web_upper_swap_cursor>=upper_distant_batches.size():
+		upper_distant_mode=distant
+		web_destination_materials_ready=true
+
+func queue_web_day_reveal() -> void:
+	web_day_reveal_queue.clear()
+	# The promenade, real lighting, sky and distant city are already
+	# present. Only side decorations / transparent effects are staggered.
+	for detail in day_detail_roots:
+		if is_instance_valid(detail): web_day_reveal_queue.append(detail)
+	for node in [sky_garden,consciousness_sanctuary,island_groves]:
+		if is_instance_valid(node): web_day_reveal_queue.append(node)
+	for mesh in garden_batches: web_day_reveal_queue.append(mesh)
+	for cloud in chapter_clouds: web_day_reveal_queue.append(cloud)
+
+func advance_web_day_reveal() -> void:
+	if web_day_reveal_queue.is_empty(): return
+	var node: Node3D=web_day_reveal_queue.pop_front()
+	if not is_instance_valid(node): return
+	if node in [sky_garden,consciousness_sanctuary,island_groves]: node.set_day(1.0)
+	else: node.show()
 
 func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float=0.0,rot:=Basis.IDENTITY,kind: int=0,fragment: bool=false) -> void:
 	if parent==lower or lower.is_ancestor_of(parent):
@@ -2867,6 +2898,7 @@ func player_cinematic_position() -> Vector3:
 
 func advance(delta: float) -> void:
 	elapsed+=delta
+	if web_profile: advance_web_day_reveal()
 	if flipped and is_instance_valid(hourglass): hourglass.advance(delta)
 	update_web_shot_budget()
 	if not web_flip_active: update_wake(delta)
@@ -2964,19 +2996,20 @@ func advance(delta: float) -> void:
 		var turn:=smoothstep(1.35,5.7,age)
 		# Reverse the approved motion when returning from the light world.
 		var light_mix:=smoothstep(2.0,5.9,age)
-		if web_flip_active: web_flip_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
-		else: world_pivot.rotation.z=PI*(1.0-turn if flipped else turn)
-		# Switch static materials on separate frames while the city is hidden.
+		var rotation_z:=PI*(1.0-turn if flipped else turn)
+		world_pivot.rotation.z=rotation_z
+		if web_flip_active: web_flip_pivot.rotation.z=rotation_z
+		# Lower face remains hidden, while the real upper face gradually
+		# receives its final material as the camera traverses the void.
 		if web_flip_active and not web_destination_materials_ready:
 			if age>=1.5: prepare_lower_skyline(0.0 if flipped else 1.0)
-			if age>=2.0:
-				prepare_upper_day_materials(0.0 if flipped else 1.0)
-				web_destination_materials_ready=true
+			if age>=3.15: advance_web_upper_materials(0.0 if flipped else 1.0,smoothstep(3.15,5.30,age))
 		# Restore the full world after rotation and light blending, before landing.
 		if web_flip_active and age>=5.9:
 			world_pivot.rotation.z=0.0 if flipped else PI
-			set_light(0.0 if flipped else 1.0)
+			set_light(0.0 if flipped else 1.0,not flipped)
 			finish_web_flip()
+			if not flipped: queue_web_day_reveal()
 			web_flip_restored=true
 			update_wake(0.0)
 		var light_tick:=floori(age*15.0)
