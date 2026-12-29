@@ -97,7 +97,6 @@ var elapsed := 0.0
 @export var force_web_profile := false
 var web_profile := false
 var web_day_warm_enabled := true
-signal web_warm_selected(enabled: bool)
 var web_load_start_usec := 0
 var web_load_seconds := -1.0
 var web_load_frames := 0
@@ -106,7 +105,8 @@ var web_flip_start_usec := 0
 var web_flip_seconds := -1.0
 var web_flip_frames := 0
 var web_flip_fps := 0.0
-const WEB_SCALES := [0.85, 0.72, 0.60]
+# Higher-resolution experiment; retain progressive recovery if FPS drops.
+const WEB_SCALES := [1.0, 0.90, 0.80, 0.70]
 var web_quality := 0
 var web_shot_budget := false
 var web_resolution_hold:=false
@@ -123,6 +123,13 @@ var web_diag_ritual_until:=0
 var web_diag_frames: Array[int]=[0,0,0,0]
 var web_diag_steps: Array[int]=[0,0,0,0]
 var web_diag_tags: Array[String]=["-","-","-","-"]
+# Book-region maxima: 1=archive books, 2=final book. Frame intervals
+# include GPU/driver waits; CPU timings are whole world/presence calls.
+var web_book_region_previous:=0
+var web_book_tick:=0
+var web_book_frames: Array[int]=[0,0,0]
+var web_book_world_steps: Array[int]=[0,0,0]
+var web_book_presence_steps: Array[int]=[0,0,0]
 var web_anim_frame:=-1
 var web_anim_usec:=0
 var web_recovering := false
@@ -138,11 +145,6 @@ var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	web_profile = OS.has_feature("web") or force_web_profile
-	if OS.has_feature("web"):
-		# The engine is loaded, but no game world is built until a mode is chosen.
-		gravity_loading=true
-		web_day_warm_enabled=await choose_web_warm()
-		gravity_loading=false
 	if web_profile:
 		Engine.max_fps = 60
 		Engine.max_physics_steps_per_frame=2
@@ -171,40 +173,6 @@ func _ready() -> void:
 		web_recovering=true
 		start_gravity_test.call_deferred(false)
 	elif start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
-
-# Selector lives in the game so the existing Web export workflow stays unchanged.
-func choose_web_warm() -> bool:
-	var layer:=CanvasLayer.new()
-	layer.name="WarmSelector"
-	add_child(layer)
-	var background:=ColorRect.new()
-	background.color=Color("#17141a")
-	layer.add_child(background)
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var center:=CenterContainer.new()
-	layer.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var menu:=VBoxContainer.new()
-	menu.add_theme_constant_override("separation",16)
-	center.add_child(menu)
-	var title:=Label.new()
-	title.text="DREAMFOLDER\nDay shader prewarm test"
-	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size",26)
-	menu.add_child(title)
-	for enabled in [true,false]:
-		var button:=Button.new()
-		button.name="WarmOn" if enabled else "WarmOff"
-		button.text="WARM ON" if enabled else "WARM OFF"
-		button.custom_minimum_size=Vector2(240,64)
-		menu.add_child(button)
-		button.pressed.connect(select_web_warm.bind(enabled))
-	var choice: bool=await web_warm_selected
-	layer.queue_free()
-	return choice
-
-func select_web_warm(enabled: bool) -> void:
-	web_warm_selected.emit(enabled)
 
 func read_web_checkpoint() -> bool:
 	if not OS.has_feature("web"): return false
@@ -1286,8 +1254,8 @@ func update_web_resolution() -> void:
 	var size:=Vector2(get_window().size)
 	var pixels:=maxf(1.0,size.x*size.y)
 	# Limit high-DPI 3D pixel load without changing the HUD or touch coordinates.
-	var chapter_budget:=680000.0 if gravity_loading or is_instance_valid(gravity) else 1000000.0
-	if web_shot_budget or web_resolution_hold: chapter_budget=minf(chapter_budget,500000.0)
+	var chapter_budget:=1000000.0 if gravity_loading or is_instance_valid(gravity) else 1500000.0
+	if web_shot_budget or web_resolution_hold: chapter_budget=minf(chapter_budget,800000.0)
 	var cap:=sqrt(chapter_budget/pixels)
 	get_viewport().scaling_3d_scale=clampf(minf(WEB_SCALES[0],cap)*WEB_SCALES[web_quality]/WEB_SCALES[0],0.25,1.0)
 
@@ -1310,7 +1278,9 @@ func update_web_budget(delta: float) -> void:
 		web_resolution_stable=0.0
 		web_resolution_elapsed=0.0
 		if not web_resolution_hold: update_web_resolution()
-	if wide: return # No repeated target reallocations in the middle of a shot.
+	# Avoid render-target reallocations during active cinematics, but allow
+	# sustained low FPS to reduce scale while the player is walking.
+	if wide and is_instance_valid(gravity) and (gravity.cinematic() or gravity.awakening() or gravity.active==5): return
 	if web_resolution_hold:
 		if not is_instance_valid(gravity): web_resolution_hold=false
 		else:
@@ -1356,10 +1326,30 @@ func update_camera_debug() -> void:
 		if is_instance_valid(gravity): camera_debug.text += " %d/%d" % [gravity.web_warm_count,gravity.web_warm_seen.size()]
 		if web_load_seconds>=0.0: camera_debug.text += "\nII LOAD %.2fs / %.1f FPS" % [web_load_seconds,web_load_fps]
 		if web_flip_seconds>=0.0: camera_debug.text += "\nFLIP TIME %.2fs / %.1f FPS" % [web_flip_seconds,web_flip_fps]
+		for region in [1,2]:
+			if web_book_frames[region]>0:
+				camera_debug.text += "\nBOOK %s %dms / world %d / presence %d" % ["ARCH" if region==1 else "FINAL",web_book_frames[region],web_book_world_steps[region],web_book_presence_steps[region]]
+
+func web_book_region() -> int:
+	if not web_profile or gravity_loading or not is_instance_valid(gravity) or not is_instance_valid(player): return 0
+	var archive=gravity.consciousness_sanctuary
+	if is_instance_valid(archive) and archive.visible:
+		var pos: Vector3=archive.to_local(player.global_position)
+		if pos.distance_to(archive.CENTER)<6.0: return 1
+		for home in archive.book_homes:
+			if pos.distance_to(home)<5.0: return 1
+	var finale=gravity.chronos_finale
+	if is_instance_valid(finale) and is_instance_valid(finale.book) and finale.book.visible and player.global_position.distance_to(finale.book.global_position)<10.0: return 2
+	return 0
 
 func web_diag_frame() -> void:
 	if not web_profile: return
 	var now:=Time.get_ticks_usec()
+	var book_region:=web_book_region()
+	if book_region>0 and book_region==web_book_region_previous and web_book_tick>0:
+		web_book_frames[book_region]=maxi(web_book_frames[book_region],roundi(float(now-web_book_tick)/1000.0))
+	web_book_region_previous=book_region
+	web_book_tick=now
 	if web_diag_tick>0 and web_diag_scope>0 and not gravity_loading:
 		var ms:=roundi(float(now-web_diag_tick)/1000.0)
 		if ms>web_diag_frames[web_diag_scope]:
@@ -1635,6 +1625,9 @@ func gravity_step(delta: float) -> void:
 	var was_chronos:=gravity.active==5
 	var diag_start:=Time.get_ticks_usec()
 	gravity.advance(cinematic_delta)
+	var book_region:=web_book_region()
+	if book_region>0:
+		web_book_world_steps[book_region]=maxi(web_book_world_steps[book_region],roundi(float(Time.get_ticks_usec()-diag_start)/1000.0))
 	if web_profile and was_chronos:
 		web_diag_ritual_until=Time.get_ticks_usec()+2000000
 		web_diag_step(3,gravity.web_perf_phase,diag_start)
@@ -1677,7 +1670,10 @@ func gravity_step(delta: float) -> void:
 		player.global_position=gravity.checkpoint()
 		player.velocity=Vector3.ZERO
 		clear_touch_state()
+	var presence_start:=Time.get_ticks_usec()
 	gravity.update_light_seal(player.global_position,delta)
+	if book_region>0:
+		web_book_presence_steps[book_region]=maxi(web_book_presence_steps[book_region],roundi(float(Time.get_ticks_usec()-presence_start)/1000.0))
 	update_gravity_camera(delta)
 	update_fold_seal(gravity.can_act(player.global_position))
 	hint.text=gravity.hint_text(player.global_position)

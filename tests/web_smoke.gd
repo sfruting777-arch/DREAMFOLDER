@@ -26,11 +26,6 @@ func drag(game, id: int, pos: Vector2, bogus_delta:=Vector2.ZERO) -> void:
 	e.relative=bogus_delta
 	game._input(e)
 
-func select_warm(game, enabled: bool) -> void:
-	await process_frame
-	var button: Button=game.get_node("WarmSelector").find_child("WarmOn" if enabled else "WarmOff",true,false)
-	button.pressed.emit()
-
 func run() -> void:
 	var game=load("res://scenes/bridge.tscn").instantiate()
 	game.force_web_profile=true
@@ -38,15 +33,8 @@ func run() -> void:
 	await physics_frame
 	game.set_physics_process(false)
 	game.set_process(false)
-	select_warm.call_deferred(game,true)
-	var selected_on: bool=await game.choose_web_warm()
-	if not verify(selected_on,"WARM ON button selects ON"): return
-	await process_frame
-	select_warm.call_deferred(game,false)
-	var selected_off: bool=await game.choose_web_warm()
-	if not verify(not selected_off,"WARM OFF button selects OFF"): return
-	await process_frame
-	if not verify(game.web_profile and Engine.max_fps==60 and root.msaa_3d==Viewport.MSAA_DISABLED and root.scaling_3d_scale<=0.851,"web graphics budget enabled"): return
+	if not verify(game.web_day_warm_enabled and game.WEB_SCALES==[1.0,0.90,0.80,0.70],"WARM ON and higher adaptive resolution tiers enabled"): return
+	if not verify(game.web_profile and Engine.max_fps==60 and root.msaa_3d==Viewport.MSAA_DISABLED and root.scaling_3d_scale<=1.001,"web graphics budget enabled"): return
 	if not verify(game.cloud_bank.get_child_count()==58 and game.time_gate.preview.size==Vector2i(280,374),"web cloud overdraw and live portal pixels reduced"): return
 	var soundtrack=game.get_node("BackgroundMusic")
 	if not verify(soundtrack.web_audio_pending and not soundtrack.playing,"web soundtrack waits for real browser gesture"): return
@@ -175,6 +163,10 @@ func run() -> void:
 	for i in range(180): chapter.advance(1.0/60.0)
 	game.update_web_budget(0.1)
 	if not verify(chapter.flipped and chapter.world_pivot.visible and not chapter.web_flip_pivot.visible and not chapter.web_flip_active and chapter.engine_root.get_parent()==chapter.lower and chapter.sun.shadow_enabled and not game.web_shot_budget and chapter.sky_garden.visible and chapter.consciousness_sanctuary.visible and chapter.web_day_reveal_queue.is_empty(),"daylight restores shadows and gradually reveals all prepared gardens"): return
+	var saved_player_pos: Vector3=game.player.global_position
+	game.player.global_position=chapter.consciousness_sanctuary.to_global(chapter.consciousness_sanctuary.CENTER)
+	if not verify(game.web_book_region()==1,"archive book diagnostics detect the chronicle"): return
+	game.player.global_position=saved_player_pos
 	if not verify(chapter.begin(chapter.to_global(Vector3(0,0.87,chapter.PLAZA_Z))) and chapter.web_flip_active,"reverse inversion reuses cinematic proxy"): return
 	chapter.advance(chapter.FLIP_TIME+0.05)
 	if not verify(not chapter.flipped and not chapter.web_flip_active and chapter.lower.visible and chapter.world_pivot.visible,"reverse inversion restores real dark world"): return
@@ -188,6 +180,9 @@ func run() -> void:
 	chapter.advance(chapter.HOURGLASS.DURATION+0.1)
 	chapter.advance(chapter.RITUAL_END-chapter.HOURGLASS.DURATION+0.1)
 	if not verify(chapter.chronos_finale.portal_ready and not chapter.is_busy(),"delayed finale still opens the portal"): return
+	game.player.global_position=chapter.chronos_finale.book.global_position
+	if not verify(game.web_book_region()==2,"final book diagnostics detect the portal book"): return
+	game.player.global_position=saved_player_pos
 	game.reset_current_chapter()
 	for i in range(240):
 		await process_frame
