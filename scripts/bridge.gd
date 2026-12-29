@@ -96,6 +96,16 @@ var elapsed := 0.0
 # Browser-only rendering budget; Xogot retains its original visual settings.
 @export var force_web_profile := false
 var web_profile := false
+var web_day_warm_enabled := true
+signal web_warm_selected(enabled: bool)
+var web_load_start_usec := 0
+var web_load_seconds := -1.0
+var web_load_frames := 0
+var web_load_fps := 0.0
+var web_flip_start_usec := 0
+var web_flip_seconds := -1.0
+var web_flip_frames := 0
+var web_flip_fps := 0.0
 const WEB_SCALES := [0.85, 0.72, 0.60]
 var web_quality := 0
 var web_shot_budget := false
@@ -128,6 +138,11 @@ var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	web_profile = OS.has_feature("web") or force_web_profile
+	if OS.has_feature("web"):
+		# The engine is loaded, but no game world is built until a mode is chosen.
+		gravity_loading=true
+		web_day_warm_enabled=await choose_web_warm()
+		gravity_loading=false
 	if web_profile:
 		Engine.max_fps = 60
 		Engine.max_physics_steps_per_frame=2
@@ -156,6 +171,40 @@ func _ready() -> void:
 		web_recovering=true
 		start_gravity_test.call_deferred(false)
 	elif start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
+
+# Selector lives in the game so the existing Web export workflow stays unchanged.
+func choose_web_warm() -> bool:
+	var layer:=CanvasLayer.new()
+	layer.name="WarmSelector"
+	add_child(layer)
+	var background:=ColorRect.new()
+	background.color=Color("#17141a")
+	layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center:=CenterContainer.new()
+	layer.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var menu:=VBoxContainer.new()
+	menu.add_theme_constant_override("separation",16)
+	center.add_child(menu)
+	var title:=Label.new()
+	title.text="DREAMFOLDER\nDay shader prewarm test"
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size",26)
+	menu.add_child(title)
+	for enabled in [true,false]:
+		var button:=Button.new()
+		button.name="WarmOn" if enabled else "WarmOff"
+		button.text="WARM ON" if enabled else "WARM OFF"
+		button.custom_minimum_size=Vector2(240,64)
+		menu.add_child(button)
+		button.pressed.connect(select_web_warm.bind(enabled))
+	var choice: bool=await web_warm_selected
+	layer.queue_free()
+	return choice
+
+func select_web_warm(enabled: bool) -> void:
+	web_warm_selected.emit(enabled)
 
 func read_web_checkpoint() -> bool:
 	if not OS.has_feature("web"): return false
@@ -1303,7 +1352,10 @@ func update_camera_debug() -> void:
 		camera_debug.text += "  |  WEB %d%%" % roundi(get_viewport().scaling_3d_scale*100.0)
 		camera_debug.text += "\nGATE %dms %s / step %d\nFLIP %dms %s / step %d" % [web_diag_frames[1],web_diag_tags[1],web_diag_steps[1],web_diag_frames[2],web_diag_tags[2],web_diag_steps[2]]
 		camera_debug.text += "\nRITUAL %dms %s / step %d" % [web_diag_frames[3],web_diag_tags[3],web_diag_steps[3]]
-		if is_instance_valid(gravity): camera_debug.text += "\nWARM %d/%d" % [gravity.web_warm_count,gravity.web_warm_seen.size()]
+		camera_debug.text += "\nWARM %s" % ("ON" if web_day_warm_enabled else "OFF")
+		if is_instance_valid(gravity): camera_debug.text += " %d/%d" % [gravity.web_warm_count,gravity.web_warm_seen.size()]
+		if web_load_seconds>=0.0: camera_debug.text += "\nII LOAD %.2fs / %.1f FPS" % [web_load_seconds,web_load_fps]
+		if web_flip_seconds>=0.0: camera_debug.text += "\nFLIP TIME %.2fs / %.1f FPS" % [web_flip_seconds,web_flip_fps]
 
 func web_diag_frame() -> void:
 	if not web_profile: return
@@ -1331,6 +1383,19 @@ func web_diag_step(scope: int, phase: String, start: int) -> void:
 
 func _process(delta: float) -> void:
 	web_diag_frame()
+	if web_profile:
+		if web_load_start_usec>0: web_load_frames+=1
+		var in_flip:=is_instance_valid(gravity) and gravity.cinematic()
+		if in_flip:
+			if web_flip_start_usec==0:
+				web_flip_start_usec=Time.get_ticks_usec()
+				web_flip_frames=0
+			web_flip_frames+=1
+		elif web_flip_start_usec>0:
+			web_flip_seconds=float(Time.get_ticks_usec()-web_flip_start_usec)/1000000.0
+			web_flip_fps=float(web_flip_frames)/maxf(web_flip_seconds,0.001)
+			web_flip_start_usec=0
+			print("WARM %s FLIP %.2fs %.1f FPS (%d frames)" % ["ON" if web_day_warm_enabled else "OFF",web_flip_seconds,web_flip_fps,web_flip_frames])
 	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	update_web_budget(delta)
 	if is_instance_valid(gravity):
@@ -1362,6 +1427,9 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 		gravity_loading=false
 		return
 	gravity_loading=true
+	if web_profile:
+		web_load_start_usec=Time.get_ticks_usec()
+		web_load_frames=0
 	hero.hide()
 	clear_touch_state()
 	if web_profile:
@@ -1388,6 +1456,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 		time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
 	gravity=GRAVITY_CHAPTER.new()
 	gravity.web_profile=web_profile
+	gravity.web_day_warm_enabled=web_day_warm_enabled
 	gravity.position=Vector3(0,0,-380.0)
 	add_child(gravity)
 	if not gravity.load_complete: await gravity.loading_completed
@@ -1423,6 +1492,11 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	hero.show()
 	if web_profile and not web_recovering: write_web_checkpoint("II")
 	gravity_loading=false
+	if web_profile and web_load_start_usec>0:
+		web_load_seconds=float(Time.get_ticks_usec()-web_load_start_usec)/1000000.0
+		web_load_fps=float(web_load_frames)/maxf(web_load_seconds,0.001)
+		web_load_start_usec=0
+		print("WARM %s II LOAD %.2fs %.1f FPS (%d frames)" % ["ON" if web_day_warm_enabled else "OFF",web_load_seconds,web_load_fps,web_load_frames])
 
 func restart_web_chapter(return_to_first: bool) -> void:
 	gravity_loading=true

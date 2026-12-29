@@ -26,6 +26,11 @@ func drag(game, id: int, pos: Vector2, bogus_delta:=Vector2.ZERO) -> void:
 	e.relative=bogus_delta
 	game._input(e)
 
+func select_warm(game, enabled: bool) -> void:
+	await process_frame
+	var button: Button=game.get_node("WarmSelector").find_child("WarmOn" if enabled else "WarmOff",true,false)
+	button.pressed.emit()
+
 func run() -> void:
 	var game=load("res://scenes/bridge.tscn").instantiate()
 	game.force_web_profile=true
@@ -33,6 +38,14 @@ func run() -> void:
 	await physics_frame
 	game.set_physics_process(false)
 	game.set_process(false)
+	select_warm.call_deferred(game,true)
+	var selected_on: bool=await game.choose_web_warm()
+	if not verify(selected_on,"WARM ON button selects ON"): return
+	await process_frame
+	select_warm.call_deferred(game,false)
+	var selected_off: bool=await game.choose_web_warm()
+	if not verify(not selected_off,"WARM OFF button selects OFF"): return
+	await process_frame
 	if not verify(game.web_profile and Engine.max_fps==60 and root.msaa_3d==Viewport.MSAA_DISABLED and root.scaling_3d_scale<=0.851,"web graphics budget enabled"): return
 	if not verify(game.cloud_bank.get_child_count()==58 and game.time_gate.preview.size==Vector2i(280,374),"web cloud overdraw and live portal pixels reduced"): return
 	var soundtrack=game.get_node("BackgroundMusic")
@@ -107,6 +120,14 @@ func run() -> void:
 	if not verify(game.gravity.web_profile and game.gravity.chapter_clouds.size()==26 and game.gravity.sun.directional_shadow_max_distance<=52.0 and game.gravity.sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,"Chapter II inherits web budget"): return
 	if not verify(game.gravity.sky_garden==null and game.gravity.consciousness_sanctuary==null and game.gravity.chronos_guardians.is_empty() and game.gravity.chronos_finale==null,"arrival does not allocate hidden gardens or finale statues"): return
 	var chapter=game.gravity
+	if not verify(chapter.web_day_warm_enabled and game.web_day_warm_enabled,"day shader warmup defaults to ON"): return
+	chapter.web_day_warm_enabled=false
+	chapter.web_warm_queue.append({})
+	var warm_before: int=chapter.web_warm_count
+	await chapter.warm_web_day_samples(1)
+	if not verify(chapter.web_warm_count==warm_before and chapter.web_warm_queue.size()==1 and not chapter.web_warm_running,"OFF blocks even a previously deferred day warmup"): return
+	chapter.web_warm_queue.clear()
+	chapter.web_day_warm_enabled=true
 	if not verify(chapter.web_cinematic_prepared and chapter.web_flip_mat.get_shader_parameter("mineral_map")!=null,"cinematic materials prepared and proxy retains mineral texture"): return
 	# Simulate the real puzzle progression: prepare one garden section at
 	# a time in the intervening walk, not at the inversion trigger.
