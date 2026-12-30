@@ -93,19 +93,46 @@ shader_type spatial;
 render_mode unshaded, cull_disabled;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
+float fbm(vec2 p){return noise2(p)*0.54+noise2(p*2.13+7.1)*0.27+noise2(p*4.29+12.7)*0.13+noise2(p*8.6)*0.06;}
 void fragment(){
  vec2 p=UV; vec2 d=(p-vec2(0.40,0.46))*vec2(1.50,1.0);
- float r=length(d); float moon=1.0-smoothstep(0.078,0.081,r);
- vec3 c=mix(vec3(0.065,0.13,0.24),vec3(0.008,0.021,0.062),1.0-p.y);
- c+=vec3(0.08,0.16,0.33)*exp(-r*16.0);
- float crater=0.55+noise2(d*76.0)*0.30+noise2(d*180.0)*0.13;
- c=mix(c,vec3(0.76,0.84,0.96)*crater+vec3(0.17),moon);
- float clouds=smoothstep(0.58,0.80,noise2(p*vec2(7.0,18.0))+noise2(p*vec2(18.0,34.0))*0.19);
- c=mix(c,vec3(0.13,0.18,0.26),clouds*0.30*(1.0-moon));
- vec2 cell=floor(p*vec2(190,130)); float st=step(0.997,hash(cell))* (1.0-smoothstep(0.07,0.20,length(fract(p*vec2(190,130))-0.5)));
- c+=vec3(st)*0.40*(1.0-moon);
+ float r=length(d); float moon=1.0-smoothstep(0.078,0.080,r);
+ vec3 c=mix(vec3(0.092,0.157,0.243),vec3(0.008,0.018,0.047),1.0-smoothstep(0.06,0.93,p.y));
+ c+=vec3(0.07,0.13,0.25)*exp(-r*15.0);
+ vec2 grid=p*vec2(235.0,155.0); vec2 cell=floor(grid);
+ float seed=hash(cell); vec2 starpos=vec2(hash(cell+8.1),hash(cell+16.3))*0.64+0.18;
+ float st=step(0.986,seed)*(1.0-smoothstep(0.045,0.12,length(fract(grid)-starpos)));
+ c+=vec3(0.53,0.67,0.91)*st*(0.65+0.35*sin(TIME*0.45+seed*300.0))*(1.0-moon);
+ vec2 m=d/0.079;
+ float maria=fbm(m*3.5+4.6);
+ float stone=fbm(m*23.0+10.0);
+ float crater=0.59+0.34*smoothstep(0.25,0.70,maria)+0.14*stone;
+ vec2 cr=m*8.0; vec2 ci=floor(cr); vec2 cp=vec2(hash(ci),hash(ci+74.6))*0.6+0.2;
+ float cd=length(fract(cr)-cp); float rad=0.10+hash(ci+5.0)*0.18;
+ crater+=0.10*exp(-pow((cd-rad)*27.0,2.0))-0.11*(1.0-smoothstep(rad*0.38,rad,cd));
+ float sphere_light=0.83+0.17*sqrt(max(0.0,1.0-dot(m,m)));
+ c=mix(c,vec3(0.81,0.88,0.96)*crater*sphere_light+vec3(0.09),moon);
+ // Two slowly moving, softly lit layers of real-time cloud cover.
+ vec2 q=p*vec2(6.5,19.0)+vec2(TIME*0.014,0.0);
+ float veil=fbm(q);
+ float bands=0.62+0.38*sin(p.y*13.0+1.4);
+ float cloud=smoothstep(0.51,0.77,veil)*bands;
+ float wisps=smoothstep(0.57,0.77,fbm(p*vec2(10.0,36.0)-vec2(TIME*0.008,0.0)));
+ float silver=exp(-r*8.0);
+ c=mix(c,vec3(0.105,0.158,0.237)+vec3(0.18,0.20,0.25)*silver,cloud*0.53);
+ c=mix(c,vec3(0.19,0.24,0.33),wisps*0.18);
  ALBEDO=c;
 }
+"""
+const FOREST_SHADER = """
+shader_type spatial;
+render_mode unshaded,cull_disabled;
+void vertex(){
+ float strength=UV.x*UV.x;
+ VERTEX.x+=strength*(sin(TIME*0.74+UV.y)*0.055+sin(TIME*1.23+UV.y*2.2)*0.020);
+ VERTEX.z+=strength*sin(TIME*0.58+UV.y)*0.022;
+}
+void fragment(){ALBEDO=COLOR.rgb;}
 """
 func _ready() -> void:
 	name = "DreamBedroomTest"
@@ -290,17 +317,8 @@ func _make_window() -> void:
 	var backdrop := QuadMesh.new()
 	backdrop.size = Vector2(15,10)
 	_mesh("NightSky",backdrop,Vector3(-1.05,3.5,-11.0),sky_mat)
-	# Distant silhouettes, not a flat room backdrop.
-	var tree_mat := _mat(Color("#101b26"),1.0)
-	tree_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	for i in range(12):
-		var x := -8.0+i*1.2
-		var h := 1.6 + sin(i*2.29)*0.54
-		_cylinder("TreeTrunk",Vector3(x,h*0.40,-8.7),0.045,h*0.94,tree_mat)
-		for j in range(3):
-			var cone := _cylinder("PineSilhouette",Vector3(x,0.72+h*0.29+j*0.39,-8.7),0.53-j*0.1,0.86,tree_mat,0.0)
-			cone.rotation.y = i*0.4
-	_box("ExteriorGround",Vector3(0,-0.5,-8.5),Vector3(18,0.3,8),tree_mat)
+	# Three separate 3D forest layers; camera movement produces real parallax.
+	_make_night_forest()
 	var frame := _mat(Color("#343a3d"),0.47)
 	for x in [-2.68,-0.925,0.83]:
 		_box("WindowMullion",Vector3(x,1.76,-3.48),Vector3(0.072,2.52,0.18),frame)
@@ -314,6 +332,93 @@ func _make_window() -> void:
 	for side in [-1,1]:
 		var mi := _curtain(side)
 		curtains.append(mi)
+
+func _forest_triangle(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, tint: Color, base_y: float, h: float, phase: float) -> void:
+	for v in [a,b,c]:
+		st.set_color(tint)
+		st.set_uv(Vector2(clampf((v.y-base_y)/h,0.0,1.0),phase))
+		st.add_vertex(v)
+
+func _make_night_forest() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed=20261230
+	var mat := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code=FOREST_SHADER
+	mat.shader=sh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Irregular, overlapping 3D pine boughs, not stacked cone silhouettes.
+	for layer in range(3):
+		var depth: float=[-10.35,-8.8,-6.9][layer]
+		var count: int=[25,19,12][layer]
+		var tint: Color=[Color(0.057,0.092,0.145),Color(0.033,0.063,0.090),Color(0.020,0.039,0.048)][layer]
+		for i in range(count):
+			var x: float=-9.0+18.0*float(i)/float(count-1)+rng.randf_range(-0.31,0.31)
+			var z: float=depth+rng.randf_range(-0.26,0.26)
+			var h: float=rng.randf_range(1.65,3.2)*(1.0 if layer!=2 else 1.06)
+			# Keep an open sightline to the moon from the reading corner.
+			if layer==2 and absf(x+2.0)<2.1:
+				h=minf(h,1.95+absf(x+2.0)*0.15)
+			var base_y: float=-0.39+rng.randf_range(-0.08,0.11)
+			var pos:=Vector3(x,base_y,z)
+			var lean:=Vector3(rng.randf_range(-0.12,0.12),0,rng.randf_range(-0.09,0.09))
+			var phase:=rng.randf_range(0,TAU)
+			var trunk_tint:=tint*0.72
+			for side in range(5):
+				var a:=TAU*side/5.0
+				var b:=TAU*(side+1)/5.0
+				var p0:=pos+Vector3(cos(a),0,sin(a))*0.047
+				var p1:=pos+Vector3(cos(b),0,sin(b))*0.047
+				var top:=pos+Vector3(0,h*0.99,0)+lean
+				_forest_triangle(st,p0,p1,top,trunk_tint,base_y,h,phase)
+			var w:=h*rng.randf_range(0.19,0.28)
+			for tier in range(9):
+				var frac:=0.24+float(tier)*0.083
+				var radius:=w*pow(1.0-frac,0.85)*rng.randf_range(0.8,1.25)
+				var center:=pos+Vector3(0,h*frac,0)+lean*frac
+				var spoke_count:=7
+				for branch in range(spoke_count):
+					var a:=TAU*float(branch)/spoke_count+phase+tier*0.73+rng.randf_range(-0.12,0.12)
+					var direction:=Vector3(cos(a),0,sin(a))
+					var across:=Vector3(-sin(a),0,cos(a))
+					var tip:=center+direction*radius*rng.randf_range(0.78,1.18)+Vector3(0,-h*rng.randf_range(0.018,0.063),0)
+					var middle:=center.lerp(tip,0.62)
+					var edge:=radius*rng.randf_range(0.25,0.39)
+					var top:=center+Vector3(0,h*rng.randf_range(0.085,0.145),0)
+					var shade:=tint*rng.randf_range(0.79,1.20)
+					# Branch needles fan outward with serrated irregular tips.
+					for tooth in range(3):
+						var u:=0.39+tooth*0.19
+						var q:=center.lerp(tip,u)
+						var lobe:=edge*(1.17-u)
+						var l:=q+across*lobe+direction*radius*0.13
+						var r:=q-across*lobe+direction*radius*0.13
+						_forest_triangle(st,top.lerp(center,u*0.68),l,tip,shade,base_y,h,phase)
+						_forest_triangle(st,top.lerp(center,u*0.68),tip,r,shade*0.88,base_y,h,phase)
+					_forest_triangle(st,top,middle+across*edge,center.lerp(tip,0.5),shade,base_y,h,phase)
+					_forest_triangle(st,top,tip,middle-across*edge,shade*0.93,base_y,h,phase)
+	st.generate_normals()
+	var forest:=_mesh("LivingPineForest",st.commit(),Vector3.ZERO,mat)
+	forest.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Subtle rolling ground shapes with distant blue-grey fog colours.
+	for layer in range(3):
+		var terrain:=SurfaceTool.new()
+		terrain.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var z: float=[-10.65,-9.35,-6.65][layer]
+		for i in range(40):
+			var a: float=-10.0+i*0.5
+			var b: float=a+0.5
+			var ya: float=-0.27+0.13*sin(a*0.72+layer)+0.065*cos(a*1.8+layer)
+			var yb: float=-0.27+0.13*sin(b*0.72+layer)+0.065*cos(b*1.8+layer)
+			for v in [Vector3(a,-3,z),Vector3(a,ya,z),Vector3(b,yb,z),Vector3(a,-3,z),Vector3(b,yb,z),Vector3(b,-3,z)]:
+				terrain.add_vertex(v)
+		terrain.generate_normals()
+		var ground_mat:=_mat([Color("#233649"),Color("#182c39"),Color("#12242c")][layer],1.0)
+		ground_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		ground_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+		var ground:=_mesh("ForestGround%d"%layer,terrain.commit(),Vector3.ZERO,ground_mat)
+		ground.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _curtain(side: int) -> MeshInstance3D:
 	var st := SurfaceTool.new()
@@ -441,6 +546,38 @@ func _relax_sleep_pose() -> void:
 			sk.set_bone_global_pose(h,t)
 			sk.force_update_all_bone_transforms()
 
+func _sculpt_closed_eyes(vertices: PackedVector3Array, normals: PackedVector3Array, uvs: PackedVector2Array) -> void:
+	# This model has no blink rig. Smooth the recessed eye surface into a
+	# closed eyelid on the room-only copy, preserving the original skin weights.
+	for i in range(vertices.size()):
+		var p:=uvs[i]*2048.0
+		var side: int=-1
+		var q:=Vector2.ZERO
+		if p.distance_to(Vector2(1330,242))<29.0:
+			side=0
+			var axis:=Vector2(0.10,1.0).normalized()
+			var d:=p-Vector2(1330,242)
+			q=Vector2(d.dot(axis),d.dot(Vector2(-axis.y,axis.x)))/Vector2(20.0,13.0)
+		elif p.distance_to(Vector2(1721,1951))<29.0:
+			side=1
+			var axis:=Vector2(1.0,-0.12).normalized()
+			var d:=p-Vector2(1721,1951)
+			q=Vector2(d.dot(axis),d.dot(Vector2(-axis.y,axis.x)))/Vector2(21.0,13.0)
+		if side<0: continue
+		var w:=1.0-smoothstep(0.64,1.15,q.length())
+		if w<=0.001: continue
+		var v:=vertices[i]
+		var x: float=(v.x-[-0.03478843,0.02883682][side])*100.0
+		var y: float=(v.y-[1.6290622,1.6283889][side])*100.0
+		var c: Array=[0.14739913,0.0056391,0.0080154,-0.00068023,0.00176989,0.00317875] if side==0 else [0.14646053,-0.00603166,0.0057196,-0.00122465,-0.00187482,0.00305848]
+		var target: float=c[0]+c[1]*x+c[2]*y+c[3]*x*x+c[4]*x*y+c[5]*y*y
+		target+=0.0025*(1.0-clampf(q.length(),0.0,1.0))
+		v.z=lerpf(v.z,target,w)
+		vertices[i]=v
+		var nx: float=-(c[1]+2.0*c[3]*x+c[4]*y)*100.0
+		var ny: float=-(c[2]+c[4]*x+2.0*c[5]*y)*100.0
+		normals[i]=normals[i].lerp(Vector3(nx,ny,1.0).normalized(),w).normalized()
+
 func _make_sleeping_bust(bx: float) -> void:
 	# Keep the original skinned face, hair and upper neck only. The body is
 	# covered by the duvet; replace the visible costume with a clean cotton top.
@@ -467,6 +604,10 @@ func _make_sleeping_bust(bx: float) -> void:
 					keep.append(old[i+1])
 					keep.append(old[i+2])
 			if keep.is_empty(): continue
+			var normals: PackedVector3Array=arrays[Mesh.ARRAY_NORMAL]
+			_sculpt_closed_eyes(v,normals,uvs)
+			arrays[Mesh.ARRAY_VERTEX]=v
+			arrays[Mesh.ARRAY_NORMAL]=normals
 			arrays[Mesh.ARRAY_INDEX]=keep
 			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 			var original := src.surface_get_material(surface) as StandardMaterial3D
@@ -478,19 +619,22 @@ shader_type spatial;
 render_mode cull_disabled;
 uniform sampler2D skin_tex: source_color,filter_linear_mipmap,repeat_disable;
 uniform sampler2D detail_tex: hint_normal,filter_linear_mipmap,repeat_disable;
-vec4 lid(vec2 p,vec2 center,vec2 axis,vec2 rad,vec2 sample_at){
+vec4 lid(vec2 p,vec2 center,vec2 axis,vec2 rad,vec2 sample_at,float curve){
  vec2 d=p-center; vec2 q=vec2(dot(d,axis),dot(d,vec2(-axis.y,axis.x)));
- float mask=1.0-smoothstep(0.76,1.05,length(q/rad));
- vec3 skin=texture(skin_tex,(sample_at+q*0.10)/2048.0).rgb;
- float crease=(1.0-smoothstep(0.6,1.9,abs(q.y-1.3*(1.0-pow(clamp(q.x/rad.x,-1.0,1.0),2.0)))))*(1.0-smoothstep(rad.x*0.65,rad.x*0.95,abs(q.x)));
- return vec4(mix(skin,skin*0.47,crease*0.84),mask);
+ float mask=1.0-smoothstep(0.83,1.13,length(q/rad));
+ vec3 skin=texture(skin_tex,(sample_at+axis*q.x*0.18)/2048.0).rgb;
+ float u=clamp(q.x/rad.x,-1.0,1.0);
+ float arc=curve*(1.0-u*u);
+ float crease=(1.0-smoothstep(0.55,1.55,abs(q.y-arc)))*(1.0-smoothstep(0.65,0.96,abs(u)));
+ float lid_shadow=exp(-pow((q.y-arc-curve*1.6)/4.3,2.0))*0.12;
+ return vec4(mix(skin*(1.0-lid_shadow),skin*0.31,crease*0.92),mask);
 }
 void fragment(){
  vec2 p=UV*2048.0; vec3 color=texture(skin_tex,UV).rgb;
- vec4 l=lid(p,vec2(1331.6,243.6),normalize(vec2(0.18,1.0)),vec2(16.9,10.6),vec2(1347.0,245.0));
- vec4 r=lid(p,vec2(1723.0,1951.0),normalize(vec2(1.0,-0.12)),vec2(15.7,9.9),vec2(1725.0,1938.0));
+ vec4 l=lid(p,vec2(1330.0,242.0),normalize(vec2(0.10,1.0)),vec2(20.0,13.0),vec2(1348.0,247.0),-2.8);
+ vec4 r=lid(p,vec2(1721.0,1951.0),normalize(vec2(1.0,-0.12)),vec2(21.0,13.0),vec2(1720.0,1935.0),2.8);
  ALBEDO=mix(mix(color,l.rgb,l.a),r.rgb,r.a);
- ROUGHNESS=0.76; SPECULAR=0.25;
+ ROUGHNESS=0.80; SPECULAR=0.16*(1.0-max(l.a,r.a));
  NORMAL_MAP=texture(detail_tex,UV).rgb;
  NORMAL_MAP_DEPTH=0.55*(1.0-max(l.a,r.a));
 }
@@ -618,6 +762,9 @@ func _book_text(n: String, value: String, p: Vector3, px: float, size: int, colo
 	label.font_size = size
 	label.pixel_size = px
 	label.outline_size = 0
+	if n=="FinalWords" or n=="FinalEnd":
+		label.outline_size=2 if n=="FinalWords" else 3
+		label.outline_modulate=Color("#bc914b")
 	label.modulate = color
 	label.shaded = false
 	parent.add_child(label)
@@ -642,13 +789,19 @@ func _make_book(p: Vector3) -> void:
 	paper.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	var ink := _mat(Color("#493b29"),0.95)
 	ink.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	var gold_rule:=_mat(Color("#bd934c"),0.48)
+	gold_rule.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mesh("LeatherCover",_rounded_box(Vector3(0.28,0.017,0.40),0.005),Vector3(0.14,0.007,0),cover,book_root)
 	_box("GoldSpine",Vector3(0,0.027,0),Vector3(0.016,0.042,0.401),brass,book_root)
 	for x in [0.14]:
 		_box("PageBlock",Vector3(x,0.028,0),Vector3(0.265,0.032,0.38),paper,book_root)
 		for i in range(4):
 			_box("PageEdge",Vector3(x,0.016+i*0.007,0.191),Vector3(0.264,0.001,0.001),ink,book_root)
-		_page_border(book_root,x,0.045,ink)
+		_page_border(book_root,x,0.045,gold_rule)
+		for dx in [-0.117,0.117]:
+			_box("InnerGoldRule",Vector3(x+dx,0.045,0),Vector3(0.00065,0.001,0.316),gold_rule,book_root)
+		for z in [-0.158,0.158]:
+			_box("InnerGoldRule",Vector3(x,0.045,z),Vector3(0.235,0.001,0.00065),gold_rule,book_root)
 	opening_cover=Node3D.new()
 	opening_cover.name="OpeningCover"
 	book_root.add_child(opening_cover)
