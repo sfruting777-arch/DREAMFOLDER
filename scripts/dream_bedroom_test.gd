@@ -86,17 +86,32 @@ class BookSeal extends Button:
 			draw_line(Vector2(-16,y-2),Vector2(-6,y),Color(GOLD,0.82),1.1,true)
 			draw_line(Vector2(6,y),Vector2(16,y-2),Color(GOLD,0.82),1.1,true)
 
-# Small printed-looking next-page seal with a generous invisible touch target.
+# High-contrast next-page seal, animated only while it is visible.
 class PageTurnSeal extends Button:
-	const GOLD := Color("#a67c32")
-	const INK := Color("#72501c")
+	const GOLD := Color("#e9bd6c")
+	const LIGHT := Color("#ffe4a6")
+	var age := 0.0
+
+	func _process(delta: float) -> void:
+		if visible:
+			age+=delta
+			queue_redraw()
 
 	func _draw() -> void:
+		var phase:=fposmod(age*0.65,1.0)
+		var breath:=0.5+0.5*cos(age*TAU*0.65)
+		var pulse_scale:=1.0+0.09*breath
 		draw_set_transform(size*0.5,0.0,Vector2.ONE*(size.x/100.0))
-		draw_circle(Vector2.ZERO,24.0,Color("#f4e6bd"),true)
-		draw_arc(Vector2.ZERO,23.5,0.0,TAU,48,GOLD,1.6,true)
-		draw_arc(Vector2.ZERO,19.5,0.0,TAU,48,Color(0.65,0.49,0.20,0.48),0.8,true)
-		draw_polyline(PackedVector2Array([Vector2(-5,-9),Vector2(5,0),Vector2(-5,9)]),INK,2.8,true)
+		# Expanding golden ripple and a restrained shadow on the pale paper.
+		draw_circle(Vector2.ZERO,34.0+7.0*breath,Color(0.48,0.30,0.08,0.08+0.09*breath),true)
+		draw_arc(Vector2.ZERO,34.0+13.0*phase,0.0,TAU,64,Color(GOLD,(1.0-phase)*0.9),2.1,true)
+		draw_set_transform(size*0.5,0.0,Vector2.ONE*(size.x/100.0)*pulse_scale)
+		draw_circle(Vector2.ZERO,31.0,Color("#172c46"),true)
+		draw_arc(Vector2.ZERO,30.0,0.0,TAU,64,GOLD.lerp(LIGHT,breath),2.6,true)
+		draw_arc(Vector2.ZERO,25.7,0.0,TAU,64,Color(GOLD,0.55+0.35*breath),1.1,true)
+		# A bold right arrow, not a decorative ornament.
+		draw_line(Vector2(-13,0),Vector2(12,0),LIGHT,3.4,true)
+		draw_polyline(PackedVector2Array([Vector2(0,-12),Vector2(12,0),Vector2(0,12)]),LIGHT,3.4,true)
 
 const SURFACE_SHADER = """
 shader_type spatial;
@@ -1152,14 +1167,14 @@ func _update_page_turn_seal() -> void:
 		turn_button.hide()
 		return
 	# Right edge, halfway down the page, matching the physical book in all aspect ratios.
-	var anchor:=turning_leaf.to_global(Vector3(0.246,0.006,0.0))
+	var anchor:=turning_leaf.to_global(Vector3(0.232,0.006,0.0))
 	if cam.is_position_behind(anchor):
 		turn_button.hide()
 		return
 	var center:=cam.unproject_position(anchor)
 	var left:=cam.unproject_position(turning_leaf.to_global(Vector3(0.002,0.006,0.0)))
 	var right:=cam.unproject_position(turning_leaf.to_global(Vector3(0.270,0.006,0.0)))
-	var diameter:=clampf(left.distance_to(right)*0.21,56.0,108.0)
+	var diameter:=clampf(left.distance_to(right)*0.28,68.0,150.0)
 	turn_button.size=Vector2.ONE*diameter
 	turn_button.position=center-turn_button.size*0.5
 	turn_button.show()
