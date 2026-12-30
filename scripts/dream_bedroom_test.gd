@@ -38,6 +38,7 @@ var turn_waiting := false
 var turn_started := false
 var turn_button: Button
 var interact: BookSeal
+var arrival_active := false
 var ending_active := false
 var ending_clock := 0.0
 var ending_from: Transform3D
@@ -190,8 +191,26 @@ func _ready() -> void:
 		set_process_input(false)
 		return
 	_make_ui()
+	if get_tree().has_meta("dreamfolder_room_arrival"):
+		get_tree().remove_meta("dreamfolder_room_arrival")
+		_begin_arrival_fade()
 	if OS.has_feature("editor") and "--bedroom-smoke" in OS.get_cmdline_user_args():
 		print("BEDROOM_READY ", get_child_count())
+
+func _begin_arrival_fade() -> void:
+	arrival_active=true
+	var layer:=CanvasLayer.new()
+	layer.layer=100
+	add_child(layer)
+	var shade:=ColorRect.new()
+	shade.color=Color.BLACK
+	shade.mouse_filter=Control.MOUSE_FILTER_STOP
+	layer.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var tween:=create_tween()
+	tween.tween_property(shade,"color:a",0.0,1.15).set_trans(Tween.TRANS_SINE)
+	tween.tween_callback(layer.queue_free)
+	tween.tween_callback(func(): arrival_active=false)
 
 func _mat(color: Color, roughness := 0.7, metal := 0.0, emission := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -1212,6 +1231,7 @@ func _apply_view() -> void:
 	cam.rotation = Vector3(pitch,yaw,0)
 
 func _input(event: InputEvent) -> void:
+	if arrival_active: return
 	if ending_active:
 		if turn_waiting:
 			if event is InputEventScreenTouch and event.pressed and turn_button.get_global_rect().has_point(event.position):
@@ -1275,6 +1295,7 @@ func _process(delta: float) -> void:
 	elapsed += delta
 	if sleeper != null:
 		sleeper.position.y = sleeper_base_y+sin(elapsed*1.65)*0.002
+	if arrival_active: return
 	if ending_active:
 		_animate_ending(delta)
 		return
