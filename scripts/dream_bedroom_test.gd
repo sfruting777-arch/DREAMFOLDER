@@ -36,7 +36,7 @@ var open_pose: Transform3D
 var turn_waiting := false
 var turn_started := false
 var turn_button: Button
-var interact: Button
+var interact: BookSeal
 var ending_active := false
 var ending_clock := 0.0
 var ending_from: Transform3D
@@ -47,6 +47,42 @@ var sleeper_base_y := 0.0
 var serif: SystemFont
 const ENDING_QUOTE := "We never truly know where dreams end… and reality begins."
 
+
+# A compact, world-anchored variation of DREAMFOLDER's golden action seal.
+class BookSeal extends Button:
+	var age := 0.0
+	const GOLD := Color("#e8b96c")
+	const LIGHT := Color("#ffe2a2")
+
+	func _process(delta: float) -> void:
+		if visible:
+			age+=delta
+			queue_redraw()
+
+	func _draw() -> void:
+		var breath := 0.84+0.16*sin(age*2.6)
+		draw_set_transform(size*0.5,0.0,Vector2.ONE*(size.x/110.0))
+		# Soft contrast on linen, then two fine gold rings and four tiny diamonds.
+		for i in range(5):
+			draw_circle(Vector2.ZERO,49.0-float(i)*2.2,Color(0.035,0.043,0.055,0.06+0.015*i),true)
+		draw_circle(Vector2.ZERO,37.0,Color(0.027,0.035,0.048,0.80),true)
+		draw_arc(Vector2.ZERO,43.0,0.0,TAU,64,Color(GOLD,0.16*breath),4.0,true)
+		draw_arc(Vector2.ZERO,39.0,0.0,TAU,64,GOLD,1.65,true)
+		draw_arc(Vector2.ZERO,34.0,0.0,TAU,64,Color(GOLD,0.57),0.9,true)
+		for i in range(4):
+			var p:=Vector2(cos(i*PI*0.5),sin(i*PI*0.5))*43.0
+			draw_polyline(PackedVector2Array([p+Vector2(0,-3),p+Vector2(3,0),p+Vector2(0,3),p+Vector2(-3,0),p+Vector2(0,-3)]),Color(LIGHT,breath),1.25,true)
+		# An open book as the central glyph, with a crease and two page marks.
+		var left:=PackedVector2Array([Vector2(0,-10),Vector2(-8,-15),Vector2(-21,-16),Vector2(-21,10),Vector2(-8,10),Vector2(0,16)])
+		var right:=PackedVector2Array([Vector2(0,-10),Vector2(8,-15),Vector2(21,-16),Vector2(21,10),Vector2(8,10),Vector2(0,16)])
+		draw_polyline(left,Color(GOLD,0.18),5.2,true)
+		draw_polyline(right,Color(GOLD,0.18),5.2,true)
+		draw_polyline(left,LIGHT,1.85,true)
+		draw_polyline(right,LIGHT,1.85,true)
+		draw_line(Vector2(0,-10),Vector2(0,16),LIGHT,1.6,true)
+		for y in [-5.0,1.0]:
+			draw_line(Vector2(-16,y-2),Vector2(-6,y),Color(GOLD,0.82),1.1,true)
+			draw_line(Vector2(6,y),Vector2(16,y-2),Color(GOLD,0.82),1.1,true)
 
 const SURFACE_SHADER = """
 shader_type spatial;
@@ -1014,25 +1050,23 @@ func _make_ui() -> void:
 	knob.position = -knob.size/2
 	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joystick.add_child(knob)
-	interact = Button.new()
-	interact.name = "ReadBook"
-	interact.text = "◇   OPEN BOOK"
-	interact.add_theme_font_size_override("font_size",24)
-	interact.custom_minimum_size = Vector2(200,60)
+	interact=BookSeal.new()
+	interact.name="BookInteractionSeal"
+	interact.flat=true
+	interact.focus_mode=Control.FOCUS_NONE
+	interact.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		interact.add_theme_stylebox_override(state,StyleBoxEmpty.new())
+	canvas.add_child(interact)
+	interact.size=Vector2(110,110)
+	interact.hide()
+	interact.pressed.connect(_begin_ending)
+	# Preserve the existing separate turn-page action and its appearance.
 	var button_style := StyleBoxFlat.new()
 	button_style.bg_color = Color("#273544")
 	button_style.border_color = Color("#d8bc83")
 	button_style.set_border_width_all(1)
 	button_style.set_corner_radius_all(24)
-	interact.add_theme_stylebox_override("normal",button_style)
-	canvas.add_child(interact)
-	interact.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	interact.offset_left = -110
-	interact.offset_right = 110
-	interact.offset_top = -136
-	interact.offset_bottom = -76
-	interact.visible = false
-	interact.pressed.connect(_begin_ending)
 	turn_button=Button.new()
 	turn_button.name="TurnPage"
 	turn_button.text="TURN PAGE  ›"
@@ -1051,6 +1085,28 @@ func _can_read() -> bool:
 	if ending_active or book_root == null: return false
 	var diff := book_root.global_position-cam.global_position
 	return Vector2(diff.x,diff.z).length()<1.8 and (-cam.global_basis.z).dot(diff.normalized())>0.46
+
+func _update_book_seal() -> void:
+	if not _can_read():
+		interact.hide()
+		return
+	# Project an anchor directly above the closed book, not a fixed HUD slot.
+	var anchor:=book_root.to_global(Vector3(0.14,0.30+sin(elapsed*2.0)*0.018,0.0))
+	if cam.is_position_behind(anchor):
+		interact.hide()
+		return
+	var rect:=get_viewport().get_visible_rect()
+	var center:=cam.unproject_position(anchor)
+	var book_center:=cam.unproject_position(book_root.to_global(Vector3(0.14,0.10,0.0)))
+	var diameter:=minf(clampf(rect.size.x*0.145,88.0,148.0),minf(rect.size.x,rect.size.y)*0.48)
+	# In a nearly vertical view, lift the sign on screen so it never covers the title.
+	center.y=minf(center.y,book_center.y-diameter*0.55)
+	if not rect.grow(-diameter*0.43).has_point(center):
+		interact.hide()
+		return
+	interact.size=Vector2.ONE*diameter
+	interact.position=center-interact.size*0.5
+	interact.show()
 
 func _begin_ending() -> void:
 	if not _can_read(): return
@@ -1181,7 +1237,6 @@ func _process(delta: float) -> void:
 	if ending_active:
 		_animate_ending(delta)
 		return
-	interact.visible = _can_read()
 	if fps_label != null:
 		fps_label.text = "ROOM TEST  |  %d FPS" % Engine.get_frames_per_second()
 	var v := move_vector
@@ -1197,3 +1252,4 @@ func _process(delta: float) -> void:
 	if _free(pz): cam.position=pz
 	for i in range(curtains.size()):
 		curtains[i].position.z = sin(elapsed*0.64+i*1.7)*0.018
+	_update_book_seal()
