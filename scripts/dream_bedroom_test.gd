@@ -27,6 +27,20 @@ var trim: Material
 var white: Material
 var rug: Material
 var blocked: Array[Rect2] = []
+var book_root: Node3D
+var turning_leaf: Node3D
+var interact: Button
+var ending_overlay: Control
+var ending_active := false
+var ending_clock := 0.0
+var ending_from: Transform3D
+var ending_near: Transform3D
+var ending_page: Transform3D
+var controls_hint: Label
+var sleeper_base_y := 0.0
+var serif: SystemFont
+const ENDING_QUOTE := "We never truly know where dreams end… and reality begins."
+
 
 const SURFACE_SHADER = """
 shader_type spatial;
@@ -40,7 +54,13 @@ float noise3(vec3 p) {
  vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
  return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);
 }
-void vertex(){ pos=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; }
+void vertex(){
+ if(kind==5){
+  float chest=exp(-pow((UV.x-0.39)*5.2,2.0)-pow((UV.y-0.17)*5.3,2.0));
+  VERTEX.y+=0.0045*sin(TIME*1.65)*chest;
+ }
+ pos=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
+}
 void fragment(){
  float n = noise3(pos*17.0);
  float detail = noise3(pos*92.0);
@@ -51,7 +71,7 @@ void fragment(){
   a=0.83+0.22*grain+line*0.041+detail*0.10;
  }else if(kind==2){
   a=0.96+n*0.045+detail*0.025;
- }else if(kind==3){
+ }else if(kind==3 || kind==5){
   float weave=sin(pos.x*800.0)*sin(pos.z*800.0+pos.y*650.0);
   a=0.91+n*0.13+0.025*weave;
  }else if(kind==4){
@@ -121,7 +141,7 @@ func _make_materials() -> void:
 	floor_wood = _surface(Color("#997656"), 1, 0.55, sh)
 	plaster = _surface(Color("#a89c8b"), 2, 0.93, sh)
 	linen = _surface(Color("#e2d8c5"), 3, 0.92, sh)
-	duvet = _surface(Color("#c3b9a7"), 3, 0.88, sh)
+	duvet = _surface(Color("#c3b9a7"), 5, 0.88, sh)
 	upholstery = _surface(Color("#8d857b"), 3, 0.9, sh)
 	blue = _surface(Color("#52677c"), 3, 0.92, sh)
 	rug = _surface(Color("#7a7c78"), 4, 0.98, sh)
@@ -342,6 +362,10 @@ func _pillow(n: String,p: Vector3,s: Vector3,m: Material) -> MeshInstance3D:
 func _make_bed() -> void:
 	var bx := 1.61
 	var bz := -0.70
+	var first := get_child_count()
+	serif = SystemFont.new()
+	serif.font_names = PackedStringArray(["Georgia","Times New Roman","Noto Serif"])
+	serif.font_weight = 400
 	# Rounded, upholstered appearance from layered shapes and soft tufting.
 	for x in [bx-0.80,bx+0.80]:
 		for z in [bz-1.05,bz+1.05]:
@@ -361,16 +385,55 @@ func _make_bed() -> void:
 	sleeper = HERO.instantiate() as Node3D
 	sleeper.name = "SleepingHero"
 	add_child(sleeper)
-	sleeper.position = Vector3(bx+0.24,1.035,0.19)
-	sleeper.rotation.x = -PI/2
+	sleeper.position = Vector3(bx-0.23,1.00,0.19)
+	sleeper.rotation = Vector3(-PI/2,0,0)
+	sleeper.rotate_object_local(Vector3.UP,-0.22)
 	# Lie on back: rotate around X so face points upward and head goes toward headboard.
 	for node in sleeper.find_children("*","AnimationPlayer",true,false):
 		var ap := node as AnimationPlayer
 		ap.stop()
 		ap.active = false
-	# Full sheet/blanket shape, covers arms and clothing. Smooth modeled folds.
+	_relax_sleep_pose()
 	_blanket(bx,bz)
-	blocked.append(Rect2(bx-1.04,bz-1.39,2.08,2.78))
+	_make_book(Vector3(bx+0.59,0.979,-0.48))
+	var bed_nodes := get_children().slice(first)
+	var bed_group := Node3D.new()
+	bed_group.name = "BedAgainstRightWall"
+	add_child(bed_group)
+	bed_group.position = Vector3(bx,0,bz)
+	for child in bed_nodes:
+		if child is Node3D:
+			child.reparent(bed_group,true)
+	bed_group.position = Vector3(1.84,0,-0.39)
+	bed_group.rotation.y = -PI/2
+	sleeper_base_y = sleeper.position.y
+	blocked.append(Rect2(0.43,-1.46,2.72,2.14))
+
+func _aim_bone(sk: Skeleton3D, bone: String, child: String, target: Vector3) -> void:
+	var i := sk.find_bone("mixamorig_"+bone)
+	var j := sk.find_bone("mixamorig_"+child)
+	if i < 0 or j < 0: return
+	var t := sk.get_bone_global_pose(i)
+	var d := (sk.get_bone_global_pose(j).origin-t.origin).normalized()
+	if d.length_squared() < 0.001: return
+	t.basis = Basis(Quaternion(d,target.normalized()))*t.basis
+	sk.set_bone_global_pose(i,t)
+	sk.force_update_all_bone_transforms()
+
+func _relax_sleep_pose() -> void:
+	for n in sleeper.find_children("*","Skeleton3D",true,false):
+		var sk := n as Skeleton3D
+		# Elbows and wrists rest alongside the body, rather than through the duvet.
+		for side in ["Left","Right"]:
+			var sign_x := 1.0 if side == "Left" else -1.0
+			_aim_bone(sk,side+"Arm",side+"ForeArm",Vector3(sign_x*0.13,-1.0,-0.12))
+			_aim_bone(sk,side+"ForeArm",side+"Hand",Vector3(-sign_x*0.38,-0.91,0.03))
+		var h := sk.find_bone("mixamorig_Head")
+		if h >= 0:
+			var t := sk.get_bone_global_pose(h)
+			t.basis = Basis(Vector3.UP,-0.36)*t.basis
+			sk.set_bone_global_pose(h,t)
+			sk.force_update_all_bone_transforms()
 
 func _blanket(bx: float,bz: float) -> void:
 	var st := SurfaceTool.new()
@@ -387,14 +450,14 @@ func _blanket(bx: float,bz: float) -> void:
 			for uv in [a,c,b,b,c,d]:
 				var xx: float=(uv.x-0.5)*2.13
 				# Neck edge leaves the head and pillow uncovered. One large soft body volume.
-				var zz: float=-1.24+uv.y*2.08
+				var zz: float=-1.17+uv.y*1.98
 				var edge: float=smoothstep(0.87,1.065,absf(xx))
 				var foot: float=smoothstep(0.86,1.0,uv.y)
-				var center: float=0.24
-				var width: float=0.54-0.18*smoothstep(0.48,0.93,uv.y)
-				var body: float=0.31*exp(-pow(absf(xx-center)/width,4.0))
-				var taper: float=0.65+0.35*sin(uv.y*PI)
-				var folds: float=0.014*sin(xx*14.0+sin(zz*4.0)*1.2)+0.007*sin(zz*12.0+xx*5.0)
+				var center: float=-0.23
+				var width: float=0.49-0.12*smoothstep(0.48,0.93,uv.y)
+				var body: float=0.25*exp(-pow(absf(xx-center)/width,2.8))
+				var taper: float=0.94-0.42*smoothstep(0.38,0.98,uv.y)
+				var folds: float=0.009*sin(xx*12.0+sin(zz*4.0)*1.2)+0.006*sin(zz*9.0+xx*5.0)
 				var drape: float=0.014*sin(zz*21.0)*edge
 				var yy: float=0.96+body*taper+folds+drape-0.26*edge-0.22*foot
 				st.set_uv(uv)
@@ -402,12 +465,11 @@ func _blanket(bx: float,bz: float) -> void:
 	st.index()
 	st.generate_normals()
 	_mesh("SculptedLinenDuvet",st.commit(),Vector3.ZERO,duvet)
-	# folded throw lies across the foot, rather than floating across the blanket.
-	_pillow("FoldedBlueThrow",Vector3(bx,0.99,0.59),Vector3(1.87,0.07,0.28),blue)
+	# Remove intersecting throw; the continuous duvet drapes naturally.
 
 func _make_furniture() -> void:
-	var tx := 0.21
-	var tz := -1.64
+	var tx := 2.66
+	var tz := -1.96
 	# Nightstand / brass drawer pulls.
 	_box("NightstandBody",Vector3(tx,0.42,tz),Vector3(0.57,0.70,0.57),wood)
 	_box("NightstandTop",Vector3(tx,0.79,tz),Vector3(0.62,0.075,0.62),wood)
@@ -419,7 +481,7 @@ func _make_furniture() -> void:
 	var shade := _mat(Color("#e7caa1"),0.92,0.0,0.24)
 	_cylinder("LinenLampShade",Vector3(tx,1.26,tz-0.13),0.19,0.28,shade,0.125)
 	_cylinder("ShadeLowerTrim",Vector3(tx,1.12,tz-0.13),0.192,0.015,brass)
-	_make_book(Vector3(tx-0.10,0.844,tz+0.15))
+
 	# Water glass, opaque tinted glass approximation avoids expensive screen refraction.
 	var glass := _mat(Color("#9bb7c3"),0.16,0.15)
 	_cylinder("WaterGlass",Vector3(tx+0.19,0.91,tz+0.13),0.048,0.14,glass,0.053)
@@ -463,30 +525,84 @@ func _make_furniture() -> void:
 		_box("ArtMat",Vector3(3.105,2.05,0.18+i*0.96),Vector3(0.03,0.64,0.54),linen)
 		_box("ArtInset",Vector3(3.082,2.05,0.18+i*0.96),Vector3(0.015,0.40,0.33),[blue,duvet][i])
 
-func _make_book(p: Vector3) -> void:
-	var cover := _mat(Color("#27394a"),0.68)
-	var paper := _mat(Color("#e4d8b8"),0.9)
-	_box("DreamfolderBottomCover",p+Vector3(0,0.007,0),Vector3(0.245,0.017,0.33),cover)
-	_box("DreamfolderPages",p+Vector3(0.009,0.033,0),Vector3(0.225,0.037,0.31),paper)
-	_box("DreamfolderTopCover",p+Vector3(0,0.058,0),Vector3(0.245,0.017,0.33),cover)
-	_box("DreamfolderSpine",p+Vector3(-0.121,0.032,0),Vector3(0.027,0.059,0.33),cover)
-	for x in [-0.105,0.105]:
-		_box("BookGoldBorder",p+Vector3(x,0.068,0),Vector3(0.004,0.003,0.29),brass)
-	for z in [-0.146,0.146]:
-		_box("BookGoldBorder",p+Vector3(0,0.068,z),Vector3(0.21,0.003,0.004),brass)
-	_box("RibbonBookmark",p+Vector3(0.035,0.045,0.179),Vector3(0.017,0.004,0.079),_mat(Color("#a24838")))
+func _book_text(n: String, value: String, p: Vector3, px: float, size: int, color: Color, parent: Node3D) -> Label3D:
 	var label := Label3D.new()
-	label.name = "DreamfolderTitle"
-	label.text = "DREAMFOLDER"
-	label.font_size = 80
-	label.pixel_size = 0.00027
+	label.name = n
+	label.text = value
+	label.font = serif
+	label.font_size = size
+	label.pixel_size = px
 	label.outline_size = 0
-	label.modulate = Color("#d9ba7a")
-	label.no_depth_test = false
+	label.modulate = color
 	label.shaded = false
-	add_child(label)
-	label.position = p+Vector3(0,0.069,-0.02)
+	parent.add_child(label)
+	label.position = p
 	label.rotation.x = -PI/2
+	return label
+
+func _page_border(parent: Node3D, x: float, y: float, material: Material) -> void:
+	for dx in [-0.123,0.123]:
+		_box("FineRule",Vector3(x+dx,y,0),Vector3(0.0018,0.001,0.33),material,parent)
+	for z in [-0.165,0.165]:
+		_box("FineRule",Vector3(x,y,z),Vector3(0.247,0.001,0.0018),material,parent)
+
+func _make_book(p: Vector3) -> void:
+	book_root = Node3D.new()
+	book_root.name = "DreamfolderBook"
+	add_child(book_root)
+	book_root.position = p
+	book_root.rotation.y = -0.13
+	var cover := _mat(Color("#243544"),0.72)
+	var paper := _mat(Color("#eee0bf"),0.91)
+	var ink := _mat(Color("#735a37"),0.95)
+	_box("LeatherCover",Vector3(0,0.007,0),Vector3(0.56,0.017,0.40),cover,book_root)
+	_box("GoldSpine",Vector3(0,0.027,0),Vector3(0.016,0.042,0.401),brass,book_root)
+	for x in [-0.14,0.14]:
+		_box("PageBlock",Vector3(x,0.028,0),Vector3(0.265,0.032,0.38),paper,book_root)
+		for i in range(4):
+			_box("PageEdge",Vector3(x,0.016+i*0.007,0.191),Vector3(0.264,0.001,0.001),ink,book_root)
+		_page_border(book_root,x,0.045,ink)
+	_box("RibbonBookmark",Vector3(-0.025,0.035,0.222),Vector3(0.017,0.003,0.09),_mat(Color("#a24838")),book_root)
+	_book_text("DreamfolderTitle","DREAMFOLDER",Vector3(-0.14,0.048,-0.135),0.00024,56,Color("#715335"),book_root)
+	# Ink vignette of the final bedroom: moon at the window and a sleeping figure.
+	# Lightweight printed artwork rather than a second live 3D camera.
+	var picture := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode unshaded,cull_disabled;
+float rect(vec2 p,vec2 c,vec2 r){vec2 d=abs(p-c)-r;return 1.0-smoothstep(0.0,0.008,max(d.x,d.y));}
+void fragment(){
+ vec2 p=UV; vec3 c=vec3(0.82,0.73,0.55);
+ c=mix(c,vec3(0.27,0.32,0.35),rect(p,vec2(0.49,0.46),vec2(0.48,0.44)));
+ c=mix(c,vec3(0.08,0.15,0.24),rect(p,vec2(0.31,0.32),vec2(0.24,0.25)));
+ c=mix(c,vec3(0.93,0.87,0.69),1.0-smoothstep(0.102,0.109,length((p-vec2(0.25,0.22))*vec2(1.0,1.13))));
+ float mull=rect(p,vec2(0.31,0.32),vec2(0.009,0.25))+rect(p,vec2(0.31,0.39),vec2(0.24,0.008));
+ c=mix(c,vec3(0.30,0.25,0.18),clamp(mull,0.0,1.0));
+ c=mix(c,vec3(0.38,0.25,0.17),rect(p,vec2(0.81,0.64),vec2(0.14,0.26)));
+ c=mix(c,vec3(0.75,0.68,0.54),rect(p,vec2(0.70,0.74),vec2(0.27,0.12)));
+ c=mix(c,vec3(0.57,0.43,0.30),1.0-smoothstep(0.045,0.05,length(p-vec2(0.83,0.64))));
+ c=mix(c,vec3(0.83,0.76,0.59),rect(p,vec2(0.66,0.72),vec2(0.18,0.085)));
+ float hatch=step(0.92,fract((p.x+p.y)*91.0));
+ ALBEDO=c*(1.0-0.085*hatch);
+}
+"""
+	picture.shader = shader
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(0.218,0.20)
+	_mesh("PrintedBedroomIllustration",plane,Vector3(-0.14,0.047,0.005),picture,book_root)
+	_book_text("ChapterCaption","The final dream",Vector3(-0.14,0.048,0.139),0.00021,40,Color("#715335"),book_root)
+	_book_text("FinalWords","We never truly know\nwhere dreams end…\nand reality begins.",Vector3(0.14,0.048,-0.035),0.00021,47,Color("#55402a"),book_root)
+	_book_text("FinalEnd","THE END",Vector3(0.14,0.048,0.107),0.00025,51,Color("#715335"),book_root)
+	turning_leaf = Node3D.new()
+	turning_leaf.name = "LastTurningPage"
+	book_root.add_child(turning_leaf)
+	turning_leaf.position = Vector3(0,0.054,0)
+	_box("TurningPaper",Vector3(0.136,0.0,0),Vector3(0.269,0.004,0.374),paper,turning_leaf)
+	_page_border(turning_leaf,0.14,0.003,ink)
+	_book_text("LastChapter","CHAPTER II",Vector3(0.14,0.005,-0.112),0.00025,48,Color("#715335"),turning_leaf)
+	_book_text("ChapterLines","⁂",Vector3(0.14,0.005,0.009),0.00028,58,Color("#55402a"),turning_leaf)
+	_book_text("PageNumber","II",Vector3(0.14,0.005,0.145),0.00025,40,Color("#715335"),turning_leaf)
 
 func _make_light() -> void:
 	var env := Environment.new()
@@ -519,7 +635,7 @@ func _make_light() -> void:
 	lamp.omni_attenuation = 1.25
 	lamp.shadow_enabled = false
 	add_child(lamp)
-	lamp.position = Vector3(0.21,1.08,-1.77)
+	lamp.position = Vector3(2.66,1.08,-2.09)
 	# Faint bounce fill, no shadow cost.
 	var fill := OmniLight3D.new()
 	fill.light_color = Color("#b6c8ee")
@@ -537,7 +653,7 @@ func _make_player() -> void:
 	cam.far = 35.0
 	add_child(cam)
 	cam.current = true
-	yaw = -0.20
+	yaw = -0.33
 	_apply_view()
 
 func _make_ui() -> void:
@@ -550,6 +666,7 @@ func _make_ui() -> void:
 	fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(fps_label)
 	var hint := Label.new()
+	controls_hint = hint
 	hint.text = "LEFT: WALK    RIGHT: LOOK"
 	hint.modulate = Color(1,1,1,0.53)
 	hint.add_theme_font_size_override("font_size",16)
@@ -581,11 +698,140 @@ func _make_ui() -> void:
 	knob.position = -knob.size/2
 	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	joystick.add_child(knob)
+	interact = Button.new()
+	interact.name = "ReadBook"
+	interact.text = "◇   READ"
+	interact.add_theme_font_size_override("font_size",24)
+	interact.custom_minimum_size = Vector2(150,60)
+	var button_style := StyleBoxFlat.new()
+	button_style.bg_color = Color("#273544")
+	button_style.border_color = Color("#d8bc83")
+	button_style.set_border_width_all(1)
+	button_style.set_corner_radius_all(24)
+	interact.add_theme_stylebox_override("normal",button_style)
+	canvas.add_child(interact)
+	interact.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	interact.offset_left = -85
+	interact.offset_right = 85
+	interact.offset_top = -136
+	interact.offset_bottom = -76
+	interact.visible = false
+	interact.pressed.connect(_begin_ending)
+	_make_ending_overlay(canvas)
+
+func _make_ending_overlay(canvas: CanvasLayer) -> void:
+	ending_overlay = Control.new()
+	ending_overlay.name = "LastPage"
+	canvas.add_child(ending_overlay)
+	ending_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ending_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	var paper := ColorRect.new()
+	paper.color = Color("#ede0bf")
+	var parchment := ShaderMaterial.new()
+	var parchment_shader := Shader.new()
+	parchment_shader.code = """
+shader_type canvas_item;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void fragment(){
+ vec2 p=UV;
+ float fibers=hash(floor(p*vec2(920.0,620.0)));
+ float edge=pow(max(abs(p.x-0.5),abs(p.y-0.5))*2.0,3.0);
+ COLOR=vec4(vec3(0.93,0.88,0.75)*(1.0-0.10*edge+0.025*(fibers-0.5)),COLOR.a);
+}
+"""
+	parchment.shader=parchment_shader
+	paper.material=parchment
+	ending_overlay.add_child(paper)
+	paper.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var frame := Panel.new()
+	var frame_style := StyleBoxFlat.new()
+	frame_style.bg_color = Color(0,0,0,0)
+	frame_style.border_color = Color("#957a4d")
+	frame_style.set_border_width_all(2)
+	frame.add_theme_stylebox_override("panel",frame_style)
+	ending_overlay.add_child(frame)
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	frame.offset_left=24
+	frame.offset_right=-24
+	frame.offset_top=24
+	frame.offset_bottom=-24
+	var layout := VBoxContainer.new()
+	layout.alignment = BoxContainer.ALIGNMENT_CENTER
+	layout.add_theme_constant_override("separation",26)
+	ending_overlay.add_child(layout)
+	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layout.offset_left=44
+	layout.offset_right=-44
+	layout.offset_top=44
+	layout.offset_bottom=-44
+	for item in [["DREAMFOLDER",27],["⁂",30],[ENDING_QUOTE,40],["THE END",30]]:
+		var label := Label.new()
+		label.text = item[0]
+		label.add_theme_font_override("font",serif)
+		label.add_theme_font_size_override("font_size",item[1])
+		label.add_theme_color_override("font_color",Color("#60492e"))
+		label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		layout.add_child(label)
+	ending_overlay.hide()
+
+func _can_read() -> bool:
+	if ending_active or book_root == null: return false
+	var diff := book_root.global_position-cam.global_position
+	return Vector2(diff.x,diff.z).length()<1.8 and (-cam.global_basis.z).dot(diff.normalized())>0.46
+
+func _begin_ending() -> void:
+	if not _can_read(): return
+	ending_active = true
+	ending_clock = 0.0
+	move_id=-1
+	look_id=-1
+	move_vector=Vector2.ZERO
+	joystick.hide()
+	interact.hide()
+	fps_label.hide()
+	controls_hint.hide()
+	ending_from = cam.global_transform
+	var bt := book_root.global_transform
+	var up := -bt.basis.z.normalized()
+	ending_near=Transform3D(Basis.IDENTITY,bt*Vector3(0,0.72,0.07)).looking_at(bt*Vector3(0,0.04,0),up)
+	ending_page=Transform3D(Basis.IDENTITY,bt*Vector3(0.14,0.27,0.0)).looking_at(bt*Vector3(0.14,0.046,0),up)
+
+func _animate_ending(delta: float) -> void:
+	ending_clock+=delta
+	var t := ending_clock
+	if t<1.5:
+		cam.global_transform=ending_from.interpolate_with(ending_near,smoothstep(0.0,1.5,t))
+	elif t<2.75:
+		cam.global_transform=ending_near
+		turning_leaf.rotation.z=PI*smoothstep(1.5,2.75,t)
+		for child in turning_leaf.get_children():
+			if child is Label3D: child.visible=turning_leaf.rotation.z<PI/2
+	elif t<4.10:
+		turning_leaf.rotation.z=PI
+		cam.global_transform=ending_near.interpolate_with(ending_page,smoothstep(2.75,4.10,t))
+	else:
+		cam.global_transform=ending_page
+		turning_leaf.rotation.z=PI
+		if not ending_overlay.visible: ending_overlay.show()
+		ending_overlay.modulate.a=smoothstep(4.10,4.80,t)
+
 
 func _apply_view() -> void:
 	cam.rotation = Vector3(pitch,yaw,0)
 
 func _input(event: InputEvent) -> void:
+	if ending_active: return
+	if event is InputEventScreenTouch:
+		var tap := event as InputEventScreenTouch
+		if tap.pressed and interact.visible and interact.get_global_rect().has_point(tap.position):
+			_begin_ending()
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventKey:
+		if event.pressed and not event.echo and event.keycode==KEY_E:
+			_begin_ending()
+			return
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
 		if e.pressed:
@@ -629,6 +875,12 @@ func _free(p: Vector3) -> bool:
 
 func _process(delta: float) -> void:
 	elapsed += delta
+	if sleeper != null:
+		sleeper.position.y = sleeper_base_y+sin(elapsed*1.65)*0.002
+	if ending_active:
+		_animate_ending(delta)
+		return
+	interact.visible = _can_read()
 	if fps_label != null:
 		fps_label.text = "ROOM TEST  |  %d FPS" % Engine.get_frames_per_second()
 	var v := move_vector
