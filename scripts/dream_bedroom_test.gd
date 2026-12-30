@@ -390,7 +390,7 @@ func _make_bed() -> void:
 	sleeper = HERO.instantiate() as Node3D
 	sleeper.name = "SleepingHero"
 	add_child(sleeper)
-	sleeper.position = Vector3(bx+0.24,1.075,0.19)
+	sleeper.position = Vector3(bx+0.24,1.045,0.19)
 	sleeper.rotation = Vector3(-PI/2,0,0)
 	sleeper.rotate_object_local(Vector3.UP,0.12)
 	# Lie on back: rotate around X so face points upward and head goes toward headboard.
@@ -437,7 +437,7 @@ func _relax_sleep_pose() -> void:
 		var h := sk.find_bone("mixamorig_Head")
 		if h >= 0:
 			var t := sk.get_bone_global_pose(h)
-			t.basis = Basis(Vector3.UP,0.18)*t.basis
+			t.basis = Basis(Vector3.RIGHT,0.08)*Basis(Vector3.UP,0.14)*t.basis
 			sk.set_bone_global_pose(h,t)
 			sk.force_update_all_bone_transforms()
 
@@ -454,12 +454,15 @@ func _make_sleeping_bust(bx: float) -> void:
 			var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var old: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 			var keep := PackedInt32Array()
+			var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
 			for i in range(0,old.size(),3):
 				var a := v[old[i]]
 				var b := v[old[i+1]]
 				var c := v[old[i+2]]
 				var center := (a+b+c)/3.0
-				if center.y>=1.535 and absf(center.x)<0.103:
+				var texel := (uvs[old[i]]+uvs[old[i+1]]+uvs[old[i+2]])/3.0*2048.0
+				var skin_island := Rect2(1200,135,350,255).has_point(texel) or Rect2(1570,1800,245,248).has_point(texel)
+				if (center.y>=1.55 and absf(center.x)<0.103) or (center.y>=1.47 and absf(center.x)<0.085 and skin_island):
 					keep.append(old[i])
 					keep.append(old[i+1])
 					keep.append(old[i+2])
@@ -499,21 +502,10 @@ void fragment(){
 		if out.get_surface_count()>0:
 			mi.mesh=out
 			mi.material_override=null
-	# Small neck and a white cotton shirt resting above the mattress.
+	# The original continuous neck meets a single soft shirt under the duvet.
+	# No separate neck, collar rings or detached sleeves.
 	var cotton := _mat(Color("#eeeae2"),0.94)
-	var skin := _mat(Color("#ae826d"),0.88)
-	_pillow("SleepingNeck",Vector3(bx+0.24,1.10,-1.285),Vector3(0.118,0.13,0.24),skin)
-	_pillow("WhiteCottonTshirt",Vector3(bx+0.24,1.025,-0.98),Vector3(0.47,0.25,0.65),cotton)
-	var collar := TorusMesh.new()
-	collar.inner_radius=0.057
-	collar.outer_radius=0.069
-	collar.rings=24
-	collar.ring_segments=12
-	var neckline := _mesh("CottonCrewNeck",collar,Vector3(bx+0.24,1.10,-1.245),cotton)
-	neckline.rotation.x=PI/2
-	for side in [-1.0,1.0]:
-		var sleeve := _pillow("ShortCottonSleeve",Vector3(bx+0.24+side*0.225,1.01,-1.025),Vector3(0.18,0.19,0.29),cotton)
-		sleeve.rotation.y=side*0.22
+	_pillow("WhiteCottonTshirt",Vector3(bx+0.24,1.008,-1.04),Vector3(0.50,0.23,0.63),cotton)
 
 func _blanket(bx: float,bz: float) -> void:
 	var st := SurfaceTool.new()
@@ -530,7 +522,7 @@ func _blanket(bx: float,bz: float) -> void:
 			for uv in [a,c,b,b,c,d]:
 				var xx: float=(uv.x-0.5)*2.13
 				# Neck edge leaves the head and pillow uncovered. One large soft body volume.
-				var zz: float=-0.99+uv.y*1.80
+				var zz: float=-1.10+uv.y*1.91-0.19*exp(-pow(absf(xx-0.24)/0.40,4.0))*(1.0-uv.y)
 				var edge: float=smoothstep(0.87,1.065,absf(xx))
 				var foot: float=smoothstep(0.86,1.0,uv.y)
 				var center: float=0.24
@@ -539,7 +531,8 @@ func _blanket(bx: float,bz: float) -> void:
 				var taper: float=0.95-0.42*smoothstep(0.38,0.98,uv.y)
 				var folds: float=0.009*sin(xx*12.0+sin(zz*4.0)*1.2)+0.006*sin(zz*9.0+xx*5.0)
 				var drape: float=0.014*sin(zz*21.0)*edge
-				var yy: float=0.96+body*taper+folds+drape-0.26*edge-0.22*foot
+				var neckline: float=-0.075*exp(-pow(uv.y/0.085,2.0))+0.021*exp(-pow((uv.y-0.045)/0.025,2.0))
+				var yy: float=0.96+body*(taper+neckline*3.5)+folds+drape-0.26*edge-0.22*foot
 				st.set_uv(uv)
 				st.add_vertex(Vector3(bx+xx,yy,zz))
 	st.index()
@@ -603,7 +596,19 @@ func _make_furniture() -> void:
 	for i in range(2):
 		_box("WallFrame",Vector3(3.16,2.05,0.18+i*0.96),Vector3(0.08,0.72,0.62),wood)
 		_box("ArtMat",Vector3(3.105,2.05,0.18+i*0.96),Vector3(0.03,0.64,0.54),linen)
-		_box("ArtInset",Vector3(3.082,2.05,0.18+i*0.96),Vector3(0.015,0.40,0.33),[blue,duvet][i])
+		var artwork := QuadMesh.new()
+		artwork.size=Vector2(0.45,0.55)
+		var art := _printed_art([preload("res://assets/bedroom_art/solar_engine.jpg"),preload("res://assets/bedroom_art/sky_garden.jpg")][i],0.72)
+		var framed := _mesh("DreamWorldPainting%d" % i,artwork,Vector3(3.082,2.05,0.18+i*0.96),art)
+		framed.rotation.y=-PI/2
+
+func _printed_art(tex: Texture2D, brightness: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_texture=tex
+	m.albedo_color=Color(brightness,brightness,brightness)
+	m.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	return m
 
 func _book_text(n: String, value: String, p: Vector3, px: float, size: int, color: Color, parent: Node3D) -> Label3D:
 	var label := Label3D.new()
@@ -633,8 +638,10 @@ func _make_book(p: Vector3) -> void:
 	book_root.position = p
 	book_root.rotation.y = -0.13
 	var cover := _mat(Color("#243544"),0.72)
-	var paper := _mat(Color("#eee0bf"),0.91,0.0,0.12)
-	var ink := _mat(Color("#735a37"),0.95)
+	var paper := _mat(Color("#e9d9b6"),0.91,0.0,0.12)
+	paper.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	var ink := _mat(Color("#493b29"),0.95)
+	ink.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mesh("LeatherCover",_rounded_box(Vector3(0.28,0.017,0.40),0.005),Vector3(0.14,0.007,0),cover,book_root)
 	_box("GoldSpine",Vector3(0,0.027,0),Vector3(0.016,0.042,0.401),brass,book_root)
 	for x in [0.14]:
@@ -656,37 +663,15 @@ func _make_book(p: Vector3) -> void:
 	book_root.add_child(left_print)
 	left_print.hide()
 	_page_border(left_print,-0.14,0.064,ink)
-	_book_text("InsideTitle","DREAMFOLDER",Vector3(-0.14,0.066,-0.135),0.00024,56,Color("#715335"),left_print)
-	# Ink vignette of the final bedroom: moon at the window and a sleeping figure.
-	# Lightweight printed artwork rather than a second live 3D camera.
-	var picture := ShaderMaterial.new()
-	var shader := Shader.new()
-	shader.code = """
-shader_type spatial;
-render_mode unshaded,cull_disabled;
-float rect(vec2 p,vec2 c,vec2 r){vec2 d=abs(p-c)-r;return 1.0-smoothstep(0.0,0.008,max(d.x,d.y));}
-void fragment(){
- vec2 p=UV; vec3 c=vec3(0.82,0.73,0.55);
- c=mix(c,vec3(0.27,0.32,0.35),rect(p,vec2(0.49,0.46),vec2(0.48,0.44)));
- c=mix(c,vec3(0.08,0.15,0.24),rect(p,vec2(0.31,0.32),vec2(0.24,0.25)));
- c=mix(c,vec3(0.93,0.87,0.69),1.0-smoothstep(0.102,0.109,length((p-vec2(0.25,0.22))*vec2(1.0,1.13))));
- float mull=rect(p,vec2(0.31,0.32),vec2(0.009,0.25))+rect(p,vec2(0.31,0.39),vec2(0.24,0.008));
- c=mix(c,vec3(0.30,0.25,0.18),clamp(mull,0.0,1.0));
- c=mix(c,vec3(0.38,0.25,0.17),rect(p,vec2(0.81,0.64),vec2(0.14,0.26)));
- c=mix(c,vec3(0.75,0.68,0.54),rect(p,vec2(0.70,0.74),vec2(0.27,0.12)));
- c=mix(c,vec3(0.57,0.43,0.30),1.0-smoothstep(0.045,0.05,length(p-vec2(0.83,0.64))));
- c=mix(c,vec3(0.83,0.76,0.59),rect(p,vec2(0.66,0.72),vec2(0.18,0.085)));
- float hatch=step(0.92,fract((p.x+p.y)*91.0));
- ALBEDO=c*(1.0-0.085*hatch);
-}
-"""
-	picture.shader = shader
+	_book_text("InsideTitle","DREAMFOLDER",Vector3(-0.14,0.066,-0.135),0.00024,56,Color("#372718"),left_print)
+	# Printed still of the two original guardians activating the final portal.
+	var picture := _printed_art(preload("res://assets/bedroom_art/oracle_portal.jpg"),0.95)
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(0.218,0.20)
-	_mesh("PrintedBedroomIllustration",plane,Vector3(-0.14,0.065,0.005),picture,left_print)
-	_book_text("ChapterCaption","The final dream",Vector3(-0.14,0.066,0.139),0.00021,40,Color("#715335"),left_print)
-	_book_text("FinalWords","We never truly know\nwhere dreams end…\nand reality begins.",Vector3(0.14,0.048,-0.025),0.00037,48,Color("#55402a"),book_root)
-	_book_text("FinalEnd","THE END",Vector3(0.14,0.048,0.105),0.00033,54,Color("#715335"),book_root)
+	plane.size=Vector2(0.218,0.191)
+	_mesh("PrintedPortalIllustration",plane,Vector3(-0.14,0.065,0.005),picture,left_print)
+	_book_text("ChapterCaption","The final dream",Vector3(-0.14,0.066,0.139),0.00021,40,Color("#372718"),left_print)
+	_book_text("FinalWords","We never truly know\nwhere dreams end…\nand reality begins.",Vector3(0.14,0.048,-0.025),0.00037,48,Color("#2a2016"),book_root)
+	_book_text("FinalEnd","THE END",Vector3(0.14,0.048,0.105),0.00033,54,Color("#372718"),book_root)
 	turning_leaf = Node3D.new()
 	turning_leaf.name = "LastTurningPage"
 	book_root.add_child(turning_leaf)
@@ -694,9 +679,9 @@ void fragment(){
 	_box("RibbonBookmark",Vector3(0.15,0.003,0.219),Vector3(0.017,0.003,0.085),_mat(Color("#a24838")),turning_leaf)
 	_box("TurningPaper",Vector3(0.136,0.0,0),Vector3(0.269,0.004,0.374),paper,turning_leaf)
 	_page_border(turning_leaf,0.14,0.003,ink)
-	_book_text("LastChapter","CHAPTER II",Vector3(0.14,0.005,-0.112),0.00025,48,Color("#715335"),turning_leaf)
-	_book_text("ChapterLines","⁂",Vector3(0.14,0.005,0.009),0.00028,58,Color("#55402a"),turning_leaf)
-	_book_text("PageNumber","II",Vector3(0.14,0.005,0.145),0.00025,40,Color("#715335"),turning_leaf)
+	_book_text("LastChapter","CHAPTER II",Vector3(0.14,0.005,-0.112),0.00025,48,Color("#372718"),turning_leaf)
+	_book_text("ChapterLines","⁂",Vector3(0.14,0.005,0.009),0.00028,58,Color("#2a2016"),turning_leaf)
+	_book_text("PageNumber","II",Vector3(0.14,0.005,0.145),0.00025,40,Color("#372718"),turning_leaf)
 
 func _make_light() -> void:
 	var env := Environment.new()
