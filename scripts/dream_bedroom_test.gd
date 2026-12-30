@@ -86,6 +86,18 @@ class BookSeal extends Button:
 			draw_line(Vector2(-16,y-2),Vector2(-6,y),Color(GOLD,0.82),1.1,true)
 			draw_line(Vector2(6,y),Vector2(16,y-2),Color(GOLD,0.82),1.1,true)
 
+# Small printed-looking next-page seal with a generous invisible touch target.
+class PageTurnSeal extends Button:
+	const GOLD := Color("#a67c32")
+	const INK := Color("#72501c")
+
+	func _draw() -> void:
+		draw_set_transform(size*0.5,0.0,Vector2.ONE*(size.x/100.0))
+		draw_circle(Vector2.ZERO,24.0,Color("#f4e6bd"),true)
+		draw_arc(Vector2.ZERO,23.5,0.0,TAU,48,GOLD,1.6,true)
+		draw_arc(Vector2.ZERO,19.5,0.0,TAU,48,Color(0.65,0.49,0.20,0.48),0.8,true)
+		draw_polyline(PackedVector2Array([Vector2(-5,-9),Vector2(5,0),Vector2(-5,9)]),INK,2.8,true)
+
 const SURFACE_SHADER = """
 shader_type spatial;
 render_mode cull_disabled;
@@ -1121,25 +1133,36 @@ func _make_ui() -> void:
 	interact.size=Vector2(110,110)
 	interact.hide()
 	interact.pressed.connect(_begin_ending)
-	# Preserve the existing separate turn-page action and its appearance.
-	var button_style := StyleBoxFlat.new()
-	button_style.bg_color = Color("#273544")
-	button_style.border_color = Color("#d8bc83")
-	button_style.set_border_width_all(1)
-	button_style.set_corner_radius_all(24)
-	turn_button=Button.new()
+	# The next-page action is anchored to the right edge of the actual page.
+	turn_button=PageTurnSeal.new()
 	turn_button.name="TurnPage"
-	turn_button.text="TURN PAGE  ›"
-	turn_button.add_theme_font_size_override("font_size",24)
-	turn_button.add_theme_stylebox_override("normal",button_style)
+	turn_button.flat=true
+	turn_button.focus_mode=Control.FOCUS_NONE
+	turn_button.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
+	turn_button.tooltip_text="Turn page"
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		turn_button.add_theme_stylebox_override(state,StyleBoxEmpty.new())
 	canvas.add_child(turn_button)
-	turn_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	turn_button.offset_left=-110
-	turn_button.offset_right=110
-	turn_button.offset_top=-136
-	turn_button.offset_bottom=-76
+	turn_button.size=Vector2(80,80)
 	turn_button.hide()
 	turn_button.pressed.connect(_turn_last_page)
+
+func _update_page_turn_seal() -> void:
+	if not turn_waiting or turn_started:
+		turn_button.hide()
+		return
+	# Right edge, halfway down the page, matching the physical book in all aspect ratios.
+	var anchor:=turning_leaf.to_global(Vector3(0.246,0.006,0.0))
+	if cam.is_position_behind(anchor):
+		turn_button.hide()
+		return
+	var center:=cam.unproject_position(anchor)
+	var left:=cam.unproject_position(turning_leaf.to_global(Vector3(0.002,0.006,0.0)))
+	var right:=cam.unproject_position(turning_leaf.to_global(Vector3(0.270,0.006,0.0)))
+	var diameter:=clampf(left.distance_to(right)*0.21,56.0,108.0)
+	turn_button.size=Vector2.ONE*diameter
+	turn_button.position=center-turn_button.size*0.5
+	turn_button.show()
 
 func _can_read() -> bool:
 	if ending_active or book_root == null: return false
@@ -1199,7 +1222,9 @@ func _turn_last_page() -> void:
 	ending_clock=0.0
 
 func _animate_ending(delta: float) -> void:
-	if turn_waiting: return
+	if turn_waiting:
+		_update_page_turn_seal()
+		return
 	ending_clock+=delta
 	var t := ending_clock
 	if not turn_started:
@@ -1213,7 +1238,7 @@ func _animate_ending(delta: float) -> void:
 			opening_cover.rotation.z=PI
 			cam.global_transform=open_pose
 			turn_waiting=true
-			turn_button.show()
+			_update_page_turn_seal()
 		return
 	if t<1.45:
 		cam.global_transform=open_pose
