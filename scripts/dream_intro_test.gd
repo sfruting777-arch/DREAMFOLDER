@@ -4,6 +4,7 @@ signal intro_finished
 
 const ART = preload("res://scripts/dream_intro_art.gd")
 const PAGE_SOUND = preload("res://assets/audio/sfx/archive_page.ogg")
+const VOICE_ASSET = preload("res://scripts/dream_intro_voice.gd")
 const W := 0.94
 const H := 1.32
 enum Stage { CLOSED, OPENING, TITLE, TURNING, ILLUSTRATION, DIVING, DONE }
@@ -18,6 +19,9 @@ var page_shader: ShaderMaterial
 var seal: Control
 var fade: ColorRect
 var sound: AudioStreamPlayer
+var narration: AudioStreamPlayer
+var narration_started := false
+var narration_complete := false
 var world_art: MeshInstance3D
 var textures: Dictionary = {}
 var ready_for_input := false
@@ -68,6 +72,12 @@ func _ready() -> void:
 	sound.stream = PAGE_SOUND
 	sound.volume_db = -8.0
 	add_child(sound)
+	narration=AudioStreamPlayer.new()
+	narration.name="OpeningNarration"
+	narration.stream=AudioStreamOggVorbis.load_from_buffer(Marshalls.base64_to_raw(VOICE_ASSET.VOICE))
+	narration.volume_db=0.0
+	narration.finished.connect(_on_narration_finished)
+	add_child(narration)
 	cam = Camera3D.new()
 	cam.name = "IntroCamera"
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -256,6 +266,9 @@ func _make_interface() -> void:
 	ui.add_child(fade)
 
 func _reset() -> void:
+	narration.stop()
+	narration_started=false
+	narration_complete=false
 	stage=Stage.CLOSED
 	clock=0
 	ready_for_input=false
@@ -308,6 +321,9 @@ func _start(next: Stage) -> void:
 	if next==Stage.OPENING or next==Stage.TURNING:
 		sound.play()
 
+func _on_narration_finished() -> void:
+	narration_complete=true
+
 func _process(delta: float) -> void:
 	elapsed+=delta
 	clock+=delta
@@ -319,6 +335,9 @@ func _process(delta: float) -> void:
 			if ready_for_input:
 				_place_seal(Vector3(W*.5,.24,.38),0)
 		Stage.OPENING:
+			if clock>=1.25 and not narration_started:
+				narration_started=true
+				narration.play()
 			var p:=_ease(clock/1.3)
 			cover_hinge.rotation.z=PI*p
 			var q:=_ease(clock/1.25)
@@ -329,10 +348,12 @@ func _process(delta: float) -> void:
 			if clock>=2.0:
 				stage=Stage.TITLE
 				clock=0
-				ready_for_input=true
+				ready_for_input=narration_complete
 		Stage.TITLE:
 			_view(_reading_target(),_reading_size(),.025)
-			_place_seal(Vector3(W-.065,.18,0.055),1)
+			ready_for_input=narration_complete
+			if ready_for_input:
+				_place_seal(Vector3(W-.065,.18,0.055),1)
 		Stage.TURNING:
 			var p:=_ease(clock/1.15)
 			page_hinge.rotation.z=PI*p
