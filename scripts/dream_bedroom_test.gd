@@ -29,8 +29,13 @@ var rug: Material
 var blocked: Array[Rect2] = []
 var book_root: Node3D
 var turning_leaf: Node3D
+var opening_cover: Node3D
+var left_print: Node3D
+var open_pose: Transform3D
+var turn_waiting := false
+var turn_started := false
+var turn_button: Button
 var interact: Button
-var ending_overlay: Control
 var ending_active := false
 var ending_clock := 0.0
 var ending_from: Transform3D
@@ -379,23 +384,24 @@ func _make_bed() -> void:
 		var x := bx-0.80+i*0.229
 		_pillow("HeadboardChannel",Vector3(x,1.17,-1.76),Vector3(0.232,1.19,0.18),upholstery)
 	for x in [bx-0.44,bx+0.44]:
-		var pillow := _pillow("LinenPillow",Vector3(x,0.98,-1.48),Vector3(0.83,0.22,0.53),linen)
+		var pillow := _pillow("LinenPillow",Vector3(x,0.945,-1.48),Vector3(0.83,0.19,0.53),linen)
 		pillow.rotation.y = (x-bx)*0.16
 	# Existing hero model, resting under the duvet. Model forward is +Z.
 	sleeper = HERO.instantiate() as Node3D
 	sleeper.name = "SleepingHero"
 	add_child(sleeper)
-	sleeper.position = Vector3(bx-0.23,1.00,0.19)
+	sleeper.position = Vector3(bx+0.24,1.075,0.19)
 	sleeper.rotation = Vector3(-PI/2,0,0)
-	sleeper.rotate_object_local(Vector3.UP,-0.22)
+	sleeper.rotate_object_local(Vector3.UP,0.12)
 	# Lie on back: rotate around X so face points upward and head goes toward headboard.
 	for node in sleeper.find_children("*","AnimationPlayer",true,false):
 		var ap := node as AnimationPlayer
 		ap.stop()
 		ap.active = false
 	_relax_sleep_pose()
+	_make_sleeping_bust(bx)
 	_blanket(bx,bz)
-	_make_book(Vector3(bx+0.59,0.979,-0.48))
+	_make_book(Vector3(bx-0.65,0.985,-0.34))
 	var bed_nodes := get_children().slice(first)
 	var bed_group := Node3D.new()
 	bed_group.name = "BedAgainstRightWall"
@@ -404,10 +410,10 @@ func _make_bed() -> void:
 	for child in bed_nodes:
 		if child is Node3D:
 			child.reparent(bed_group,true)
-	bed_group.position = Vector3(1.84,0,-0.39)
-	bed_group.rotation.y = -PI/2
+	bed_group.position = Vector3(2.12,0,-2.11)
+	bed_group.rotation.y = 0.0
 	sleeper_base_y = sleeper.position.y
-	blocked.append(Rect2(0.43,-1.46,2.72,2.14))
+	blocked.append(Rect2(1.05,-3.50,2.14,2.78))
 
 func _aim_bone(sk: Skeleton3D, bone: String, child: String, target: Vector3) -> void:
 	var i := sk.find_bone("mixamorig_"+bone)
@@ -431,9 +437,83 @@ func _relax_sleep_pose() -> void:
 		var h := sk.find_bone("mixamorig_Head")
 		if h >= 0:
 			var t := sk.get_bone_global_pose(h)
-			t.basis = Basis(Vector3.UP,-0.36)*t.basis
+			t.basis = Basis(Vector3.UP,0.18)*t.basis
 			sk.set_bone_global_pose(h,t)
 			sk.force_update_all_bone_transforms()
+
+func _make_sleeping_bust(bx: float) -> void:
+	# Keep the original skinned face, hair and upper neck only. The body is
+	# covered by the duvet; replace the visible costume with a clean cotton top.
+	for n in sleeper.find_children("*","MeshInstance3D",true,false):
+		var mi := n as MeshInstance3D
+		var src := mi.mesh
+		if src == null: continue
+		var out := ArrayMesh.new()
+		for surface in range(src.get_surface_count()):
+			var arrays := src.surface_get_arrays(surface)
+			var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var old: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var keep := PackedInt32Array()
+			for i in range(0,old.size(),3):
+				var a := v[old[i]]
+				var b := v[old[i+1]]
+				var c := v[old[i+2]]
+				var center := (a+b+c)/3.0
+				if center.y>=1.535 and absf(center.x)<0.103:
+					keep.append(old[i])
+					keep.append(old[i+1])
+					keep.append(old[i+2])
+			if keep.is_empty(): continue
+			arrays[Mesh.ARRAY_INDEX]=keep
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+			var original := src.surface_get_material(surface) as StandardMaterial3D
+			if original != null:
+				var face := ShaderMaterial.new()
+				var shader := Shader.new()
+				shader.code = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D skin_tex: source_color,filter_linear_mipmap,repeat_disable;
+uniform sampler2D detail_tex: hint_normal,filter_linear_mipmap,repeat_disable;
+vec4 lid(vec2 p,vec2 center,vec2 axis,vec2 rad,vec2 sample_at){
+ vec2 d=p-center; vec2 q=vec2(dot(d,axis),dot(d,vec2(-axis.y,axis.x)));
+ float mask=1.0-smoothstep(0.76,1.05,length(q/rad));
+ vec3 skin=texture(skin_tex,(sample_at+q*0.10)/2048.0).rgb;
+ float crease=(1.0-smoothstep(0.6,1.9,abs(q.y-1.3*(1.0-pow(clamp(q.x/rad.x,-1.0,1.0),2.0)))))*(1.0-smoothstep(rad.x*0.65,rad.x*0.95,abs(q.x)));
+ return vec4(mix(skin,skin*0.47,crease*0.84),mask);
+}
+void fragment(){
+ vec2 p=UV*2048.0; vec3 color=texture(skin_tex,UV).rgb;
+ vec4 l=lid(p,vec2(1331.6,243.6),normalize(vec2(0.18,1.0)),vec2(16.9,10.6),vec2(1347.0,245.0));
+ vec4 r=lid(p,vec2(1723.0,1951.0),normalize(vec2(1.0,-0.12)),vec2(15.7,9.9),vec2(1725.0,1938.0));
+ ALBEDO=mix(mix(color,l.rgb,l.a),r.rgb,r.a);
+ ROUGHNESS=0.76; SPECULAR=0.25;
+ NORMAL_MAP=texture(detail_tex,UV).rgb;
+ NORMAL_MAP_DEPTH=0.55*(1.0-max(l.a,r.a));
+}
+"""
+				face.shader=shader
+				face.set_shader_parameter("skin_tex",original.albedo_texture)
+				face.set_shader_parameter("detail_tex",original.normal_texture)
+				out.surface_set_material(out.get_surface_count()-1,face)
+		if out.get_surface_count()>0:
+			mi.mesh=out
+			mi.material_override=null
+	# Small neck and a white cotton shirt resting above the mattress.
+	var cotton := _mat(Color("#eeeae2"),0.94)
+	var skin := _mat(Color("#ae826d"),0.88)
+	_pillow("SleepingNeck",Vector3(bx+0.24,1.10,-1.285),Vector3(0.118,0.13,0.24),skin)
+	_pillow("WhiteCottonTshirt",Vector3(bx+0.24,1.025,-0.98),Vector3(0.47,0.25,0.65),cotton)
+	var collar := TorusMesh.new()
+	collar.inner_radius=0.057
+	collar.outer_radius=0.069
+	collar.rings=24
+	collar.ring_segments=12
+	var neckline := _mesh("CottonCrewNeck",collar,Vector3(bx+0.24,1.10,-1.245),cotton)
+	neckline.rotation.x=PI/2
+	for side in [-1.0,1.0]:
+		var sleeve := _pillow("ShortCottonSleeve",Vector3(bx+0.24+side*0.225,1.01,-1.025),Vector3(0.18,0.19,0.29),cotton)
+		sleeve.rotation.y=side*0.22
 
 func _blanket(bx: float,bz: float) -> void:
 	var st := SurfaceTool.new()
@@ -450,13 +530,13 @@ func _blanket(bx: float,bz: float) -> void:
 			for uv in [a,c,b,b,c,d]:
 				var xx: float=(uv.x-0.5)*2.13
 				# Neck edge leaves the head and pillow uncovered. One large soft body volume.
-				var zz: float=-1.17+uv.y*1.98
+				var zz: float=-0.99+uv.y*1.80
 				var edge: float=smoothstep(0.87,1.065,absf(xx))
 				var foot: float=smoothstep(0.86,1.0,uv.y)
-				var center: float=-0.23
+				var center: float=0.24
 				var width: float=0.49-0.12*smoothstep(0.48,0.93,uv.y)
 				var body: float=0.25*exp(-pow(absf(xx-center)/width,2.8))
-				var taper: float=0.94-0.42*smoothstep(0.38,0.98,uv.y)
+				var taper: float=0.95-0.42*smoothstep(0.38,0.98,uv.y)
 				var folds: float=0.009*sin(xx*12.0+sin(zz*4.0)*1.2)+0.006*sin(zz*9.0+xx*5.0)
 				var drape: float=0.014*sin(zz*21.0)*edge
 				var yy: float=0.96+body*taper+folds+drape-0.26*edge-0.22*foot
@@ -468,8 +548,8 @@ func _blanket(bx: float,bz: float) -> void:
 	# Remove intersecting throw; the continuous duvet drapes naturally.
 
 func _make_furniture() -> void:
-	var tx := 2.66
-	var tz := -1.96
+	var tx := 0.58
+	var tz := -3.00
 	# Nightstand / brass drawer pulls.
 	_box("NightstandBody",Vector3(tx,0.42,tz),Vector3(0.57,0.70,0.57),wood)
 	_box("NightstandTop",Vector3(tx,0.79,tz),Vector3(0.62,0.075,0.62),wood)
@@ -553,17 +633,30 @@ func _make_book(p: Vector3) -> void:
 	book_root.position = p
 	book_root.rotation.y = -0.13
 	var cover := _mat(Color("#243544"),0.72)
-	var paper := _mat(Color("#eee0bf"),0.91)
+	var paper := _mat(Color("#eee0bf"),0.91,0.0,0.12)
 	var ink := _mat(Color("#735a37"),0.95)
-	_box("LeatherCover",Vector3(0,0.007,0),Vector3(0.56,0.017,0.40),cover,book_root)
+	_mesh("LeatherCover",_rounded_box(Vector3(0.28,0.017,0.40),0.005),Vector3(0.14,0.007,0),cover,book_root)
 	_box("GoldSpine",Vector3(0,0.027,0),Vector3(0.016,0.042,0.401),brass,book_root)
-	for x in [-0.14,0.14]:
+	for x in [0.14]:
 		_box("PageBlock",Vector3(x,0.028,0),Vector3(0.265,0.032,0.38),paper,book_root)
 		for i in range(4):
 			_box("PageEdge",Vector3(x,0.016+i*0.007,0.191),Vector3(0.264,0.001,0.001),ink,book_root)
 		_page_border(book_root,x,0.045,ink)
-	_box("RibbonBookmark",Vector3(-0.025,0.035,0.222),Vector3(0.017,0.003,0.09),_mat(Color("#a24838")),book_root)
-	_book_text("DreamfolderTitle","DREAMFOLDER",Vector3(-0.14,0.048,-0.135),0.00024,56,Color("#715335"),book_root)
+	opening_cover=Node3D.new()
+	opening_cover.name="OpeningCover"
+	book_root.add_child(opening_cover)
+	opening_cover.position=Vector3(0,0.063,0)
+	_mesh("FrontHardcover",_rounded_box(Vector3(0.28,0.015,0.40),0.005),Vector3(0.14,0.043,0),cover,opening_cover)
+	_box("FrontPageStack",Vector3(0.14,0.022,0),Vector3(0.265,0.035,0.38),paper,opening_cover)
+	_page_border(opening_cover,0.14,0.052,brass)
+	_book_text("DreamfolderTitle","DREAMFOLDER",Vector3(0.14,0.054,-0.008),0.00025,53,Color("#e2c58a"),opening_cover)
+	_book_text("CoverEmblem","◇",Vector3(0.14,0.054,-0.09),0.00031,66,Color("#e2c58a"),opening_cover)
+	left_print=Node3D.new()
+	left_print.name="LeftPrintedPage"
+	book_root.add_child(left_print)
+	left_print.hide()
+	_page_border(left_print,-0.14,0.064,ink)
+	_book_text("InsideTitle","DREAMFOLDER",Vector3(-0.14,0.066,-0.135),0.00024,56,Color("#715335"),left_print)
 	# Ink vignette of the final bedroom: moon at the window and a sleeping figure.
 	# Lightweight printed artwork rather than a second live 3D camera.
 	var picture := ShaderMaterial.new()
@@ -590,14 +683,15 @@ void fragment(){
 	picture.shader = shader
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(0.218,0.20)
-	_mesh("PrintedBedroomIllustration",plane,Vector3(-0.14,0.047,0.005),picture,book_root)
-	_book_text("ChapterCaption","The final dream",Vector3(-0.14,0.048,0.139),0.00021,40,Color("#715335"),book_root)
-	_book_text("FinalWords","We never truly know\nwhere dreams end…\nand reality begins.",Vector3(0.14,0.048,-0.035),0.00021,47,Color("#55402a"),book_root)
-	_book_text("FinalEnd","THE END",Vector3(0.14,0.048,0.107),0.00025,51,Color("#715335"),book_root)
+	_mesh("PrintedBedroomIllustration",plane,Vector3(-0.14,0.065,0.005),picture,left_print)
+	_book_text("ChapterCaption","The final dream",Vector3(-0.14,0.066,0.139),0.00021,40,Color("#715335"),left_print)
+	_book_text("FinalWords","We never truly know\nwhere dreams end…\nand reality begins.",Vector3(0.14,0.048,-0.025),0.00037,48,Color("#55402a"),book_root)
+	_book_text("FinalEnd","THE END",Vector3(0.14,0.048,0.105),0.00033,54,Color("#715335"),book_root)
 	turning_leaf = Node3D.new()
 	turning_leaf.name = "LastTurningPage"
 	book_root.add_child(turning_leaf)
-	turning_leaf.position = Vector3(0,0.054,0)
+	turning_leaf.position = Vector3(0,0.072,0)
+	_box("RibbonBookmark",Vector3(0.15,0.003,0.219),Vector3(0.017,0.003,0.085),_mat(Color("#a24838")),turning_leaf)
 	_box("TurningPaper",Vector3(0.136,0.0,0),Vector3(0.269,0.004,0.374),paper,turning_leaf)
 	_page_border(turning_leaf,0.14,0.003,ink)
 	_book_text("LastChapter","CHAPTER II",Vector3(0.14,0.005,-0.112),0.00025,48,Color("#715335"),turning_leaf)
@@ -635,7 +729,7 @@ func _make_light() -> void:
 	lamp.omni_attenuation = 1.25
 	lamp.shadow_enabled = false
 	add_child(lamp)
-	lamp.position = Vector3(2.66,1.08,-2.09)
+	lamp.position = Vector3(0.58,1.08,-3.13)
 	# Faint bounce fill, no shadow cost.
 	var fill := OmniLight3D.new()
 	fill.light_color = Color("#b6c8ee")
@@ -700,9 +794,9 @@ func _make_ui() -> void:
 	joystick.add_child(knob)
 	interact = Button.new()
 	interact.name = "ReadBook"
-	interact.text = "◇   READ"
+	interact.text = "◇   OPEN BOOK"
 	interact.add_theme_font_size_override("font_size",24)
-	interact.custom_minimum_size = Vector2(150,60)
+	interact.custom_minimum_size = Vector2(200,60)
 	var button_style := StyleBoxFlat.new()
 	button_style.bg_color = Color("#273544")
 	button_style.border_color = Color("#d8bc83")
@@ -711,69 +805,25 @@ func _make_ui() -> void:
 	interact.add_theme_stylebox_override("normal",button_style)
 	canvas.add_child(interact)
 	interact.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	interact.offset_left = -85
-	interact.offset_right = 85
+	interact.offset_left = -110
+	interact.offset_right = 110
 	interact.offset_top = -136
 	interact.offset_bottom = -76
 	interact.visible = false
 	interact.pressed.connect(_begin_ending)
-	_make_ending_overlay(canvas)
-
-func _make_ending_overlay(canvas: CanvasLayer) -> void:
-	ending_overlay = Control.new()
-	ending_overlay.name = "LastPage"
-	canvas.add_child(ending_overlay)
-	ending_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	ending_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	var paper := ColorRect.new()
-	paper.color = Color("#ede0bf")
-	var parchment := ShaderMaterial.new()
-	var parchment_shader := Shader.new()
-	parchment_shader.code = """
-shader_type canvas_item;
-float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-void fragment(){
- vec2 p=UV;
- float fibers=hash(floor(p*vec2(920.0,620.0)));
- float edge=pow(max(abs(p.x-0.5),abs(p.y-0.5))*2.0,3.0);
- COLOR=vec4(vec3(0.93,0.88,0.75)*(1.0-0.10*edge+0.025*(fibers-0.5)),COLOR.a);
-}
-"""
-	parchment.shader=parchment_shader
-	paper.material=parchment
-	ending_overlay.add_child(paper)
-	paper.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var frame := Panel.new()
-	var frame_style := StyleBoxFlat.new()
-	frame_style.bg_color = Color(0,0,0,0)
-	frame_style.border_color = Color("#957a4d")
-	frame_style.set_border_width_all(2)
-	frame.add_theme_stylebox_override("panel",frame_style)
-	ending_overlay.add_child(frame)
-	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	frame.offset_left=24
-	frame.offset_right=-24
-	frame.offset_top=24
-	frame.offset_bottom=-24
-	var layout := VBoxContainer.new()
-	layout.alignment = BoxContainer.ALIGNMENT_CENTER
-	layout.add_theme_constant_override("separation",26)
-	ending_overlay.add_child(layout)
-	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	layout.offset_left=44
-	layout.offset_right=-44
-	layout.offset_top=44
-	layout.offset_bottom=-44
-	for item in [["DREAMFOLDER",27],["⁂",30],[ENDING_QUOTE,40],["THE END",30]]:
-		var label := Label.new()
-		label.text = item[0]
-		label.add_theme_font_override("font",serif)
-		label.add_theme_font_size_override("font_size",item[1])
-		label.add_theme_color_override("font_color",Color("#60492e"))
-		label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-		layout.add_child(label)
-	ending_overlay.hide()
+	turn_button=Button.new()
+	turn_button.name="TurnPage"
+	turn_button.text="TURN PAGE  ›"
+	turn_button.add_theme_font_size_override("font_size",24)
+	turn_button.add_theme_stylebox_override("normal",button_style)
+	canvas.add_child(turn_button)
+	turn_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	turn_button.offset_left=-110
+	turn_button.offset_right=110
+	turn_button.offset_top=-136
+	turn_button.offset_bottom=-76
+	turn_button.hide()
+	turn_button.pressed.connect(_turn_last_page)
 
 func _can_read() -> bool:
 	if ending_active or book_root == null: return false
@@ -794,34 +844,65 @@ func _begin_ending() -> void:
 	ending_from = cam.global_transform
 	var bt := book_root.global_transform
 	var up := -bt.basis.z.normalized()
-	ending_near=Transform3D(Basis.IDENTITY,bt*Vector3(0,0.72,0.07)).looking_at(bt*Vector3(0,0.04,0),up)
-	ending_page=Transform3D(Basis.IDENTITY,bt*Vector3(0.14,0.27,0.0)).looking_at(bt*Vector3(0.14,0.046,0),up)
+	var viewport_size := get_viewport().get_visible_rect().size
+	var aspect := maxf(0.35,viewport_size.x/maxf(viewport_size.y,1.0))
+	var view_height := maxf(0.48,0.64/aspect)
+	var open_height := view_height/(2.0*tan(deg_to_rad(cam.fov*0.5)))
+	var final_height := maxf(0.43,0.32/aspect)/(2.0*tan(deg_to_rad(cam.fov*0.5)))
+	ending_near=Transform3D(Basis.IDENTITY,bt*Vector3(0.14,0.10+maxf(0.38,open_height*0.76),0.0)).looking_at(bt*Vector3(0.14,0.10,0),up)
+	open_pose=Transform3D(Basis.IDENTITY,bt*Vector3(0,0.065+open_height,0)).looking_at(bt*Vector3(0,0.065,0),up)
+	ending_page=Transform3D(Basis.IDENTITY,bt*Vector3(0.14,0.048+final_height,0)).looking_at(bt*Vector3(0.14,0.048,0),up)
+
+func _turn_last_page() -> void:
+	if not turn_waiting or turn_started: return
+	turn_started=true
+	turn_waiting=false
+	turn_button.hide()
+	ending_clock=0.0
 
 func _animate_ending(delta: float) -> void:
+	if turn_waiting: return
 	ending_clock+=delta
 	var t := ending_clock
-	if t<1.5:
-		cam.global_transform=ending_from.interpolate_with(ending_near,smoothstep(0.0,1.5,t))
-	elif t<2.75:
-		cam.global_transform=ending_near
-		turning_leaf.rotation.z=PI*smoothstep(1.5,2.75,t)
+	if not turn_started:
+		if t<1.45:
+			cam.global_transform=ending_from.interpolate_with(ending_near,smoothstep(0.0,1.45,t))
+		elif t<3.0:
+			var k := smoothstep(1.45,3.0,t)
+			opening_cover.rotation.z=PI*k
+			cam.global_transform=ending_near.interpolate_with(open_pose,k)
+			left_print.visible=k>0.94
+		else:
+			opening_cover.rotation.z=PI
+			left_print.show()
+			cam.global_transform=open_pose
+			turn_waiting=true
+			turn_button.show()
+		return
+	if t<1.45:
+		cam.global_transform=open_pose
+		turning_leaf.rotation.z=PI*smoothstep(0.0,1.45,t)
 		for child in turning_leaf.get_children():
 			if child is Label3D: child.visible=turning_leaf.rotation.z<PI/2
-	elif t<4.10:
+	elif t<2.90:
 		turning_leaf.rotation.z=PI
-		cam.global_transform=ending_near.interpolate_with(ending_page,smoothstep(2.75,4.10,t))
+		cam.global_transform=open_pose.interpolate_with(ending_page,smoothstep(1.45,2.90,t))
 	else:
 		cam.global_transform=ending_page
 		turning_leaf.rotation.z=PI
-		if not ending_overlay.visible: ending_overlay.show()
-		ending_overlay.modulate.a=smoothstep(4.10,4.80,t)
-
 
 func _apply_view() -> void:
 	cam.rotation = Vector3(pitch,yaw,0)
 
 func _input(event: InputEvent) -> void:
-	if ending_active: return
+	if ending_active:
+		if turn_waiting:
+			if event is InputEventScreenTouch and event.pressed and turn_button.get_global_rect().has_point(event.position):
+				_turn_last_page()
+				get_viewport().set_input_as_handled()
+			elif event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_E:
+				_turn_last_page()
+		return
 	if event is InputEventScreenTouch:
 		var tap := event as InputEventScreenTouch
 		if tap.pressed and interact.visible and interact.get_global_rect().has_point(tap.position):
