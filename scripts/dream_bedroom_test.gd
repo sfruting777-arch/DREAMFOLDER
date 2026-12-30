@@ -474,6 +474,16 @@ func _curtain(side: int) -> MeshInstance3D:
 				var x: float = -0.925+side*(1.29+uv.x*width)
 				var y: float = 3.08-uv.y*2.98
 				var z := -3.23+0.057*sin(uv.x*TAU*4.0+uv.y*0.5)+0.036*sin(uv.y*PI)
+				if side==1:
+					# Gather the right panel into the narrow space between the
+					# nightstand and bed, before reaching the top of the lampshade.
+					# Its x clearance is unaffected by the gentle z-only sway.
+					var gather:=smoothstep(0.04,0.46,uv.y)
+					var top_width:=minf(width,0.71)
+					var gathered_x: float=0.940+uv.x*0.140
+					x=lerpf(-0.925+1.29+uv.x*top_width,gathered_x,gather)
+					var folds:=lerpf(0.057,0.025,gather)
+					z=-3.23+folds*sin(uv.x*TAU*4.0+uv.y*0.5)+0.036*sin(uv.y*PI)
 				st.set_uv(uv)
 				st.add_vertex(Vector3(x,y,z))
 	st.index()
