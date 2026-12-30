@@ -1,6 +1,9 @@
 extends Node3D
 ## Standalone opening scene. Signal is the integration point; main game is untouched.
 signal intro_finished
+@export var continue_to_game := false
+const GAME_SCENE := "res://scenes/bridge.tscn"
+var game_transition_started := false
 
 const ART = preload("res://scripts/dream_intro_art.gd")
 const PAGE_SOUND = preload("res://assets/audio/sfx/archive_page.ogg")
@@ -40,14 +43,14 @@ class GoldSeal extends Control:
 		queue_redraw()
 	func _draw() -> void:
 		var c := size*0.5
-		var r := minf(size.x,size.y)*0.28
-		var pulse := 0.5+0.5*sin(time*4.0)
+		var pulse := 0.5+0.5*sin(time*4.8)
+		var r := minf(size.x,size.y)*0.30*(0.87+0.23*pulse)
 		var gold := Color("#f9d28b")
-		draw_circle(c,r+10.0,Color(0.95,0.71,0.28,0.04+0.09*pulse))
-		draw_circle(c,r+4.0,Color(0.9,0.7,0.32,0.12+0.13*pulse))
+		draw_circle(c,r+10.0,Color(0.95,0.71,0.28,0.07+0.14*pulse))
+		draw_circle(c,r+4.0,Color(0.9,0.7,0.32,0.15+0.18*pulse))
 		draw_circle(c,r,Color(0.045,0.075,0.11,0.87))
 		draw_arc(c,r,0,TAU,56,gold,2.0,true)
-		draw_arc(c,r+7.0+4.0*pulse,0,TAU,56,Color(1,0.78,0.33,0.48*(1.0-pulse)),1.6,true)
+		draw_arc(c,r+6.0+9.0*pulse,0,TAU,56,Color(1,0.78,0.33,0.7*(1.0-pulse)),1.6,true)
 		if mode == 0:
 			var d := r*0.44
 			draw_polyline(PackedVector2Array([c+Vector2(0,-d),c+Vector2(d,0),c+Vector2(0,d),c+Vector2(-d,0),c+Vector2(0,-d)]),gold,2.2,true)
@@ -87,6 +90,8 @@ func _ready() -> void:
 	add_child(cam)
 	cam.current = true
 	_reset()
+	if continue_to_game:
+		ResourceLoader.load_threaded_request(GAME_SCENE, "PackedScene")
 
 func _decode(encoded: String) -> ImageTexture:
 	var image := Image.new()
@@ -353,7 +358,7 @@ func _process(delta: float) -> void:
 			_view(_reading_target(),_reading_size(),.025)
 			ready_for_input=narration_complete
 			if ready_for_input:
-				_place_seal(Vector3(W-.065,.18,0.055),1)
+				_place_seal(Vector3(W-.11,.18,0.055),1)
 		Stage.TURNING:
 			var p:=_ease(clock/1.15)
 			page_hinge.rotation.z=PI*p
@@ -373,19 +378,34 @@ func _process(delta: float) -> void:
 			fade.color.a=_ease((clock-1.25)/.55)
 			if clock>=1.85:
 				stage=Stage.DONE
-				ready_for_input=true
-				seal.show()
-				seal.mode=3
+				ready_for_input=not continue_to_game
+				if not continue_to_game:
+					seal.show()
+					seal.mode=3
 				intro_finished.emit()
 		Stage.DONE:
+			if continue_to_game:
+				_enter_game()
+				return
 			seal.mode=3
 			seal.size=Vector2(86,86)
 			seal.position=get_viewport().get_visible_rect().size*.5-seal.size*.5
 			seal.show()
 
+func _enter_game() -> void:
+	if game_transition_started: return
+	var status := ResourceLoader.load_threaded_get_status(GAME_SCENE)
+	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return
+	game_transition_started=true
+	get_tree().set_meta("dreamfolder_intro_arrival",true)
+	if status == ResourceLoader.THREAD_LOAD_LOADED:
+		get_tree().change_scene_to_packed(ResourceLoader.load_threaded_get(GAME_SCENE))
+	else:
+		get_tree().change_scene_to_file(GAME_SCENE)
+
 func _place_seal(world_pos: Vector3,mode: int) -> void:
 	var point:=cam.unproject_position(world_pos)
-	var size_px:=clampf(get_viewport().get_visible_rect().size.y*.094,64,92)
+	var size_px:=clampf(get_viewport().get_visible_rect().size.y*.125,84,126)
 	seal.size=Vector2.ONE*size_px
 	seal.position=point-seal.size*.5
 	seal.mode=mode

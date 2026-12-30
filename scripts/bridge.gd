@@ -28,6 +28,13 @@ var gate_cast := false
 var gate_camera_blend := 0.0
 var portal_fade: ColorRect
 var exit_fade := 0.0
+# Both physical portals face +Z. Finish the body's crossing before fading.
+var portal_entry_kind := 0
+var portal_entry_plane_z := 0.0
+var portal_entry_done := false
+var room_loading := false
+const PORTAL_CLEARANCE := 0.86
+const PORTAL_WALK_SPEED := 1.75
 var gravity: GRAVITY_CHAPTER
 var gravity_loading := false
 @export var start_in_gravity := false
@@ -112,6 +119,13 @@ func _ready() -> void:
 	fold_magic = FOLD_MAGIC.new()
 	add_child(fold_magic)
 	fold_magic.setup(hero.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D, magic_deck_materials)
+	if get_tree().has_meta("dreamfolder_intro_arrival") and not start_in_gravity:
+		get_tree().remove_meta("dreamfolder_intro_arrival")
+		portal_fade.color.a=1.0
+		create_tween().tween_property(portal_fade,"color:a",0.0,.65)
+		var guide = preload("res://scripts/intro_controls_hint.gd").new()
+		guide.name="IntroGestureGuide"
+		add_child(guide)
 	if start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
 
 func material(color: Color) -> ShaderMaterial:
@@ -714,15 +728,17 @@ func start_gravity_test(light_preview: bool=false) -> void:
 	if is_instance_valid(gravity): return
 	finished=true
 	exit_fade=1.0
-	portal_fade.color.a=0.95
+	portal_fade.color.a=1.0
 	enter_gravity_chapter(light_preview)
 
 func reset_current_chapter() -> void:
+	if portal_entry_kind!=0: return
 	var was_gravity:=is_instance_valid(gravity)
 	reset_level()
 	if was_gravity: start_gravity_test.call_deferred(start_in_gravity and start_in_light_preview)
 
 func reset_level() -> void:
+	if portal_entry_kind!=0: return
 	if is_instance_valid(gravity):
 		leave_gravity_chapter()
 	gravity_loading=false
@@ -750,6 +766,7 @@ func can_open_gate() -> bool:
 	return bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z <= RUNE_STEP.CENTERS[3]+2.1 and player.position.z > -80.0 and absf(player.position.x)<3.5
 
 func request_action() -> void:
+	if portal_entry_kind!=0: return
 	if is_instance_valid(gravity):
 		if gravity.begin(player.global_position):
 			if gravity.active==5:
@@ -913,8 +930,11 @@ func build_hud() -> void:
 	root.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	portal_fade = ColorRect.new()
 	portal_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	portal_fade.color = Color(0.035,0.028,0.045,0.0)
-	root.add_child(portal_fade)
+	portal_fade.color = Color(0.0,0.0,0.0,0.0)
+	var fade_layer:=CanvasLayer.new()
+	fade_layer.layer=100
+	add_child(fade_layer)
+	fade_layer.add_child(portal_fade)
 	portal_fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	title_label=make_label("D R E A M F O L D E R   /   I",22)
 	root.add_child(title_label)
@@ -1017,7 +1037,7 @@ func fold_hit(pos: Vector2) -> bool:
 	return is_instance_valid(fold_label) and fold_label.available and ((can_fold() and not opened and not finished) or can_open_gate()) and fold_label.get_global_rect().has_point(pos)
 
 func _input(event: InputEvent) -> void:
-	if not is_instance_valid(player): return
+	if not is_instance_valid(player) or portal_entry_kind!=0: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_current_chapter()
@@ -1088,10 +1108,22 @@ func update_camera_debug() -> void:
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
 
 func _process(delta: float) -> void:
+	if portal_entry_kind!=0:
+		if portal_entry_done:
+			exit_fade=minf(1.0,exit_fade+delta*1.15)
+			portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)
+			if exit_fade>=1.0:
+				if portal_entry_kind==1 and not gravity_loading:
+					gravity_loading=true
+					enter_gravity_chapter.call_deferred()
+				elif portal_entry_kind==2 and not room_loading:
+					room_loading=true
+					enter_final_bedroom.call_deferred()
+		return
 	if is_instance_valid(gravity):
 		fold_magic.update_spell(delta,minf(gravity.age,FOLD_DURATION),not gravity.is_busy() or gravity.age>FOLD_DURATION)
 		exit_fade=maxf(0.0,exit_fade-delta*0.9)
-		portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)*0.95
+		portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)
 		return
 	if is_instance_valid(fold_magic):
 		if gate_cast:
@@ -1102,7 +1134,7 @@ func _process(delta: float) -> void:
 			fold_magic.update_spell(delta, fold_progress, bridge_ready)
 	if finished and is_instance_valid(portal_fade):
 		exit_fade = minf(1.0,exit_fade+delta*0.8)
-		portal_fade.color.a = smoothstep(0.0,1.0,exit_fade)*0.95
+		portal_fade.color.a = smoothstep(0.0,1.0,exit_fade)
 		if exit_fade>=1.0 and not gravity_loading:
 			gravity_loading=true
 			enter_gravity_chapter.call_deferred()
@@ -1140,6 +1172,9 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	scene_audio.set_dark_world(not gravity.flipped)
 	player.global_position=gravity.checkpoint()
 	player.velocity=Vector3.ZERO
+	hero.show()
+	portal_entry_kind=0
+	portal_entry_done=false
 	yaw=0.0
 	pitch=-0.13
 	player.rotation.y=yaw
@@ -1251,6 +1286,63 @@ func update_gravity_camera(delta: float) -> void:
 	else: camera.position.z=lerpf(camera.position.z,desired,minf(delta*10.0,1.0))
 	update_chronos_camera(aspect)
 
+# Automatically finish the final few steps only when the player walks into
+# the open aperture from the front; approaching diagonally keeps their lane.
+func try_portal_entry(surface: MeshInstance3D,kind: int,half_width: float,center_height: float,direction: Vector3) -> bool:
+	if portal_entry_kind!=0 or not is_instance_valid(surface) or not surface.is_visible_in_tree(): return false
+	var p:=surface.to_local(player.global_position)
+	if absf(p.x)>half_width or p.z>0.65 or p.z< -0.25: return false
+	if absf(p.y+center_height-0.86)>0.50 or direction.z>=-0.12: return false
+	portal_entry_kind=kind
+	portal_entry_plane_z=surface.global_position.z
+	portal_entry_done=false
+	exit_fade=0.0
+	clear_touch_state()
+	fold_label.hide()
+	fold_label.set_available(false)
+	hint.text=""
+	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+	return true
+
+func step_portal_entry(delta: float) -> void:
+	if portal_entry_done: return
+	# Both decks continue beyond the portal plane. Keep feet on the existing
+	# floor and move the entire avatar past it before hiding the visual root.
+	var p:=player.global_position
+	p.z=move_toward(p.z,portal_entry_plane_z-PORTAL_CLEARANCE,delta*PORTAL_WALK_SPEED)
+	player.global_position=p
+	player.velocity=Vector3.ZERO
+	yaw=lerp_angle(yaw,0.0,minf(1.0,delta*7.0))
+	player.rotation.y=yaw
+	hero_facing=PI
+	hero.rotation.y=PI-yaw
+	play_hero(WALK_CLIP,PORTAL_WALK_SPEED/WALK_NATIVE_SPEED)
+	scene_audio.update_steps(true,hero_animation.current_animation_position)
+	if portal_entry_kind==1: update_follow_camera(delta)
+	else: update_gravity_camera(delta)
+	if p.z<=portal_entry_plane_z-PORTAL_CLEARANCE+0.001:
+		hero.hide()
+		fold_magic.reset_spell()
+		scene_audio.update_steps(false,0.0)
+		portal_entry_done=true
+		if portal_entry_kind==1: finished=true
+
+func enter_final_bedroom() -> void:
+	if portal_entry_kind!=2 or not portal_entry_done: return
+	var tree:=get_tree()
+	tree.set_meta("dreamfolder_room_arrival",true)
+	var err:=tree.change_scene_to_file("res://scenes/dream_bedroom_test.tscn")
+	if err!=OK:
+		tree.remove_meta("dreamfolder_room_arrival")
+		push_error("Bedroom portal scene change failed: %s" % err)
+		room_loading=false
+		portal_entry_kind=0
+		portal_entry_done=false
+		exit_fade=0.0
+		portal_fade.color.a=0.0
+		hero.show()
+		player.global_position.z=portal_entry_plane_z+1.2
+
 func gravity_step(delta: float) -> void:
 	var was_cinematic:=gravity.cinematic()
 	var was_awakening:=gravity.awakening()
@@ -1285,6 +1377,8 @@ func gravity_step(delta: float) -> void:
 			if gravity.age>hero_animation.get_animation(CAST_CLIP).length: play_hero(IDLE_CLIP,1.0)
 			hero.rotation.y=hero_facing-yaw
 		else: update_hero(direction,delta)
+		if gravity.flipped and not gravity.is_busy() and is_instance_valid(gravity.chronos_finale) and gravity.chronos_finale.portal_ready:
+			if try_portal_entry(gravity.chronos_finale.portal,2,2.12,2.70,direction): return
 		var real_velocity:=player.get_real_velocity()
 		var walking:=hero_state==WALK_CLIP and player.is_on_floor() and Vector2(real_velocity.x,real_velocity.z).length()>0.12 and not gravity.is_busy()
 		scene_audio.update_steps(walking,hero_animation.current_animation_position)
@@ -1302,6 +1396,9 @@ func gravity_step(delta: float) -> void:
 		update_camera_debug()
 
 func _physics_process(delta: float) -> void:
+	if portal_entry_kind!=0:
+		step_portal_entry(delta)
+		return
 	if is_instance_valid(gravity):
 		gravity_step(delta)
 		return
@@ -1342,8 +1439,8 @@ func _physics_process(delta: float) -> void:
 		debug_timer = 0.0
 		update_camera_debug()
 	if player.position.y < -18.0: reset_player()
-	if time_gate.opened and player.position.z < -81.5 and absf(player.position.x)<3.0 and player.position.y>0.0:
-		finished=true
+	if time_gate.opened and not finished:
+		if try_portal_entry(time_gate.window,1,2.62,time_gate.CENTER.y,direction): return
 	var fold_available := can_fold() and not opened and not finished
 	update_fold_seal(fold_available or can_open_gate())
 	if finished: hint.text="CHAPTER I COMPLETE"
