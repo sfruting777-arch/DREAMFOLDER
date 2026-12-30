@@ -50,7 +50,7 @@ void fragment(){
   float line=sin(pos.x*95.0+grain*7.0+noise3(pos*3.0)*3.0);
   a=0.83+0.22*grain+line*0.041+detail*0.10;
  }else if(kind==2){
-  a=0.9+n*0.14+detail*0.09;
+  a=0.96+n*0.045+detail*0.025;
  }else if(kind==3){
   float weave=sin(pos.x*800.0)*sin(pos.z*800.0+pos.y*650.0);
   a=0.91+n*0.13+0.025*weave;
@@ -58,7 +58,7 @@ void fragment(){
   float e=min(min(UV.x,1.0-UV.x),min(UV.y,1.0-UV.y));
   float b=1.0-smoothstep(0.006,0.010,abs(e-0.055));
   b+=1.0-smoothstep(0.005,0.010,abs(e-0.075));
-  a=0.83+n*0.23+detail*0.08+b*0.25;
+  a=0.94+n*0.055+detail*0.06+b*0.17;
  }
  ALBEDO=base_color.rgb*a; ROUGHNESS=rough;
 }
@@ -69,7 +69,7 @@ render_mode unshaded, cull_disabled;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 void fragment(){
- vec2 p=UV; vec2 d=(p-vec2(0.50,0.46))*vec2(1.50,1.0);
+ vec2 p=UV; vec2 d=(p-vec2(0.40,0.46))*vec2(1.50,1.0);
  float r=length(d); float moon=1.0-smoothstep(0.078,0.081,r);
  vec3 c=mix(vec3(0.065,0.13,0.24),vec3(0.008,0.021,0.062),1.0-p.y);
  c+=vec3(0.08,0.16,0.33)*exp(-r*16.0);
@@ -119,9 +119,9 @@ func _make_materials() -> void:
 	sh.code = SURFACE_SHADER
 	wood = _surface(Color("#674432"), 1, 0.48, sh)
 	floor_wood = _surface(Color("#997656"), 1, 0.55, sh)
-	plaster = _surface(Color("#b7aea1"), 2, 0.93, sh)
+	plaster = _surface(Color("#a89c8b"), 2, 0.93, sh)
 	linen = _surface(Color("#e2d8c5"), 3, 0.92, sh)
-	duvet = _surface(Color("#b7a893"), 3, 0.88, sh)
+	duvet = _surface(Color("#c3b9a7"), 3, 0.88, sh)
 	upholstery = _surface(Color("#8d857b"), 3, 0.9, sh)
 	blue = _surface(Color("#52677c"), 3, 0.92, sh)
 	rug = _surface(Color("#7a7c78"), 4, 0.98, sh)
@@ -139,9 +139,40 @@ func _mesh(n: String, mesh: Mesh, p: Vector3, material: Material, parent: Node3D
 	return mi
 
 func _box(n: String, p: Vector3, s: Vector3, m: Material, parent: Node3D = self) -> MeshInstance3D:
+	var furniture := n.begins_with("Dresser") or n.begins_with("Nightstand") or n.begins_with("DrawerPull") or n.begins_with("BedFrame") or n.begins_with("UpholsteredBed") or n.begins_with("Headboard") or n.begins_with("WallFrame")
+	if furniture:
+		return _mesh(n,_rounded_box(s,minf(0.023,minf(s.x,minf(s.y,s.z))*0.32)),p,m,parent)
 	var b := BoxMesh.new()
 	b.size = s
 	return _mesh(n, b, p, m, parent)
+
+func _rounded_box(size: Vector3,r: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half := size*0.5
+	var inner := half-Vector3.ONE*r
+	var axes := [Vector3.RIGHT,Vector3.UP,Vector3.BACK]
+	for axis in range(3):
+		for side in [-1,1]:
+			var n: Vector3=axes[axis]*side
+			var u: Vector3=axes[(axis+1)%3]
+			var v: Vector3=n.cross(u)
+			var hu: float=half.dot(u.abs())
+			var hv: float=half.dot(v.abs())
+			var hn: float=half.dot(n.abs())
+			var us: Array[float]=[-hu,-hu+r*0.18,-hu+r*0.5,-hu+r,hu-r,hu-r*0.5,hu-r*0.18,hu]
+			var vs: Array[float]=[-hv,-hv+r*0.18,-hv+r*0.5,-hv+r,hv-r,hv-r*0.5,hv-r*0.18,hv]
+			for i in range(7):
+				for j in range(7):
+					for ij in [Vector2i(i,j),Vector2i(i,j+1),Vector2i(i+1,j),Vector2i(i+1,j),Vector2i(i,j+1),Vector2i(i+1,j+1)]:
+						var fp: Vector3=n*hn+u*us[ij.x]+v*vs[ij.y]
+						var q := fp.clamp(-inner,inner)
+						var normal := (fp-q).normalized()
+						st.set_normal(normal)
+						st.set_uv(Vector2(float(ij.x)/7.0,float(ij.y)/7.0))
+						st.add_vertex(q+normal*r)
+	st.index()
+	return st.commit()
 
 func _sphere(n: String, p: Vector3, s: Vector3, m: Material, parent: Node3D = self) -> MeshInstance3D:
 	var b := SphereMesh.new()
@@ -262,6 +293,7 @@ func _make_window() -> void:
 func _curtain(side: int) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
 	var nx := 48
 	var ny := 32
 	for j in range(ny):
@@ -274,17 +306,19 @@ func _curtain(side: int) -> MeshInstance3D:
 				var width := 0.66+0.28*pow(abs(uv.y-0.52)*2.0,1.8)
 				var x: float = -0.925+side*(1.29+uv.x*width)
 				var y: float = 3.08-uv.y*2.98
-				var z := -3.23+0.085*sin(uv.x*TAU*6.0)+0.04*sin(uv.y*PI)
+				var z := -3.23+0.057*sin(uv.x*TAU*4.0+uv.y*0.5)+0.036*sin(uv.y*PI)
 				st.set_uv(uv)
 				st.add_vertex(Vector3(x,y,z))
+	st.index()
 	st.generate_normals()
 	return _mesh("VelvetCurtain",st.commit(),Vector3.ZERO,blue)
 
 func _pillow(n: String,p: Vector3,s: Vector3,m: Material) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var nu := 40
-	var nv := 20
+	st.set_smooth_group(0)
+	var nu := 64
+	var nv := 32
 	for j in range(nv):
 		for i in range(nu):
 			var a:=Vector2(float(i)/nu,float(j)/nv)
@@ -298,9 +332,10 @@ func _pillow(n: String,p: Vector3,s: Vector3,m: Material) -> MeshInstance3D:
 				var z: float = sin(phi)*sin(theta)
 				var y: float = cos(phi)
 				var pp := Vector3(signf(x)*pow(absf(x),0.46)*s.x/2,signf(y)*pow(absf(y),0.72)*s.y/2,signf(z)*pow(absf(z),0.48)*s.z/2)
-				pp.y += 0.009*sin(x*19.0+z*9.0)*sin(phi)
+				pp.y += 0.0025*sin(x*11.0+z*6.0)*sin(phi)
 				st.set_uv(uv)
 				st.add_vertex(pp)
+	st.index()
 	st.generate_normals()
 	return _mesh(n,st.commit(),p,m)
 
@@ -320,13 +355,13 @@ func _make_bed() -> void:
 		var x := bx-0.80+i*0.229
 		_pillow("HeadboardChannel",Vector3(x,1.17,-1.76),Vector3(0.232,1.19,0.18),upholstery)
 	for x in [bx-0.44,bx+0.44]:
-		var pillow := _pillow("LinenPillow",Vector3(x,0.98,-1.55),Vector3(0.83,0.22,0.53),linen)
+		var pillow := _pillow("LinenPillow",Vector3(x,0.98,-1.48),Vector3(0.83,0.22,0.53),linen)
 		pillow.rotation.y = (x-bx)*0.16
 	# Existing hero model, resting under the duvet. Model forward is +Z.
 	sleeper = HERO.instantiate() as Node3D
 	sleeper.name = "SleepingHero"
 	add_child(sleeper)
-	sleeper.position = Vector3(bx+0.24,0.96,-0.03)
+	sleeper.position = Vector3(bx+0.24,1.035,0.19)
 	sleeper.rotation.x = -PI/2
 	# Lie on back: rotate around X so face points upward and head goes toward headboard.
 	for node in sleeper.find_children("*","AnimationPlayer",true,false):
@@ -340,8 +375,9 @@ func _make_bed() -> void:
 func _blanket(bx: float,bz: float) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var nx := 66
-	var nz := 76
+	st.set_smooth_group(0)
+	var nx := 84
+	var nz := 88
 	for j in range(nz):
 		for i in range(nx):
 			var a:=Vector2(float(i)/nx,float(j)/nz)
@@ -349,19 +385,25 @@ func _blanket(bx: float,bz: float) -> void:
 			var c:=Vector2(float(i)/nx,float(j+1)/nz)
 			var d:=Vector2(float(i+1)/nx,float(j+1)/nz)
 			for uv in [a,c,b,b,c,d]:
-				var xx: float=(uv.x-0.5)*2.15
-				var zz: float=-1.33+uv.y*2.27
-				var edge: float=smoothstep(0.80,1.06,absf(xx))
-				var foot: float=smoothstep(0.78,1.0,uv.y)
-				var hump: float=0.31*exp(-pow((xx-0.24)/0.46,4.0))*smoothstep(0.0,0.13,uv.y)*(1.0-smoothstep(0.70,0.97,uv.y))
-				var folds: float=0.036*sin(xx*25.0+sin(zz*7.0)*1.8)+0.026*sin(zz*15.0+xx*9.0)+0.014*sin(zz*47.0-xx*22.0)
-				var yy: float=0.99+hump+folds-0.30*edge-0.24*foot
+				var xx: float=(uv.x-0.5)*2.13
+				# Neck edge leaves the head and pillow uncovered. One large soft body volume.
+				var zz: float=-1.24+uv.y*2.08
+				var edge: float=smoothstep(0.87,1.065,absf(xx))
+				var foot: float=smoothstep(0.86,1.0,uv.y)
+				var center: float=0.24
+				var width: float=0.54-0.18*smoothstep(0.48,0.93,uv.y)
+				var body: float=0.31*exp(-pow(absf(xx-center)/width,4.0))
+				var taper: float=0.65+0.35*sin(uv.y*PI)
+				var folds: float=0.014*sin(xx*14.0+sin(zz*4.0)*1.2)+0.007*sin(zz*12.0+xx*5.0)
+				var drape: float=0.014*sin(zz*21.0)*edge
+				var yy: float=0.96+body*taper+folds+drape-0.26*edge-0.22*foot
 				st.set_uv(uv)
 				st.add_vertex(Vector3(bx+xx,yy,zz))
+	st.index()
 	st.generate_normals()
 	_mesh("SculptedLinenDuvet",st.commit(),Vector3.ZERO,duvet)
-	# Folded throw at foot of bed.
-	_pillow("FoldedBlueThrow",Vector3(bx,0.98,0.64),Vector3(1.93,0.11,0.34),blue)
+	# folded throw lies across the foot, rather than floating across the blanket.
+	_pillow("FoldedBlueThrow",Vector3(bx,0.99,0.59),Vector3(1.87,0.07,0.28),blue)
 
 func _make_furniture() -> void:
 	var tx := 0.21
@@ -374,7 +416,7 @@ func _make_furniture() -> void:
 		_box("DrawerPull",Vector3(tx,y,tz+0.332),Vector3(0.13,0.026,0.045),brass)
 	_cylinder("LampBase",Vector3(tx,0.844,tz-0.13),0.115,0.042,brass)
 	_cylinder("LampStem",Vector3(tx,1.03,tz-0.13),0.024,0.37,brass)
-	var shade := _mat(Color("#e7caa1"),0.92,0.0,0.55)
+	var shade := _mat(Color("#e7caa1"),0.92,0.0,0.24)
 	_cylinder("LinenLampShade",Vector3(tx,1.26,tz-0.13),0.19,0.28,shade,0.125)
 	_cylinder("ShadeLowerTrim",Vector3(tx,1.12,tz-0.13),0.192,0.015,brass)
 	_make_book(Vector3(tx-0.10,0.844,tz+0.15))
@@ -452,7 +494,7 @@ func _make_light() -> void:
 	env.background_color = Color("#111a2b")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("#899db8")
-	env.ambient_light_energy = 0.43
+	env.ambient_light_energy = 0.18
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var world := WorldEnvironment.new()
 	world.environment = env
@@ -461,10 +503,10 @@ func _make_light() -> void:
 	var moon := SpotLight3D.new()
 	moon.name = "MoonlightThroughWindow"
 	moon.light_color = Color("#b0ccff")
-	moon.light_energy = 4.0
+	moon.light_energy = 0.72
 	moon.spot_range = 11.0
 	moon.spot_angle = 51.0
-	moon.spot_attenuation = 0.72
+	moon.spot_attenuation = 1.25
 	moon.shadow_enabled = true
 	add_child(moon)
 	moon.position = Vector3(-1.6,2.90,-4.35)
@@ -472,16 +514,16 @@ func _make_light() -> void:
 	lamp = OmniLight3D.new()
 	lamp.name = "WarmBedsideLight"
 	lamp.light_color = Color("#ffd0a0")
-	lamp.light_energy = 1.65
-	lamp.omni_range = 4.6
+	lamp.light_energy = 0.57
+	lamp.omni_range = 3.2
 	lamp.omni_attenuation = 1.25
-	lamp.shadow_enabled = true
+	lamp.shadow_enabled = false
 	add_child(lamp)
 	lamp.position = Vector3(0.21,1.08,-1.77)
 	# Faint bounce fill, no shadow cost.
 	var fill := OmniLight3D.new()
 	fill.light_color = Color("#b6c8ee")
-	fill.light_energy = 0.23
+	fill.light_energy = 0.08
 	fill.omni_range = 7.0
 	add_child(fill)
 	fill.position = Vector3(-1.4,2.0,1.1)
