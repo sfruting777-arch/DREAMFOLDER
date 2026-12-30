@@ -10,9 +10,19 @@ func run() -> void:
 	assert(current_scene.name=="StudioIntro")
 	assert(current_scene.video.stream != null)
 	assert(current_scene.video.is_playing())
-	print("PASS studio video started")
-	await create_timer(5.5).timeout
+	assert(current_scene.prepared_book.textures.size()==4)
+	assert(not current_scene.prepared_book.is_processing())
+	var studio=current_scene
+	var initial_book=studio.prepared_book
+	var started_usec: int=studio.clip_started_usec
+	if "--no-finished" in OS.get_cmdline_user_args():
+		studio.video.finished.disconnect(studio._go_book)
+	print("PASS studio video started with book already prepared")
+	while current_scene==studio and Time.get_ticks_usec()-started_usec<5000000:
+		await process_frame
 	assert(current_scene.name=="DreamIntro")
+	assert(current_scene==initial_book)
+	print("PASS warm book revealed within 5 s even without relying on video finished: ", (Time.get_ticks_usec()-started_usec)/1000000.0)
 	var book=current_scene
 	assert(book.continue_to_game)
 	book.set_process(false)
@@ -28,7 +38,8 @@ func run() -> void:
 	book._start(book.Stage.DIVING)
 	book._process(2.0)
 	book.set_process(true)
-	for i in range(600):
+	var deadline:=Time.get_ticks_msec()+15000
+	while Time.get_ticks_msec()<deadline:
 		await process_frame
 		if is_instance_valid(current_scene) and current_scene.name != "DreamIntro": break
 	assert(current_scene.name=="BridgeOfDreams")

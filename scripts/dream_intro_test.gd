@@ -4,6 +4,8 @@ signal intro_finished
 @export var continue_to_game := false
 const GAME_SCENE := "res://scenes/bridge.tscn"
 var game_transition_started := false
+var defer_game_preload := false
+var game_preload_requested := false
 
 const ART = preload("res://scripts/dream_intro_art.gd")
 const PAGE_SOUND = preload("res://assets/audio/sfx/archive_page.ogg")
@@ -90,7 +92,12 @@ func _ready() -> void:
 	add_child(cam)
 	cam.current = true
 	_reset()
-	if continue_to_game:
+	if continue_to_game and not defer_game_preload:
+		start_game_preload()
+
+func start_game_preload() -> void:
+	if continue_to_game and not game_preload_requested:
+		game_preload_requested=true
 		ResourceLoader.load_threaded_request(GAME_SCENE, "PackedScene")
 
 func _decode(encoded: String) -> ImageTexture:
@@ -334,12 +341,16 @@ func _process(delta: float) -> void:
 	clock+=delta
 	match stage:
 		Stage.CLOSED:
+			if defer_game_preload and clock>=1.0:
+				start_game_preload()
 			fade.color.a=1.0-_ease(clock/0.9)
 			_view(Vector3(W*.5,.14,0),_page_size(),.38-.10*_ease(clock/1.2))
 			ready_for_input=clock>.85
 			if ready_for_input:
 				_place_seal(Vector3(W*.5,.24,.38),0)
 		Stage.OPENING:
+			if defer_game_preload and clock>=0.2:
+				start_game_preload()
 			if clock>=1.25 and not narration_started:
 				narration_started=true
 				narration.play()
@@ -394,6 +405,7 @@ func _process(delta: float) -> void:
 
 func _enter_game() -> void:
 	if game_transition_started: return
+	start_game_preload()
 	var status := ResourceLoader.load_threaded_get_status(GAME_SCENE)
 	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return
 	game_transition_started=true
