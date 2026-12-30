@@ -1,6 +1,7 @@
 extends Node3D
 ## Independent native bedroom art/first-person prototype. No dependence on chapters.
 const HERO = preload("res://assets/hero/nomad.gltf")
+const PORTAL_PAGE_ART = preload("res://assets/bedroom_art/oracle_portal.jpg")
 var cam: Camera3D
 var yaw := 0.0
 var pitch := -0.055
@@ -894,16 +895,18 @@ func _make_book(p: Vector3) -> void:
 	_book_text("CoverEmblem","◇",Vector3(0.14,0.054,-0.09),0.00031,66,Color("#e2c58a"),opening_cover)
 	left_print=Node3D.new()
 	left_print.name="LeftPrintedPage"
-	book_root.add_child(left_print)
-	left_print.hide()
-	_page_border(left_print,-0.14,0.064,ink)
-	_book_text("InsideTitle","DREAMFOLDER",Vector3(-0.14,0.066,-0.135),0.00024,56,Color("#372718"),left_print)
-	# Printed still of the two original guardians activating the final portal.
-	var picture := _printed_art(preload("res://assets/bedroom_art/oracle_portal.jpg"),0.95)
+	# Print on the underside of the actual rotating cover/page block.
+	# It is part of the scene from the start and physically revealed by the hinge.
+	opening_cover.add_child(left_print)
+	left_print.rotation.z=PI
+	_page_border(left_print,-0.14,0.001,ink)
+	_book_text("InsideTitle","DREAMFOLDER",Vector3(-0.14,0.003,-0.135),0.00024,56,Color("#372718"),left_print)
+	var picture := _printed_art(PORTAL_PAGE_ART,0.95)
 	var plane := PlaneMesh.new()
 	plane.size=Vector2(0.218,0.191)
-	_mesh("PrintedPortalIllustration",plane,Vector3(-0.14,0.065,0.005),picture,left_print)
-	_book_text("ChapterCaption","The final dream",Vector3(-0.14,0.066,0.139),0.00021,40,Color("#372718"),left_print)
+	var printed:=_mesh("PrintedPortalIllustration",plane,Vector3(-0.14,0.002,0.005),picture,left_print)
+	printed.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_book_text("ChapterCaption","The final dream",Vector3(-0.14,0.003,0.139),0.00021,40,Color("#372718"),left_print)
 	_book_text("FinalWords","We never truly know\nwhere dreams end…\nand reality begins.",Vector3(0.14,0.048,-0.025),0.00037,48,Color("#2a2016"),book_root)
 	_book_text("FinalEnd","THE END",Vector3(0.14,0.048,0.105),0.00033,54,Color("#372718"),book_root)
 	turning_leaf = Node3D.new()
@@ -1090,10 +1093,8 @@ func _animate_ending(delta: float) -> void:
 			var k := smoothstep(1.45,3.0,t)
 			opening_cover.rotation.z=PI*k
 			cam.global_transform=ending_near.interpolate_with(open_pose,k)
-			left_print.visible=k>0.94
 		else:
 			opening_cover.rotation.z=PI
-			left_print.show()
 			cam.global_transform=open_pose
 			turn_waiting=true
 			turn_button.show()
