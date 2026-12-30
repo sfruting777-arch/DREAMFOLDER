@@ -836,7 +836,7 @@ func _make_furniture() -> void:
 	_cylinder("ReadingTableFoot",Vector3(-1.25,0.07,-2.40),0.24,0.08,wood)
 	_cylinder("ReadingTableStem",Vector3(-1.25,0.36,-2.40),0.055,0.57,wood)
 	_cylinder("ReadingTableTop",Vector3(-1.25,0.67,-2.40),0.29,0.06,wood)
-	_box("ReadingBook",Vector3(-1.25,0.73,-2.40),Vector3(0.25,0.045,0.18),blue)
+	_make_reading_book(Vector3(-1.25,0.70,-2.40))
 	blocked.append(Rect2(-1.58,-2.73,0.66,0.66))
 	# Dresser, framed art, stacked books by the door.
 	_box("Dresser",Vector3(-2.92,0.54,1.26),Vector3(0.56,1.0,1.42),wood)
@@ -863,6 +863,28 @@ func _make_furniture() -> void:
 		var art := _printed_art([preload("res://assets/bedroom_art/solar_engine.jpg"),preload("res://assets/bedroom_art/sky_garden.jpg")][i],0.72)
 		var framed := _mesh("DreamWorldPainting%d" % i,artwork,Vector3(3.082,2.05,0.18+i*0.96),art)
 		framed.rotation.y=-PI/2
+
+func _make_reading_book(p: Vector3) -> void:
+	# Quiet easter egg: an ordinary closed book on the reading table.
+	var reading:=Node3D.new()
+	reading.name="ReadingBook"
+	add_child(reading)
+	reading.position=p
+	reading.rotation.y=PI/2.0
+	var leather:=_mat(Color("#29486d"),0.82)
+	var pages:=_mat(Color("#d9c9ad"),0.92)
+	var lettering:=_mat(Color("#bd9958"),0.72)
+	lettering.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mesh("ReadingBackCover",_rounded_box(Vector3(0.18,0.007,0.25),0.003),Vector3(0,0.0035,0),leather,reading)
+	_box("ReadingPages",Vector3(0.002,0.0225,0),Vector3(0.171,0.033,0.241),pages,reading)
+	_mesh("ReadingFrontCover",_rounded_box(Vector3(0.18,0.007,0.25),0.003),Vector3(0,0.0415,0),leather,reading)
+	_mesh("ReadingSpine",_rounded_box(Vector3(0.012,0.045,0.25),0.004),Vector3(-0.087,0.0225,0),leather,reading)
+	for x in [-0.075,0.075]:
+		_box("ReadingGoldRule",Vector3(x,0.0455,0),Vector3(0.0009,0.0008,0.218),lettering,reading)
+	for z in [-0.109,0.109]:
+		_box("ReadingGoldRule",Vector3(0,0.0455,z),Vector3(0.151,0.0008,0.0009),lettering,reading)
+	_book_text("ReadingBookInscription","Some dreams\nremember us.",Vector3(0,0.046,0.009),0.00036,48,Color("#e1c080"),reading)
+	_book_text("ReadingBookEmblem","◇",Vector3(0,0.046,-0.063),0.00028,48,Color("#d8b36e"),reading)
 
 func _printed_art(tex: Texture2D, brightness: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
