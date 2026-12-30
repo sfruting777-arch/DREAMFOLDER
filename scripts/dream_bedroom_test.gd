@@ -10,8 +10,6 @@ var move_id := -1
 var look_id := -1
 var move_origin := Vector2.ZERO
 var move_vector := Vector2.ZERO
-var joystick: Control
-var knob: Panel
 var curtains: Array[MeshInstance3D] = []
 var sleeper: Node3D
 var lamp: OmniLight3D
@@ -1113,30 +1111,6 @@ func _make_ui() -> void:
 	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	hint.position += Vector2(14,-36)
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	joystick = Control.new()
-	joystick.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	canvas.add_child(joystick)
-	joystick.visible = false
-	var circle := Panel.new()
-	var circle_style := StyleBoxFlat.new()
-	circle_style.bg_color = Color(0.05,0.07,0.09,0.22)
-	circle_style.border_color = Color(1,1,1,0.30)
-	circle_style.set_border_width_all(2)
-	circle_style.set_corner_radius_all(60)
-	circle.add_theme_stylebox_override("panel",circle_style)
-	circle.size = Vector2(120,120)
-	circle.position = -circle.size/2
-	circle.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	joystick.add_child(circle)
-	knob = Panel.new()
-	var knob_style := StyleBoxFlat.new()
-	knob_style.bg_color = Color(1,1,1,0.35)
-	knob_style.set_corner_radius_all(24)
-	knob.add_theme_stylebox_override("panel",knob_style)
-	knob.size = Vector2(48,48)
-	knob.position = -knob.size/2
-	knob.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	joystick.add_child(knob)
 	interact=BookSeal.new()
 	interact.name="BookInteractionSeal"
 	interact.flat=true
@@ -1213,7 +1187,6 @@ func _begin_ending() -> void:
 	move_id=-1
 	look_id=-1
 	move_vector=Vector2.ZERO
-	joystick.hide()
 	interact.hide()
 	fps_label.hide()
 	controls_hint.hide()
@@ -1296,23 +1269,18 @@ func _input(event: InputEvent) -> void:
 			if e.position.x < get_viewport().get_visible_rect().size.x*0.48 and move_id < 0:
 				move_id=e.index
 				move_origin=e.position
-				joystick.position=move_origin
-				knob.position=-knob.size/2
-				joystick.visible=true
 			elif look_id < 0:
 				look_id=e.index
 		else:
 			if e.index==move_id:
 				move_id=-1
 				move_vector=Vector2.ZERO
-				joystick.visible=false
 			if e.index==look_id:
 				look_id=-1
 	elif event is InputEventScreenDrag:
 		var e := event as InputEventScreenDrag
 		if e.index==move_id:
 			move_vector=((e.position-move_origin)/60.0).limit_length()
-			knob.position=move_vector*40.0-knob.size/2
 		elif e.index==look_id:
 			_look(e.relative)
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
