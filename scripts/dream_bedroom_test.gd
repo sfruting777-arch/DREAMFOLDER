@@ -651,6 +651,22 @@ void fragment(){
 	var cotton := _mat(Color("#eeeae2"),0.94)
 	_pillow("WhiteCottonTshirt",Vector3(bx+0.24,1.008,-1.04),Vector3(0.50,0.23,0.63),cotton)
 
+func _duvet_point(bx: float, uv: Vector2) -> Vector3:
+	var xx: float=(uv.x-0.5)*2.13
+	# Pull the blanket up around the neck, leaving the chin, mouth and hair visible.
+	var neck_zone: float=exp(-pow(absf(xx-0.24)/0.40,4.0))
+	var zz: float=-1.10+uv.y*1.91-0.248*neck_zone*(1.0-uv.y)
+	var edge: float=smoothstep(0.87,1.065,absf(xx))
+	var foot: float=smoothstep(0.86,1.0,uv.y)
+	var width: float=0.49-0.12*smoothstep(0.48,0.93,uv.y)
+	var body: float=0.25*exp(-pow(absf(xx-0.24)/width,2.8))
+	var taper: float=0.95-0.42*smoothstep(0.38,0.98,uv.y)
+	var folds: float=0.009*sin(xx*12.0+sin(zz*4.0)*1.2)+0.006*sin(zz*9.0+xx*5.0)
+	var drape: float=0.014*sin(zz*21.0)*edge
+	var neckline: float=0.018*exp(-pow(uv.y/0.040,2.0))+0.016*exp(-pow((uv.y-0.045)/0.025,2.0))
+	var yy: float=0.96+body*(taper+neckline*3.5)+folds+drape-0.26*edge-0.22*foot
+	return Vector3(bx+xx,yy,zz)
+
 func _blanket(bx: float,bz: float) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -664,25 +680,92 @@ func _blanket(bx: float,bz: float) -> void:
 			var c:=Vector2(float(i)/nx,float(j+1)/nz)
 			var d:=Vector2(float(i+1)/nx,float(j+1)/nz)
 			for uv in [a,c,b,b,c,d]:
-				var xx: float=(uv.x-0.5)*2.13
-				# Neck edge leaves the head and pillow uncovered. One large soft body volume.
-				var zz: float=-1.10+uv.y*1.91-0.19*exp(-pow(absf(xx-0.24)/0.40,4.0))*(1.0-uv.y)
-				var edge: float=smoothstep(0.87,1.065,absf(xx))
-				var foot: float=smoothstep(0.86,1.0,uv.y)
-				var center: float=0.24
-				var width: float=0.49-0.12*smoothstep(0.48,0.93,uv.y)
-				var body: float=0.25*exp(-pow(absf(xx-center)/width,2.8))
-				var taper: float=0.95-0.42*smoothstep(0.38,0.98,uv.y)
-				var folds: float=0.009*sin(xx*12.0+sin(zz*4.0)*1.2)+0.006*sin(zz*9.0+xx*5.0)
-				var drape: float=0.014*sin(zz*21.0)*edge
-				var neckline: float=-0.075*exp(-pow(uv.y/0.085,2.0))+0.021*exp(-pow((uv.y-0.045)/0.025,2.0))
-				var yy: float=0.96+body*(taper+neckline*3.5)+folds+drape-0.26*edge-0.22*foot
 				st.set_uv(uv)
-				st.add_vertex(Vector3(bx+xx,yy,zz))
+				st.add_vertex(_duvet_point(bx,uv))
+	# The folded upper hem has real thickness; conceals the cut edge of the neck
+	# when seen from the bedside, without putting a second object on the face.
+	for i in range(nx):
+		var u0:=float(i)/nx
+		var u1:=float(i+1)/nx
+		for j in range(6):
+			var r0:=float(j)/6.0
+			var r1:=float(j+1)/6.0
+			for uv in [Vector2(u0,r0),Vector2(u1,r0),Vector2(u0,r1),Vector2(u1,r0),Vector2(u1,r1),Vector2(u0,r1)]:
+				var top:=_duvet_point(bx,Vector2(uv.x,0.0))
+				var neck:=exp(-pow(absf((uv.x-0.5)*2.13-0.24)/0.38,4.0))
+				var thickness:=0.040+0.143*neck
+				var pos:=top+Vector3(0,-thickness*uv.y,-0.015*sin(uv.y*PI)+0.026*uv.y)
+				st.set_uv(Vector2(uv.x,0.0))
+				st.add_vertex(pos)
 	st.index()
 	st.generate_normals()
 	_mesh("SculptedLinenDuvet",st.commit(),Vector3.ZERO,duvet)
-	# Remove intersecting throw; the continuous duvet drapes naturally.
+
+func _glass_profile(profile: Array[Vector2]) -> ArrayMesh:
+	# Revolved glass cross-section including thick base, lip and inner wall.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(0)
+	var sides:=64
+	for j in range(profile.size()-1):
+		for i in range(sides):
+			for ij in [Vector2i(i,j),Vector2i(i+1,j),Vector2i(i,j+1),Vector2i(i+1,j),Vector2i(i+1,j+1),Vector2i(i,j+1)]:
+				var angle:=TAU*float(ij.x)/sides
+				var q:=profile[ij.y]
+				st.set_uv(Vector2(float(ij.x)/sides,float(ij.y)/(profile.size()-1)))
+				st.add_vertex(Vector3(q.x*cos(angle),q.y,q.x*sin(angle)))
+	st.index()
+	st.generate_normals()
+	return st.commit()
+
+func _make_water_glass(p: Vector3) -> void:
+	# Clear glass without screen-reading refraction (mobile friendly).
+	var glass_shader:=Shader.new()
+	glass_shader.code="""
+shader_type spatial;
+render_mode blend_mix,depth_draw_never,cull_disabled;
+void fragment(){
+ float facing=abs(dot(normalize(NORMAL),normalize(VIEW)));
+ float fresnel=pow(1.0-facing,2.2);
+ float rim=smoothstep(0.28,0.42,UV.y)*(1.0-smoothstep(0.58,0.73,UV.y));
+ float stripe=pow(0.5+0.5*cos(UV.x*6.283-1.2),40.0);
+ ALBEDO=mix(vec3(0.55,0.72,0.77),vec3(0.97,0.91,0.79),stripe*0.55);
+ ROUGHNESS=0.10; SPECULAR=0.85;
+ ALPHA=clamp(0.095+fresnel*0.48+rim*0.11+stripe*0.18,0.0,0.80);
+}
+"""
+	var glass:=ShaderMaterial.new()
+	glass.shader=glass_shader
+	var profile: Array[Vector2]=[Vector2(0,0),Vector2(0.042,0),Vector2(0.048,0.005),Vector2(0.053,0.137),Vector2(0.0525,0.140),Vector2(0.0495,0.140),Vector2(0.049,0.136),Vector2(0.044,0.012),Vector2(0,0.012)]
+	var vessel:=_mesh("WaterGlass",_glass_profile(profile),p,glass)
+	vessel.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var water_shader:=Shader.new()
+	water_shader.code="""
+shader_type spatial;
+render_mode blend_mix,depth_draw_never,cull_disabled;
+varying vec3 local_pos;
+void vertex(){local_pos=VERTEX;}
+void fragment(){
+ float surface=smoothstep(0.46,0.75,UV.y);
+ float facing=abs(dot(normalize(NORMAL),normalize(VIEW)));
+ float fresnel=pow(1.0-facing,3.0);
+ float a=sin(local_pos.x*155.0+local_pos.z*98.0+TIME*0.8);
+ float b=cos(local_pos.z*128.0-local_pos.x*114.0-TIME*0.57);
+ NORMAL=normalize(NORMAL+vec3(a*0.012,b*0.012,0.0)*surface);
+ ALBEDO=mix(vec3(0.27,0.47,0.55),vec3(0.68,0.80,0.84),fresnel*0.7+surface*0.14);
+ ROUGHNESS=0.085; SPECULAR=0.91;
+ ALPHA=0.15+surface*0.24+fresnel*0.36;
+}
+"""
+	var water:=ShaderMaterial.new()
+	water.shader=water_shader
+	# The top surface is 36 mm below the lip with a slightly curved meniscus.
+	var water_profile: Array[Vector2]=[Vector2(0,0.013),Vector2(0.0438,0.013),Vector2(0.0473,0.104),Vector2(0.046,0.102),Vector2(0.043,0.101),Vector2(0,0.101)]
+	var fill:=_mesh("WaterFill",_glass_profile(water_profile),p,water)
+	fill.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Draw both transparent shells explicitly in order.
+	water.render_priority=0
+	glass.render_priority=1
 
 func _make_furniture() -> void:
 	var tx := 0.58
@@ -699,9 +782,7 @@ func _make_furniture() -> void:
 	_cylinder("LinenLampShade",Vector3(tx,1.26,tz-0.13),0.19,0.28,shade,0.125)
 	_cylinder("ShadeLowerTrim",Vector3(tx,1.12,tz-0.13),0.192,0.015,brass)
 
-	# Water glass, opaque tinted glass approximation avoids expensive screen refraction.
-	var glass := _mat(Color("#9bb7c3"),0.16,0.15)
-	_cylinder("WaterGlass",Vector3(tx+0.19,0.91,tz+0.13),0.048,0.14,glass,0.053)
+	_make_water_glass(Vector3(tx+0.19,0.8275,tz+0.13))
 	blocked.append(Rect2(tx-0.38,tz-0.38,0.76,0.76))
 	# Reading chair by the window.
 	var chair := Vector3(-2.18,0,-2.12)
