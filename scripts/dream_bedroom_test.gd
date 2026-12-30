@@ -2,6 +2,7 @@ extends Node3D
 ## Independent native bedroom art/first-person prototype. No dependence on chapters.
 const HERO = preload("res://assets/hero/nomad.gltf")
 const PORTAL_PAGE_ART = preload("res://assets/bedroom_art/oracle_portal.jpg")
+@export var portal_preview := false
 var cam: Camera3D
 var yaw := 0.0
 var pitch := -0.055
@@ -180,6 +181,14 @@ func _ready() -> void:
 	_make_furniture()
 	_make_light()
 	_make_player()
+	if portal_preview:
+		# Same bedroom, but a composed view from its entrance and no controls/UI.
+		cam.position = Vector3(0.0,1.70,2.92)
+		cam.fov = 60.0
+		cam.look_at(Vector3(0.15,1.36,-2.55))
+		set_process(false)
+		set_process_input(false)
+		return
 	_make_ui()
 	if OS.has_feature("editor") and "--bedroom-smoke" in OS.get_cmdline_user_args():
 		print("BEDROOM_READY ", get_child_count())

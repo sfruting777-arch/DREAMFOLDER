@@ -20,6 +20,9 @@ var covers: Array[Node3D]=[]
 var closed_pages: MeshInstance3D
 var portal: MeshInstance3D
 var portal_mat: ShaderMaterial
+var room_capture: SubViewport
+var room_capture_started := false
+var room_capture_ready := false
 var book_target:=Vector3.ZERO
 var book_emerge:=Vector3.ZERO
 var portal_ready:=false
@@ -206,7 +209,7 @@ func make_book() -> void:
 	portal_mat.shader.code="""shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 uniform float reveal=0.0;
-uniform sampler2D room_view : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D room_view : source_color, filter_linear, repeat_disable;
 float hash(vec2 p){
 	return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
 }
@@ -219,7 +222,10 @@ void fragment(){
 	float aperture=1.0-smoothstep(reveal*1.48-0.14,reveal*1.48+0.04,radius);
 	float border=smoothstep(0.76,0.99,max(abs(p.x),abs(p.y)));
 	float wave=0.5+0.5*sin(14.0*p.y+5.0*p.x-TIME*0.75);
-	vec2 shimmer=vec2(sin(p.y*18.0+TIME*0.9),cos(p.x*17.0-TIME*0.8))*0.005*border;
+	vec2 shimmer=vec2(
+		sin(p.y*12.0+p.x*2.0-TIME*0.85)+0.35*sin(p.y*21.0+TIME*0.52),
+		cos(p.x*11.0-p.y*3.0+TIME*0.68)
+	)*(0.0035+0.008*border);
 	vec3 room=texture(room_view,clamp(UV+shimmer,vec2(0.0),vec2(1.0))).rgb;
 	float veil=0.07*(0.5+0.5*sin(p.x*6.0+p.y*7.0+TIME*0.35))*border;
 	vec3 dusk=mix(room,vec3(0.045,0.10,0.18),veil);
@@ -238,6 +244,31 @@ void fragment(){
 	portal.material_override=portal_mat
 	book.add_child(portal)
 	portal.hide()
+
+# Capture the actual completed bedroom well before the book opens. Its world
+# and camera are independent, and the texture stays frozen after one render.
+func _prepare_room_preview() -> void:
+	if not is_inside_tree(): return
+	var bedroom := load("res://scenes/dream_bedroom_test.tscn") as PackedScene
+	if bedroom == null: return
+	room_capture = SubViewport.new()
+	room_capture.name = "BedroomPortalCapture"
+	room_capture.size = Vector2i(640,563)
+	room_capture.own_world_3d = true
+	room_capture.gui_disable_input = true
+	room_capture.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(room_capture)
+	var room := bedroom.instantiate()
+	room.set("portal_preview", true)
+	room_capture.add_child(room)
+	room_capture.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# Headless checks validate the scene and wiring, not the actual GPU frame.
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+	if not is_instance_valid(room_capture): return
+	room_capture.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	portal_mat.set_shader_parameter("room_view",room_capture.get_texture())
+	room_capture_ready = true
 
 func beam(index: int,start: Vector3,finish: Vector3,amount: float,width: float) -> void:
 	var node:=beams[index]
@@ -259,6 +290,10 @@ func beam(index: int,start: Vector3,finish: Vector3,amount: float,width: float) 
 
 func advance(t: float,solar_world: Vector3,signs: Array[Vector3],clock_world: Vector3) -> void:
 	phase=t
+	# The ritual gives us many seconds before the portal becomes visible.
+	if not room_capture_started:
+		room_capture_started = true
+		call_deferred("_prepare_room_preview")
 	var solar:=to_local(solar_world)
 	var clock_pos:=to_local(clock_world)
 	var in_power:=smoothstep(SOLAR_START,SOLAR_ARRIVE,t)
