@@ -2,14 +2,14 @@ name: DREAMFOLDER Web
 
 on:
   push:
-    branches: [web-auto-test]
+    branches: [web-auto-test, release-web-recovery]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: dreamfolder-web-itch
+  group: dreamfolder-web-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -145,6 +145,16 @@ jobs:
           (root / "index.pck").unlink()
           PY
           du -h "$RUNNER_TEMP/web/"*
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "web"
+          print("Total exported bytes:", sum(p.stat().st_size for p in root.rglob("*") if p.is_file()))
+          with zipfile.ZipFile(root / "index.zip") as archive:
+              print("Top 25 resource entries by compressed size (bytes):")
+              for item in sorted(archive.infolist(), key=lambda x: x.compress_size, reverse=True)[:25]:
+                  print(f"{item.compress_size:>12} compressed | {item.file_size:>12} raw | {item.filename}")
+          PY
       - name: Archive web build for verification
         uses: actions/upload-artifact@v4
         with:
