@@ -1271,6 +1271,8 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	gravity.web_loading_profile=web_loading_profile
 	gravity.position=Vector3(0,0,-380.0)
 	gravity.diagnostic_stage.connect(set_web_loading_caption)
+	# Build while hidden so the renderer does not draw partial worlds.
+	if web_loading_profile: gravity.hide()
 	add_child(gravity)
 	if not gravity.load_complete: await gravity.loading_completed
 	if light_preview and not gravity.prepare_light_preview():
@@ -1305,6 +1307,18 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	title_label.text="D R E A M F O L D E R   /   I I"
 	chapter_one_button.show()
 	hint.text=gravity.hint_text(player.global_position)
+	if web_loading_profile:
+		set_web_loading_caption("II • 9A/9 First render: dark world")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		gravity.upper.hide()
+		gravity.show()
+		await get_tree().create_timer(0.65).timeout
+		set_web_loading_caption("II • 9B/9 First render: upper world")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		gravity.upper.show()
+		await get_tree().create_timer(0.65).timeout
 	set_web_loading_caption("")
 	gravity_loading=false
 

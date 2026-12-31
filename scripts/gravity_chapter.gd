@@ -208,7 +208,7 @@ func show_diagnostic_stage(message: String) -> void:
 
 func _ready() -> void:
 	name = "GravityChapter"
-	if web_loading_profile: await show_diagnostic_stage("II • 1/7 Materials")
+	if web_loading_profile: await show_diagnostic_stage("II • 1/9 Materials")
 	stone_mat=ShaderMaterial.new()
 	stone_mat.shader=CITY_SHADER
 	cyan_mat=StandardMaterial3D.new()
@@ -560,7 +560,7 @@ void fragment() {
 	foliage_mat.vertex_color_use_as_albedo=true
 	foliage_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 	foliage_mat.roughness=0.92
-	if web_loading_profile: await show_diagnostic_stage("II • 2/7 Lighting")
+	if web_loading_profile: await show_diagnostic_stage("II • 2/9 Lighting")
 	build_lighting()
 	world_pivot=Node3D.new()
 	add_child(world_pivot)
@@ -572,25 +572,30 @@ void fragment() {
 	world_pivot.add_child(upper)
 	upper.position.y=WORLD_HEIGHT*0.5
 	upper.rotation.z=PI
-	if web_loading_profile: await show_diagnostic_stage("II • 3/7 Dark world")
+	if web_loading_profile: await show_diagnostic_stage("II • 3/9 Dark world")
 	build_lower()
 	build_gravity_puzzle()
-	if web_loading_profile: await show_diagnostic_stage("II • 4/7 Upper world")
+	if web_loading_profile: await show_diagnostic_stage("II • 4/9 Upper world")
 	build_upper()
-	if web_loading_profile: await show_diagnostic_stage("II • 5/7 Landscape and sky")
+	if web_loading_profile: await show_diagnostic_stage("II • 5/9 Landscape and sky")
 	# The day gardens are not needed on the dark entry route.
 	if not web_loading_profile: build_day_gardens()
 	build_day_vista(mineral_map)
 	build_clouds()
-	if web_loading_profile: await show_diagnostic_stage("II • 6/7 Cosmos and mist")
+	if web_loading_profile: await show_diagnostic_stage("II • 6/9 Cosmos and mist")
 	build_cosmos()
 	if web_loading_profile: await get_tree().process_frame
 	build_abyss_mist(mineral_map)
 	build_abyss_dressing()
-	if web_loading_profile: await show_diagnostic_stage("II • 7/7 Meshes and final render")
-	flush_batches()
+	if web_loading_profile:
+		await show_diagnostic_stage("II • 7/9 Uploading geometry")
+		await flush_batches(true)
+		await show_diagnostic_stage("II • 8/9 Lighting and materials")
+	else:
+		flush_batches()
 	set_light(0.0)
 	update_wake(0.0)
+	if web_loading_profile: await get_tree().process_frame
 	load_complete=true
 	loading_completed.emit()
 
@@ -652,7 +657,8 @@ func build_lighting() -> void:
 	# suppress the procedural sky's second, unrelated solar disk.
 	sun.sky_mode=DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	sun.rotation_degrees=DARK_LIGHT_ROTATION
-	sun.shadow_enabled=true
+	# Diagnostic: isolate the first WebGL render from directional shadow passes.
+	sun.shadow_enabled=not web_loading_profile
 	sun.directional_shadow_max_distance=125.0
 	sun.directional_shadow_split_1=0.09
 	sun.directional_shadow_split_2=0.26
@@ -749,9 +755,15 @@ func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float
 	if collecting_loose:
 		loose_entries.append([parent,item])
 
-func flush_batches() -> void:
+func flush_batches(incremental: bool=false) -> void:
 	var leaf_mesh:=GARDEN.leaf_cluster(723,125,false)
-	for data in batches.values():
+	var unit:=BoxMesh.new()
+	unit.size=Vector3.ONE
+	var keys:=batches.keys()
+	var completed:=0
+	var total:=keys.size()
+	for key in keys:
+		var data: Array=batches[key]
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
 		mm.use_colors=true
@@ -767,8 +779,6 @@ func flush_batches() -> void:
 		elif kind in [7,10]:
 			mm.mesh=floor_mesh
 		else:
-			var unit:=BoxMesh.new()
-			unit.size=Vector3.ONE
 			mm.mesh=unit
 		mm.instance_count=data[2].size()
 		for i in range(mm.instance_count):
@@ -776,6 +786,7 @@ func flush_batches() -> void:
 			mm.set_instance_transform(i,item[0])
 			mm.set_instance_color(i,item[1])
 			mm.set_instance_custom_data(i,Color(item[2],0,0,1))
+			if incremental and i>0 and i%512==0: await get_tree().process_frame
 		var mesh:=MultiMeshInstance3D.new()
 		mesh.multimesh=mm
 		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind in [3,5,6,8,9] else stone_mat)))
@@ -797,6 +808,11 @@ func flush_batches() -> void:
 		data[0].add_child(mesh)
 		if (data[0]==lower or lower.is_ancestor_of(data[0])) and mesh.material_override in [ruin_mat,fragment_mat,floor_mat]:
 			lower_skyline_batches.append([mesh,mesh.material_override,mesh.cast_shadow])
+		batches.erase(key)
+		completed+=1
+		if incremental and (completed%8==0 or completed==total):
+			diagnostic_stage.emit("II • 7/9 Geometry %d/%d" % [completed,total])
+			await get_tree().process_frame
 	batches.clear()
 
 func tile_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3) -> void:
