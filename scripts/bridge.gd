@@ -6,10 +6,10 @@ const SKY = preload("res://shaders/dream_sky.gdshader")
 const CLOUDS = preload("res://shaders/clouds.gdshader")
 const CLOUD_SPRITES = preload("res://scripts/cloud_sprites.gd")
 const CUMULUS = preload("res://shaders/cumulus.gdshader")
-const GUARDIAN_01 = preload("res://assets/statues/guardian_01.glb")
-const GUARDIAN_02 = preload("res://assets/statues/guardian_02.glb")
-const GUARDIAN_03 = preload("res://assets/statues/guardian_03.glb")
-const GUARDIAN_04 = preload("res://assets/statues/guardian_04.glb")
+const GUARDIAN_01 = "res://assets/statues/guardian_01.glb"
+const GUARDIAN_02 = "res://assets/statues/guardian_02.glb"
+const GUARDIAN_03 = "res://assets/statues/guardian_03.glb"
+const GUARDIAN_04 = "res://assets/statues/guardian_04.glb"
 const NOMAD = preload("res://assets/hero/nomad.gltf")
 const NOMAD_EXTRA_MOVES = preload("res://assets/hero/nomad_extra_moves.tres")
 const FOLD_SEAL = preload("res://scripts/fold_seal.gd")
@@ -116,7 +116,10 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		web_touch.configure()
 		get_window().size_changed.connect(clear_touch_state)
-	build_first_chapter()
+	if start_in_gravity and web_loading_profile:
+		chapter_one_released=true
+	else:
+		build_first_chapter()
 	build_player()
 	build_hud()
 	scene_audio = SCENE_AUDIO.new()
@@ -399,7 +402,7 @@ func deck(start_z: float, end_z: float) -> void:
 
 func build_statues() -> void:
 	# Four unique guardians at a 20 m interval.
-	var models: Array[PackedScene] = [GUARDIAN_01, GUARDIAN_02, GUARDIAN_03, GUARDIAN_04]
+	var models: Array[PackedScene] = [load(GUARDIAN_01) as PackedScene, load(GUARDIAN_02) as PackedScene, load(GUARDIAN_03) as PackedScene, load(GUARDIAN_04) as PackedScene]
 	var names := ["Guardian01_Gravity", "Guardian02_Time", "Guardian03_Space", "Guardian04_Infinity"]
 	for i in range(models.size()):
 		var base := Node3D.new()
@@ -1267,6 +1270,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	gravity=GRAVITY_CHAPTER.new()
 	gravity.web_loading_profile=web_loading_profile
 	gravity.position=Vector3(0,0,-380.0)
+	gravity.diagnostic_stage.connect(set_web_loading_caption)
 	add_child(gravity)
 	if not gravity.load_complete: await gravity.loading_completed
 	if light_preview and not gravity.prepare_light_preview():

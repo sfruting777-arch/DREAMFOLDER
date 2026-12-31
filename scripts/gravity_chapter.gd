@@ -191,6 +191,7 @@ var elapsed := 0.0
 var web_loading_profile := false
 var load_complete := false
 signal loading_completed
+signal diagnostic_stage(message: String)
 var web_garden_step := 0
 var web_garden_delay := 0.0
 var stage := 0
@@ -199,8 +200,15 @@ var age := 0.0
 var flipped := false
 var flip_start := Vector3.ZERO
 
+func show_diagnostic_stage(message: String) -> void:
+	print("[Chapter II diagnostic] ", message)
+	diagnostic_stage.emit(message)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
 func _ready() -> void:
 	name = "GravityChapter"
+	if web_loading_profile: await show_diagnostic_stage("II • 1/7 Materials")
 	stone_mat=ShaderMaterial.new()
 	stone_mat.shader=CITY_SHADER
 	cyan_mat=StandardMaterial3D.new()
@@ -552,6 +560,7 @@ void fragment() {
 	foliage_mat.vertex_color_use_as_albedo=true
 	foliage_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 	foliage_mat.roughness=0.92
+	if web_loading_profile: await show_diagnostic_stage("II • 2/7 Lighting")
 	build_lighting()
 	world_pivot=Node3D.new()
 	add_child(world_pivot)
@@ -563,21 +572,22 @@ void fragment() {
 	world_pivot.add_child(upper)
 	upper.position.y=WORLD_HEIGHT*0.5
 	upper.rotation.z=PI
+	if web_loading_profile: await show_diagnostic_stage("II • 3/7 Dark world")
 	build_lower()
 	build_gravity_puzzle()
-	if web_loading_profile: await get_tree().process_frame
+	if web_loading_profile: await show_diagnostic_stage("II • 4/7 Upper world")
 	build_upper()
-	if web_loading_profile: await get_tree().process_frame
+	if web_loading_profile: await show_diagnostic_stage("II • 5/7 Landscape and sky")
 	# The day gardens are not needed on the dark entry route.
 	if not web_loading_profile: build_day_gardens()
 	build_day_vista(mineral_map)
 	build_clouds()
-	if web_loading_profile: await get_tree().process_frame
+	if web_loading_profile: await show_diagnostic_stage("II • 6/7 Cosmos and mist")
 	build_cosmos()
 	if web_loading_profile: await get_tree().process_frame
 	build_abyss_mist(mineral_map)
 	build_abyss_dressing()
-	if web_loading_profile: await get_tree().process_frame
+	if web_loading_profile: await show_diagnostic_stage("II • 7/7 Meshes and final render")
 	flush_batches()
 	set_light(0.0)
 	update_wake(0.0)
