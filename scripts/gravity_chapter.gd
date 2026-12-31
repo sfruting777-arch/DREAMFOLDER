@@ -192,6 +192,7 @@ var web_loading_profile := false
 var load_complete := false
 signal loading_completed
 signal diagnostic_stage(message: String)
+var diagnostic_dark_only := false
 var web_garden_step := 0
 var web_garden_delay := 0.0
 var stage := 0
@@ -755,8 +756,38 @@ func add_piece(parent: Node3D,p: Vector3,size: Vector3,tint: Color,finish: float
 	if collecting_loose:
 		loose_entries.append([parent,item])
 
+func fill_instance_buffer(items: Array) -> PackedFloat32Array:
+	var buf:=PackedFloat32Array()
+	buf.resize(items.size()*20)
+	for i in range(items.size()):
+		var item: Array=items[i]
+		var t: Transform3D=item[0]
+		var c: Color=item[1]
+		var base:=i*20
+		buf[base]=t.basis.x.x
+		buf[base+1]=t.basis.y.x
+		buf[base+2]=t.basis.z.x
+		buf[base+3]=t.origin.x
+		buf[base+4]=t.basis.x.y
+		buf[base+5]=t.basis.y.y
+		buf[base+6]=t.basis.z.y
+		buf[base+7]=t.origin.y
+		buf[base+8]=t.basis.x.z
+		buf[base+9]=t.basis.y.z
+		buf[base+10]=t.basis.z.z
+		buf[base+11]=t.origin.z
+		buf[base+12]=c.r
+		buf[base+13]=c.g
+		buf[base+14]=c.b
+		buf[base+15]=c.a
+		buf[base+16]=float(item[2])
+		buf[base+17]=0.0
+		buf[base+18]=0.0
+		buf[base+19]=1.0
+	return buf
+
 func flush_batches(incremental: bool=false) -> void:
-	var leaf_mesh:=GARDEN.leaf_cluster(723,125,false)
+	var leaf_mesh: ArrayMesh
 	var unit:=BoxMesh.new()
 	unit.size=Vector3.ONE
 	var keys:=batches.keys()
@@ -764,6 +795,12 @@ func flush_batches(incremental: bool=false) -> void:
 	var total:=keys.size()
 	for key in keys:
 		var data: Array=batches[key]
+		if incremental and diagnostic_dark_only and (data[0]==upper or upper.is_ancestor_of(data[0])):
+			batches.erase(key)
+			completed+=1
+			continue
+		if incremental and completed%4==0:
+			await show_diagnostic_stage("II • 7/9 Batch %d/%d (%d pieces)" % [completed+1,total,data[2].size()])
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
 		mm.use_colors=true
@@ -773,6 +810,7 @@ func flush_batches(incremental: bool=false) -> void:
 		if detached and kind in [0,3,6]:
 			mm.mesh=fragment_mesh
 		elif kind==2:
+			if leaf_mesh==null: leaf_mesh=GARDEN.leaf_cluster(723,125,false)
 			mm.mesh=leaf_mesh
 		elif kind in [5,8,9]:
 			mm.mesh=rock_variants[0 if kind==5 else kind-7]
@@ -781,12 +819,14 @@ func flush_batches(incremental: bool=false) -> void:
 		else:
 			mm.mesh=unit
 		mm.instance_count=data[2].size()
-		for i in range(mm.instance_count):
-			var item: Array=data[2][i]
-			mm.set_instance_transform(i,item[0])
-			mm.set_instance_color(i,item[1])
-			mm.set_instance_custom_data(i,Color(item[2],0,0,1))
-			if incremental and i>0 and i%512==0: await get_tree().process_frame
+		if incremental:
+			mm.buffer=fill_instance_buffer(data[2])
+		else:
+			for i in range(mm.instance_count):
+				var item: Array=data[2][i]
+				mm.set_instance_transform(i,item[0])
+				mm.set_instance_color(i,item[1])
+				mm.set_instance_custom_data(i,Color(item[2],0,0,1))
 		var mesh:=MultiMeshInstance3D.new()
 		mesh.multimesh=mm
 		mesh.material_override=cyan_mat if kind==1 else (foliage_mat if kind==2 else (ember_mat if kind==4 else (ruin_mat if kind in [3,5,6,8,9] else stone_mat)))

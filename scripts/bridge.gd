@@ -184,6 +184,9 @@ func set_web_loading_caption(message: String) -> void:
 		loading_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	loading_label.text=message
 	loading_label.visible=not message.is_empty()
+	if OS.has_feature("web"):
+		var checkpoint:=message if not message.is_empty() else "Chapter II ready"
+		JavaScriptBridge.eval("try { sessionStorage.setItem('dreamfolder_diag_stage', " + JSON.stringify(checkpoint) + "); } catch(e) {}")
 
 func material(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -1269,6 +1272,7 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 		time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
 	gravity=GRAVITY_CHAPTER.new()
 	gravity.web_loading_profile=web_loading_profile
+	gravity.diagnostic_dark_only=bool(get_tree().get_meta("diagnostic_dark_only",false))
 	gravity.position=Vector3(0,0,-380.0)
 	gravity.diagnostic_stage.connect(set_web_loading_caption)
 	# Build while hidden so the renderer does not draw partial worlds.
