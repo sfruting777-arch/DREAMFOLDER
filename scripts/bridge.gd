@@ -827,7 +827,7 @@ func can_fold() -> bool:
 	return player.position.z < -24.0 and player.position.z > -43.0
 
 func can_open_gate() -> bool:
-	return bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z <= RUNE_STEP.CENTERS[3]+2.1 and player.position.z > -80.0 and absf(player.position.x)<3.5
+	return is_instance_valid(time_gate) and bridge_ready and not finished and not time_gate.opening and not time_gate.opened and player.position.z <= RUNE_STEP.CENTERS[3]+2.1 and player.position.z > -80.0 and absf(player.position.x)<3.5
 
 func request_action() -> void:
 	if portal_entry_kind!=0: return
@@ -877,12 +877,12 @@ func play_hero(clip: String, rate: float) -> void:
 
 func update_hero(direction: Vector3, delta: float) -> void:
 	var speed := Vector2(player.velocity.x,player.velocity.z).length()
-	if time_gate.opening:
+	if not is_instance_valid(gravity) and is_instance_valid(time_gate) and time_gate.opening:
 		# The original casting clip plays once; let the hero breathe while
 		# the already-charged mechanism finishes folding on its own.
 		if time_gate.age > hero_animation.get_animation(CAST_CLIP).length + 0.12:
 			play_hero(IDLE_CLIP,1.0)
-	elif opened and not bridge_ready:
+	elif not is_instance_valid(gravity) and opened and not bridge_ready:
 		pass
 	elif direction.length_squared() > 0.01 and speed > 0.1:
 		hero_facing = lerp_angle(hero_facing,atan2(direction.x,direction.z),minf(1.0,delta*11.0))
@@ -1102,7 +1102,7 @@ func fold_hit(pos: Vector2) -> bool:
 	return is_instance_valid(fold_label) and fold_label.available and ((can_fold() and not opened and not finished) or can_open_gate()) and fold_label.get_global_rect().has_point(pos)
 
 func _input(event: InputEvent) -> void:
-	if not is_instance_valid(player) or portal_entry_kind!=0 or gravity_loading: return
+	if not is_instance_valid(player) or portal_entry_kind!=0 or gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_current_chapter()
