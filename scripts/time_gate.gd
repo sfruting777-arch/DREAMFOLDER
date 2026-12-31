@@ -27,6 +27,8 @@ var medallion: MeshInstance3D
 var window: MeshInstance3D
 var window_mat: ShaderMaterial
 var blocker: CollisionShape3D
+@export var force_static_preview := false
+var static_vista := false
 var preview: SubViewport
 var preview_camera: Camera3D
 var vista_batches: Dictionary = {}
@@ -51,6 +53,7 @@ var opening := false
 var opened := false
 
 func _ready() -> void:
+	static_vista=OS.has_feature("web") or force_static_preview
 	name = "GatesOfTime"
 	# Five independently hovering architectural assemblies. Mouldings and
 	# engravings are attached to their parent, rather than floating as flakes.
@@ -105,6 +108,10 @@ func _ready() -> void:
 	build_preview()
 	build_fx()
 	reset()
+	if static_vista:
+		# Render the exact same city once while Chapter I loads. A disabled
+		# SubViewport retains its render target: no CPU readback or texture upload.
+		preview.render_target_update_mode=SubViewport.UPDATE_ONCE
 
 func stone_material(style: int, offset: Vector3, gate_offset: Vector3) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
@@ -504,7 +511,8 @@ func reset() -> void:
 	for collision in frame_colliders:
 		collision.set_deferred("disabled",true)
 	window.hide()
-	preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	if not static_vista:
+		preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
 	window_mat.set_shader_parameter("reveal",0.0)
 	for mat in materials:
 		mat.set_shader_parameter("charge",0.0)
@@ -589,7 +597,8 @@ func advance(delta: float,viewer_x: float) -> void:
 			medallion.rotation=Vector3(PI*0.5,0,0.34*sin(lift*PI))
 			if not window.visible and age>=OPEN_AT+0.5:
 				window.show()
-				preview.render_target_update_mode=SubViewport.UPDATE_WHEN_VISIBLE
+				if not static_vista:
+					preview.render_target_update_mode=SubViewport.UPDATE_WHEN_VISIBLE
 			window_mat.set_shader_parameter("reveal",smoothstep(OPEN_AT+0.5,DURATION-0.41,age))
 		var charge := smoothstep(0.35,0.80,age)*(1.0-0.67*smoothstep(DURATION-1.00,DURATION,age))
 		for mat in materials:
@@ -602,6 +611,6 @@ func advance(delta: float,viewer_x: float) -> void:
 	if opened:
 		camera_focus=0.0
 		medallion.position.y=CENTER.y+8.0+0.10*sin(Time.get_ticks_msec()*0.0012)
-	if window.visible:
+	if window.visible and not static_vista:
 		preview_camera.position.x=lerpf(preview_camera.position.x,clampf(viewer_x,-2.0,2.0)*0.38,minf(1.0,delta*4.0))
 	fx_update()
