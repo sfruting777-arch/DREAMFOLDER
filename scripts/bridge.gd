@@ -37,6 +37,10 @@ const PORTAL_CLEARANCE := 0.86
 const PORTAL_WALK_SPEED := 1.75
 var gravity: GRAVITY_CHAPTER
 var gravity_loading := false
+@export var force_web_loading := false
+var web_loading_profile := false
+var chapter_one_released := false
+var loading_label: Label
 @export var start_in_gravity := false
 # Temporary artwork preview. Only the direct developer entry uses this.
 @export var start_in_light_preview := false
@@ -108,15 +112,11 @@ var cloud_bank: Node3D
 var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
+	web_loading_profile=OS.has_feature("web") or force_web_loading
 	if OS.has_feature("web"):
 		web_touch.configure()
 		get_window().size_changed.connect(clear_touch_state)
-	rng.seed = 7105
-	stone = material(Color("#a38b6d"))
-	dark_stone = material(Color("#66584c"))
-	build_environment()
-	build_bridge()
-	build_statues()
+	build_first_chapter()
 	build_player()
 	build_hud()
 	scene_audio = SCENE_AUDIO.new()
@@ -132,6 +132,55 @@ func _ready() -> void:
 		guide.name="IntroGestureGuide"
 		add_child(guide)
 	if start_in_gravity: start_gravity_test.call_deferred(start_in_light_preview)
+
+func build_first_chapter() -> void:
+	rng.seed=7105
+	stone=material(Color("#a38b6d"))
+	dark_stone=material(Color("#66584c"))
+	fold_angle=PI*0.5
+	build_environment()
+	build_bridge()
+	build_statues()
+	chapter_one_released=false
+	if is_instance_valid(fold_magic): fold_magic.deck_materials=magic_deck_materials
+
+func release_first_chapter() -> void:
+	if chapter_one_released: return
+	if is_instance_valid(time_gate): time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	fold_magic.reset_spell()
+	for child in get_children():
+		if child is WorldEnvironment or (child is Node3D and child!=player and child!=fold_magic and child!=chronos_camera):
+			if child is Node3D: child.hide()
+			child.process_mode=Node.PROCESS_MODE_DISABLED
+			child.queue_free()
+	gap_rails.clear()
+	magic_deck_materials.clear()
+	fold_magic.deck_materials.clear()
+	stone=null
+	dark_stone=null
+	time_gate=null
+	hinge=null
+	panel_collider=null
+	cloud_bank=null
+	original_world=null
+	original_environment=null
+	chapter_hidden.clear()
+	chapter_process_modes.clear()
+	chapter_one_released=true
+
+func set_web_loading_caption(message: String) -> void:
+	if not web_loading_profile: return
+	if not is_instance_valid(loading_label):
+		loading_label=Label.new()
+		loading_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		loading_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+		loading_label.add_theme_font_size_override("font_size",28)
+		loading_label.add_theme_color_override("font_color",Color("#e7c88d"))
+		loading_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		portal_fade.get_parent().add_child(loading_label)
+		loading_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loading_label.text=message
+	loading_label.visible=not message.is_empty()
 
 func material(color: Color) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -738,13 +787,19 @@ func start_gravity_test(light_preview: bool=false) -> void:
 	enter_gravity_chapter(light_preview)
 
 func reset_current_chapter() -> void:
-	if portal_entry_kind!=0: return
+	if portal_entry_kind!=0 or gravity_loading: return
+	if web_loading_profile and is_instance_valid(gravity):
+		restart_web_chapter(false)
+		return
 	var was_gravity:=is_instance_valid(gravity)
 	reset_level()
 	if was_gravity: start_gravity_test.call_deferred(start_in_gravity and start_in_light_preview)
 
 func reset_level() -> void:
-	if portal_entry_kind!=0: return
+	if portal_entry_kind!=0 or gravity_loading: return
+	if web_loading_profile and is_instance_valid(gravity):
+		restart_web_chapter(true)
+		return
 	if is_instance_valid(gravity):
 		leave_gravity_chapter()
 	gravity_loading=false
@@ -1044,7 +1099,7 @@ func fold_hit(pos: Vector2) -> bool:
 	return is_instance_valid(fold_label) and fold_label.available and ((can_fold() and not opened and not finished) or can_open_gate()) and fold_label.get_global_rect().has_point(pos)
 
 func _input(event: InputEvent) -> void:
-	if not is_instance_valid(player) or portal_entry_kind!=0: return
+	if not is_instance_valid(player) or portal_entry_kind!=0 or gravity_loading: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_current_chapter()
@@ -1146,6 +1201,7 @@ func update_camera_debug() -> void:
 	camera_debug.text = "CAM  X %.1f  Y %.1f  Z %.1f\nLOOK  %.0f° / %.0f°  |  %d FPS" % [p.x,p.y,p.z,heading,rad_to_deg(pitch),Engine.get_frames_per_second()]
 
 func _process(delta: float) -> void:
+	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	if portal_entry_kind!=0:
 		if portal_entry_done:
 			exit_fade=minf(1.0,exit_fade+delta*1.15)
@@ -1159,6 +1215,7 @@ func _process(delta: float) -> void:
 					enter_final_bedroom.call_deferred()
 		return
 	if is_instance_valid(gravity):
+		gravity.web_prepare_day(delta)
 		fold_magic.update_spell(delta,minf(gravity.age,FOLD_DURATION),not gravity.is_busy() or gravity.age>FOLD_DURATION)
 		exit_fade=maxf(0.0,exit_fade-delta*0.9)
 		portal_fade.color.a=smoothstep(0.0,1.0,exit_fade)
@@ -1183,20 +1240,35 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	if not finished or is_instance_valid(gravity):
 		gravity_loading=false
 		return
-	for child in get_children():
-		if child is WorldEnvironment:
-			original_world=child
-			original_environment=child.environment
-			child.environment=null
-		elif child is Node3D and child!=player and child!=fold_magic and child!=chronos_camera and child.visible:
-			chapter_hidden.append(child)
-			chapter_process_modes.append(child.process_mode)
-			child.hide()
-			child.process_mode=Node.PROCESS_MODE_DISABLED
-	time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	gravity_loading=true
+	hero.hide()
+	clear_touch_state()
+	if web_loading_profile:
+		exit_fade=1.0
+		portal_fade.color.a=1.0
+		set_web_loading_caption("Opening Chapter II…")
+		release_first_chapter()
+		# Let queue_free and the renderer release Chapter I before creating II.
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().process_frame
+	else:
+		for child in get_children():
+			if child is WorldEnvironment:
+				original_world=child
+				original_environment=child.environment
+				child.environment=null
+			elif child is Node3D and child!=player and child!=fold_magic and child!=chronos_camera and child.visible:
+				chapter_hidden.append(child)
+				chapter_process_modes.append(child.process_mode)
+				child.hide()
+				child.process_mode=Node.PROCESS_MODE_DISABLED
+		time_gate.preview.render_target_update_mode=SubViewport.UPDATE_DISABLED
 	gravity=GRAVITY_CHAPTER.new()
+	gravity.web_loading_profile=web_loading_profile
 	gravity.position=Vector3(0,0,-380.0)
 	add_child(gravity)
+	if not gravity.load_complete: await gravity.loading_completed
 	if light_preview and not gravity.prepare_light_preview():
 		push_warning("Light preview could not reach the solved sanctuary.")
 	gate_cast=false
@@ -1229,7 +1301,28 @@ func enter_gravity_chapter(light_preview: bool=false) -> void:
 	title_label.text="D R E A M F O L D E R   /   I I"
 	chapter_one_button.show()
 	hint.text=gravity.hint_text(player.global_position)
+	set_web_loading_caption("")
 	gravity_loading=false
+
+func restart_web_chapter(return_to_first: bool) -> void:
+	gravity_loading=true
+	hero.hide()
+	clear_touch_state()
+	exit_fade=1.0
+	portal_fade.color.a=1.0
+	set_web_loading_caption("Opening Chapter I…" if return_to_first else "Opening Chapter II…")
+	leave_gravity_chapter()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if return_to_first:
+		build_first_chapter()
+		gravity_loading=false
+		reset_level()
+		hero.show()
+		set_web_loading_caption("")
+	else:
+		finished=true
+		enter_gravity_chapter(start_in_gravity and start_in_light_preview)
 
 func leave_gravity_chapter() -> void:
 	camera.make_current()
@@ -1434,6 +1527,7 @@ func gravity_step(delta: float) -> void:
 		update_camera_debug()
 
 func _physics_process(delta: float) -> void:
+	if gravity_loading or (chapter_one_released and not is_instance_valid(gravity)): return
 	if portal_entry_kind!=0:
 		step_portal_entry(delta)
 		return

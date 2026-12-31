@@ -188,6 +188,11 @@ var loose_entries: Array=[]
 var loose_groups: Array=[]
 var loose_clearance_bounds: Array[AABB]=[]
 var elapsed := 0.0
+var web_loading_profile := false
+var load_complete := false
+signal loading_completed
+var web_garden_step := 0
+var web_garden_delay := 0.0
 var stage := 0
 var active := -1
 var age := 0.0
@@ -560,30 +565,62 @@ void fragment() {
 	upper.rotation.z=PI
 	build_lower()
 	build_gravity_puzzle()
+	if web_loading_profile: await get_tree().process_frame
 	build_upper()
-	sky_garden=GARDEN.new()
-	upper.add_child(sky_garden)
-	sky_garden.setup(terrace_collision)
-	sky_garden.make_rail_lanterns(garden_lantern_sites)
-	consciousness_sanctuary=SANCTUARY.new()
-	upper.add_child(consciousness_sanctuary)
-	consciousness_sanctuary.setup(terrace_collision)
-	island_groves=ISLAND_GROVES.new()
-	upper.add_child(island_groves)
-	island_groves.setup(sky_garden,island_tree_sites)
+	if web_loading_profile: await get_tree().process_frame
+	# The day gardens are not needed on the dark entry route.
+	if not web_loading_profile: build_day_gardens()
 	build_day_vista(mineral_map)
 	build_clouds()
+	if web_loading_profile: await get_tree().process_frame
 	build_cosmos()
+	if web_loading_profile: await get_tree().process_frame
 	build_abyss_mist(mineral_map)
 	build_abyss_dressing()
+	if web_loading_profile: await get_tree().process_frame
 	flush_batches()
 	set_light(0.0)
 	update_wake(0.0)
+	load_complete=true
+	loading_completed.emit()
+
+func build_day_gardens() -> void:
+	while web_garden_step<3:
+		build_day_garden_step()
+
+func build_day_garden_step() -> void:
+	match web_garden_step:
+		0:
+			sky_garden=GARDEN.new()
+			upper.add_child(sky_garden)
+			sky_garden.setup(terrace_collision)
+			sky_garden.make_rail_lanterns(garden_lantern_sites)
+			if web_loading_profile: sky_garden.set_day(0.0)
+		1:
+			consciousness_sanctuary=SANCTUARY.new()
+			upper.add_child(consciousness_sanctuary)
+			consciousness_sanctuary.setup(terrace_collision)
+			if web_loading_profile: consciousness_sanctuary.set_day(0.0)
+		2:
+			island_groves=ISLAND_GROVES.new()
+			upper.add_child(island_groves)
+			island_groves.setup(sky_garden,island_tree_sites)
+			if web_loading_profile: island_groves.set_day(0.0)
+		_: return
+	web_garden_step+=1
+
+func web_prepare_day(delta: float) -> void:
+	if not web_loading_profile or web_garden_step>=3 or stage<1 or is_busy(): return
+	web_garden_delay+=delta
+	if web_garden_delay<0.6: return
+	web_garden_delay=0.0
+	build_day_garden_step()
 
 func build_lighting() -> void:
 	env=Environment.new()
 	env.background_mode=Environment.BG_SKY
 	env.sky=Sky.new()
+	if web_loading_profile: env.sky.radiance_size=Sky.RADIANCE_SIZE_32
 	sky_mat=ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color=Color("#18334c")
 	sky_mat.sky_horizon_color=Color("#7093ae")
@@ -2298,11 +2335,11 @@ func build_cosmos() -> void:
 	rng.seed=61348
 	# Most stars are fine pinpoints; only the brightest have soft optical
 	# halos, rather than identical blurry white pixels across the sky.
-	var w:=3072
-	var h:=1536
+	var w:=1536 if web_loading_profile else 3072
+	var h:=768 if web_loading_profile else 1536
 	var img:=Image.create(w,h,false,Image.FORMAT_RGB8)
 	img.fill(Color.BLACK)
-	for i in range(9400):
+	for i in range(4700 if web_loading_profile else 9400):
 		var x:=rng.randi_range(0,w-1)
 		var y:=clampi(roundi((asin(rng.randf_range(-1.0,1.0))/PI+0.5)*float(h-1)),3,h-4)
 		var strength:=pow(rng.randf(),3.0)
@@ -2499,6 +2536,7 @@ func can_act(world_pos: Vector3) -> bool:
 		if absf(p.x)>2.1: return false
 		var lip:=GAP_Z[stage]+GAP_LENGTH[stage]*0.5
 		return p.z<lip+5.5 and p.z>lip-0.5
+	if web_loading_profile and web_garden_step<3: return false
 	# Matching circular seals on both faces of the world are reusable.
 	return Vector2(p.x,p.z-PLAZA_Z).length()<=2.8 and absf(p.y-0.87)<0.8
 
@@ -2667,6 +2705,7 @@ func advance(delta: float) -> void:
 # than inventing a fake daylight scene: all puzzle/bridge/teleport state is real.
 func prepare_light_preview() -> bool:
 	if stage!=0 or active!=-1: return false
+	if web_loading_profile: build_day_gardens()
 	if not begin(to_global(Vector3(0,0.87,GAP_Z[0]+GAP_LENGTH[0]*0.5+2.0))): return false
 	advance(BLOCK_TIME+0.05)
 	var ring_pos:=to_global(Vector3(0,0.87,GAP_Z[1]+GAP_LENGTH[1]*0.5+2.0))
