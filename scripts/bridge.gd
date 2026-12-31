@@ -1132,7 +1132,7 @@ func _web_touch_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var motion: Vector2=web_touch.drag(event.index,event.position,vs)
 		move_vector=web_touch.move_vector
-		if motion!=Vector2.ZERO: look(motion,0.0026)
+		if motion!=Vector2.ZERO: look(motion,0.0035)
 		if web_touch.action_drag(event.index,event.position): request_action()
 
 func look(relative: Vector2, sensitivity: float) -> void:

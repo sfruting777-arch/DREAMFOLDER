@@ -36,5 +36,16 @@ func _initialize() -> void:
 	assert(u.look_id==-1 and u.move_id==-1 and u.move_vector==Vector2.ZERO)
 	var mouse:=InputEventMouseMotion.new()
 	assert(u.suppress_mouse(mouse))
-	print("WEB TOUCH SMOKE PASSED")
+	# Identical logical swipes must rotate the same amount as native,
+	# including the expanded portrait canvas used on iPhones and iPads.
+	for viewport_size in [Vector2(1280,720),Vector2(720,1280),Vector2(1280,2000),Vector2(1920,1080)]:
+		u.clear()
+		var start: Vector2=viewport_size*Vector2(.75,.5)
+		u.press(3,start,viewport_size)
+		var swipe:=Vector2(60,-30)
+		assert(u.drag(3,start+swipe,viewport_size)==swipe)
+		# A fast legitimate swipe is retained, an extreme jump is rejected.
+		assert(u.drag(3,start+swipe+Vector2(130,0),viewport_size)==Vector2(130,0))
+		assert(u.drag(3,start+Vector2(600,500),viewport_size)==Vector2.ZERO)
+	print("WEB TOUCH SMOKE PASSED: native sensitivity across viewport sizes")
 	quit()

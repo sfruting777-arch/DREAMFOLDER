@@ -66,8 +66,10 @@ func drag(id: int, pos: Vector2, size: Vector2, move_radius := 75.0) -> Vector2:
 		look_last=pos
 		var short_side:=maxf(1.0,minf(size.x,size.y))
 		# Reset the baseline rather than turning on pointer/viewport jumps.
-		if displacement.length()>short_side*0.16: return Vector2.ZERO
-		return displacement*720.0/short_side
+		if displacement.length()>short_side*0.24: return Vector2.ZERO
+		# Position and relative input share viewport coordinates. Keep native sensitivity
+		# across expanded portrait/landscape viewports; do not scale a second time.
+		return displacement
 	return Vector2.ZERO
 
 func action_drag(id: int, pos: Vector2) -> bool:
