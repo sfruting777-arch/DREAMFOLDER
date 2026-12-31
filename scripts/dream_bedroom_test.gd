@@ -6,6 +6,8 @@ const PORTAL_PAGE_ART = preload("res://assets/bedroom_art/oracle_portal.jpg")
 var cam: Camera3D
 var yaw := 0.0
 var pitch := -0.055
+const WEB_TOUCH = preload("res://scripts/web_touch_controls.gd")
+var web_touch = WEB_TOUCH.new()
 var move_id := -1
 var look_id := -1
 var move_origin := Vector2.ZERO
@@ -199,6 +201,9 @@ void vertex(){
 void fragment(){ALBEDO=COLOR.rgb;}
 """
 func _ready() -> void:
+	if OS.has_feature("web"):
+		web_touch.configure()
+		get_window().size_changed.connect(_clear_web_touch)
 	name = "DreamBedroomTest"
 	_make_materials()
 	_make_room()
@@ -1182,6 +1187,7 @@ func _update_book_seal() -> void:
 
 func _begin_ending() -> void:
 	if not _can_read(): return
+	web_touch.clear()
 	ending_active = true
 	ending_clock = 0.0
 	move_id=-1
@@ -1263,6 +1269,11 @@ func _input(event: InputEvent) -> void:
 		if event.pressed and not event.echo and event.keycode==KEY_E:
 			_begin_ending()
 			return
+	if OS.has_feature("web"):
+		if event is InputEventScreenTouch or event is InputEventScreenDrag:
+			_web_touch_input(event)
+			return
+		if event is InputEventMouse and web_touch.suppress_mouse(event): return
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
 		if e.pressed:
@@ -1285,6 +1296,27 @@ func _input(event: InputEvent) -> void:
 			_look(e.relative)
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_look((event as InputEventMouseMotion).relative)
+
+func _clear_web_touch() -> void:
+	web_touch.clear()
+	move_vector=Vector2.ZERO
+
+func _notification(what: int) -> void:
+	if OS.has_feature("web") and (what==NOTIFICATION_APPLICATION_FOCUS_OUT or what==NOTIFICATION_APPLICATION_PAUSED or what==NOTIFICATION_WM_WINDOW_FOCUS_OUT or what==NOTIFICATION_APPLICATION_FOCUS_IN):
+		_clear_web_touch()
+
+func _web_touch_input(event: InputEvent) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			web_touch.press(event.index,event.position,vs,false,0.48)
+		else:
+			web_touch.release(event.index,event.canceled)
+		move_vector=web_touch.move_vector
+	elif event is InputEventScreenDrag:
+		var motion: Vector2=web_touch.drag(event.index,event.position,vs,60.0)
+		move_vector=web_touch.move_vector
+		if motion!=Vector2.ZERO: _look(motion*0.79)
 
 func _look(relative: Vector2) -> void:
 	yaw -= relative.x*0.0033

@@ -90,6 +90,8 @@ var yaw := -0.16
 var opened := false
 var finished := false
 var fold_angle := PI * 0.5
+const WEB_TOUCH = preload("res://scripts/web_touch_controls.gd")
+var web_touch = WEB_TOUCH.new()
 var move_id := -1
 var look_id := -1
 var fold_id := -1
@@ -106,6 +108,9 @@ var cloud_bank: Node3D
 var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
+	if OS.has_feature("web"):
+		web_touch.configure()
+		get_window().size_changed.connect(clear_touch_state)
 	rng.seed = 7105
 	stone = material(Color("#a38b6d"))
 	dark_stone = material(Color("#66584c"))
@@ -700,6 +705,7 @@ func rotation_center(clip: Animation, track: int) -> Quaternion:
 	return center
 
 func reset_player() -> void:
+	web_touch.clear()
 	rune_step.reset()
 	for mat in magic_deck_materials:
 		mat.set_shader_parameter("foot_pulse",rune_step.pulse)
@@ -983,6 +989,7 @@ func build_hud() -> void:
 	controls.offset_bottom=-12
 
 func clear_touch_state() -> void:
+	web_touch.clear()
 	move_id = -1
 	look_id = -1
 	fold_id = -1
@@ -1042,6 +1049,11 @@ func _input(event: InputEvent) -> void:
 		if event.keycode == KEY_F: request_action()
 		if event.keycode == KEY_R: reset_current_chapter()
 		if event.keycode == KEY_ESCAPE: Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+	if OS.has_feature("web"):
+		if event is InputEventScreenTouch or event is InputEventScreenDrag:
+			_web_touch_input(event)
+			return
+		if event is InputEventMouse and web_touch.suppress_mouse(event): return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		var vs := get_viewport().get_visible_rect().size
 		if fold_hit(event.position):
@@ -1096,6 +1108,32 @@ func _input(event: InputEvent) -> void:
 			# Recover the look gesture from an otherwise unclaimed drag.
 			look_id=event.index
 			look(event.relative,0.0035)
+
+func _web_touch_input(event: InputEvent) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			if Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:
+				Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+			if is_instance_valid(gravity) and chapter_one_button.get_global_rect().has_point(event.position):
+				clear_touch_state()
+				reset_level()
+				return
+			if event.position.x>vs.x-125 and event.position.y<80:
+				clear_touch_state()
+				reset_current_chapter()
+				return
+			web_touch.press(event.index,event.position,vs,fold_hit(event.position))
+			move_vector=web_touch.move_vector
+		else:
+			var activate: bool=web_touch.release(event.index,event.canceled)
+			move_vector=web_touch.move_vector
+			if activate: request_action()
+	elif event is InputEventScreenDrag:
+		var motion: Vector2=web_touch.drag(event.index,event.position,vs)
+		move_vector=web_touch.move_vector
+		if motion!=Vector2.ZERO: look(motion,0.0026)
+		if web_touch.action_drag(event.index,event.position): request_action()
 
 func look(relative: Vector2, sensitivity: float) -> void:
 	if is_instance_valid(gravity) and (gravity.cinematic() or gravity.active==5): return
